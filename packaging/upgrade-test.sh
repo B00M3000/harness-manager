@@ -35,6 +35,9 @@ agent old; agent plain; old_state="$(state old)" plain_state="$(state plain)"; e
 [[ "$old_state" = *"process "[0-9]*", started at "[0-9]* ]] || fail "the test does not see the session"
 [ "$(limit old) $(limit plain)" = "2048 2048" ] || fail "$from has another process limit"
 if threads; then fail "3000 threads fit in the old limit, so this would not test the new one"; fi
+# Before 0.2.6, "hm up" also took the home folder.
+home="$(basename "$HOME")"; grep -q check_folder "$old/hm" && home=''
+[ -z "$home" ] || { hm up "$HOME" --no-docker; docker exec "hm-$home" sh -c 'echo token > ~/.config/stand-in'; }
 running="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)"
 
 check() {   # WHEN
@@ -82,6 +85,14 @@ check "after hm build and hm up"
 [ "$(limit old)" = 16384 ] || fail "the process limit of a new container is $(limit old)"
 [[ "$(inside 'acpx config show')" = *'"claude-work"'* ]] || fail "acpx does not know the account that was already there"
 inside 'test -x /opt/hm/libexec/qwen-models' || fail "Qwen would not get new models"
+if [ -n "$home" ]; then
+  [ "$(hm enter "$home" -- cat "$P/file" </dev/null)" = code ] || fail "the project in the home folder stopped working"
+  said="$(hm up "$HOME" 2>&1)" && fail "hm up still takes the home folder"
+  [[ "$said" = "Pick a project folder, not $HOME: "*"hm down $home"*"hm init '$HOME/ws/$home' --name $home"* ]] || fail "no way out of the home folder: $said"
+  hm down "$home"; hm init "$HOME/ws/$home" --name "$home" --yes --no-docker
+  [ "$(docker exec "hm-$home" sh -c 'pwd; cat ~/.config/stand-in')" = "$HOME/ws/$home"$'\n'token ] || fail "the project from the home folder lost its Git login"
+  hm down "$home"
+fi
 hm down old; hm up old
 check "after hm down and hm up"
 echo "upgrade test passed: $from to $(hm version)"

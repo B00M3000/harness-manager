@@ -63,6 +63,9 @@ that are running in it.
 A project can have 16384 processes and threads. If programs fail with "Resource temporarily
 unavailable" in a project from before 0.2.6, run `hm up app` to raise its limit from 2048.
 
+A project cannot be your home folder or `/`. If you have one there from before 0.2.6, `hm up` says
+how to move it.
+
 ## Git logins
 
 | Server | Command |

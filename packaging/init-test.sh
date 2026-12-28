@@ -11,6 +11,10 @@ echo "== refusals"
 hm init "$t/x" --yes --image 'bad;image' 2>/dev/null && fail "bad image accepted"
 hm init "$t/x" --yes --git-host gitea --git-url https://g.example 2>/dev/null && fail "missing token accepted"
 hm init "$HOME" --yes 2>/dev/null && fail "home folder accepted"
+for d in "$HOME" /; do
+  out="$(cd "$d" && hm up . 2>&1)" && fail "hm up took $d"
+  [ "$out" = "Pick a project folder, not $d: agents can edit everything in it." ] || fail "hm up in $d: $out"
+done
 hm init "$t/x" --yes --repo https://u:p@h/r 2>/dev/null && fail "login in address accepted"
 [ ! -e "$t/x" ] || fail "a refused init left files"
 

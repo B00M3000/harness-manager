@@ -8,6 +8,9 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 - Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
   `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
   it from a clone, run the install command, then remove your link as it says.
+- `hm up` refuses your home folder and `/` as a project, like `hm init`: agents can edit everything in
+  a project. A project that already runs there goes on until you stop it. `hm up` then says how to
+  move it to another folder with its logins.
 - The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
   work with the `.deb`, but that is not promised.
 - A project can have 16384 processes and threads instead of 2048, so many agents and checks at once no

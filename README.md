@@ -31,8 +31,9 @@ On Fedora, leave SELinux on. Docker from get.docker.com does not use it for cont
 and `hm` does not change that. Fedora's own Docker does: before you install `hm`, run
 `sudo dnf install moby-engine docker-compose docker-buildx`. Then an agent cannot read a
 file that you *moved* into the project, only copied ones. To correct that, run
-`chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`. Never use your
-home folder as a project there: Docker would change the SELinux label of everything in it.
+`chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`. `hm`
+refuses your home folder as a project, and here Docker would also change the SELinux label of
+everything in it.
 
 ### Upgrade
 
@@ -96,7 +97,8 @@ HM_GIT_TOKEN=... hm init ~/ws/app --yes \
   made before 0.2.1 keep their saved `8g`: set `HM_MEM=none` and `DOCKER_MEM=none` in
   `PROJECT.env`, then run `hm up PROJECT`.
 
-`hm up DIR` still works without `init` and uses the defaults.
+`hm up DIR` still works without `init` and uses the defaults. Neither takes your home folder or
+`/` as a project. If you have one there from before 0.2.6, `hm up` says how to move it.
 
 ## Use
 

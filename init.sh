@@ -103,7 +103,7 @@ hm_init() {
     if [ -n "$yes" ]; then dir="$def"; else ask dir "Project folder" "$def"; fi
   fi
   dir="${dir/#\~/$HOME}"; dir="$(realpath -m "$dir")"
-  case "$dir" in /|"$HOME") die "Pick a project folder, not $dir: agents can edit everything in it." ;; esac
+  check_folder "$dir"
   [[ "$dir" != *[$'\n\t:"$\\']* ]] || die "The folder path has a character Docker cannot mount."
   name="${name:-$(slug "$dir")}"
   [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Bad project name '$name': use a-z, 0-9, - and _ (or pass --name)."

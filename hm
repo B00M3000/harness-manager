@@ -141,9 +141,32 @@ raise_process_limit() {   # NAME
   timeout 30 docker update --pids-limit 16384 "hm-$1" </dev/null >/dev/null 2>&1 \
     || echo "Note: the process limit of $1 could not be raised and stays at $now." >&2
 }
+# Not the home folder or /. With a PROJECT, it also says how to move one that is there already: before
+# 0.2.6, "hm up" took them. Its volumes have its name, so it keeps its logins if it keeps the name.
+check_folder() {   # FOLDER [PROJECT]
+  case "$1" in /|"$HOME"|"$(realpath -m "$HOME")") ;; *) return 0 ;; esac
+  echo "Pick a project folder, not $1: agents can edit everything in it." >&2
+  [ -n "${2:-}" ] || exit 1
+  local f="$conf_dir/$2.env" to="$HOME/ws/$2" at
+  if [ -f "$f" ]; then at="$(sed -n 's/^PROJECT_DIR=//p' "$f")"
+  else at="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$2" 2>/dev/null)" || at="$1"; fi
+  # Another project can have the name that this folder would get.
+  [ "$at" = "$1" ] && docker volume inspect "hm-$2_git-auth" >/dev/null 2>&1 || exit 1
+  { echo "Your project $2 is there already. If it is running, it goes on until you move it. That ends its"
+    echo "agents, but keeps your files, its logins and its Docker data. For example, to $to:"
+    echo "  hm down $2"
+    if [ -f "$f" ]; then
+      echo "  mkdir -p $(quoted "$to")"
+      echo "  Change PROJECT_DIR in $f to: $to"
+      echo "  hm up $2"
+    else echo "  hm init $(quoted "$to")--name $2"; fi
+    echo "Then move its code there."; } >&2
+  exit 1
+}
 start_project() {
   local old built files p
   [ -d "$PROJECT_DIR" ] || die "$PROJECT_DIR does not exist"
+  check_folder "$PROJECT_DIR" "$PROJECT_NAME"
   old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
   [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "There already is a project called $PROJECT_NAME, in $old"
   built="$(image_version)" || die "No image yet. Run: hm build${1:+ $1}"
