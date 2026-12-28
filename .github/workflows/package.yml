@@ -49,6 +49,15 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_REPO_TOKEN: ${{ github.token }}
 
+  # A running project made by the first release keeps everything.
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/build-deb.sh
+      - run: packaging/upgrade-test.sh 0.1.0
+
   release:
     if: github.ref_type == 'tag'
     needs: package

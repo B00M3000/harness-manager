@@ -35,7 +35,8 @@ main() {
   echo "harness-manager $(hm version) is installed."
 
   if [ -n "$before" ]; then
-    [ "$before" = "$(hm version)" ] || echo "It was $before. Next: hm build, then hm up PROJECT for each project."
+    [ "$before" = "$(hm version)" ] || echo "It was $before. Your projects, code and logins are kept."
+    if [ -f /usr/share/harness-manager/update.sh ]; then echo "From now on, upgrade with: hm update"; fi
   elif [ "$(id -u)" -eq 0 ]; then echo "Next, as your normal user: hm setup, then hm init"
   elif [ -n "${HM_SKIP_SETUP:-}" ]; then echo "Next: hm setup, then hm init"
   else hm setup </dev/null; fi

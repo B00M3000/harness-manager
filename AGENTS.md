@@ -15,6 +15,7 @@ changing how containers, logins or Docker work.
 |---|---|
 | `hm` | The CLI on the host. The comment block at the top is also the help text |
 | `init.sh` | `hm init`; sourced by `hm`, so it uses `hm`'s functions and variables |
+| `update.sh` | `hm update`; sourced by `hm`. The new version finishes the upgrade |
 | `harness` | Runs inside the container: picks the account, starts the tool |
 | `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
 | `compose.yaml` | The project container |
@@ -28,6 +29,7 @@ changing how containers, logins or Docker work.
 | `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
+| `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
 | `packaging/release.sh` | Bumps the version, commits, tags and pushes |
 | `.github/workflows/package.yml` | CI and release publishing |
 
@@ -58,7 +60,7 @@ Behaviour:
 When you add something:
 
 - **A command:** add it to the `case` in `hm` and to the comment block at the top.
-  `usage` prints lines 2-21, so change that range if the block grows.
+  `usage` prints lines 2-22, so change that range if the block grows.
 - **A setting:** add it to the `settings` array and `finish_settings` in `hm`,
   export it if Compose needs it, then add the option, question, summary line and
   help in `init.sh`. Values are single lines.
@@ -74,8 +76,8 @@ Keep the code plain Bash with short comments that say why.
 Without Docker, from the repo root:
 
 ```bash
-for f in hm init.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh harness install.sh packaging/*.sh
+for f in hm init.sh update.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
+shellcheck -s bash -S error hm init.sh update.sh harness install.sh packaging/*.sh
 packaging/build-deb.sh
 ```
 

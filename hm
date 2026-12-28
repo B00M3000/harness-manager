@@ -15,6 +15,7 @@
 # hm config PROJECT              show its settings and where they are saved
 # hm down PROJECT                remove its containers; code, logins, images stay
 # hm ls                          list containers
+# hm update [--check]            upgrade hm itself (hm update --help)
 # hm version                     show the installed version
 #
 # HARNESS is claude, qwen or agy, plus an optional account: claude@work
@@ -23,7 +24,7 @@ here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/harness-manager"
 version="$(cat "$here/VERSION")"
 default_base=node:24-trixie
-usage() { sed -n '2,21s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
+usage() { sed -n '2,22s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
 die() { echo "$*" >&2; exit 1; }
 not_root() { [ "$(id -u)" -ne 0 ] || die "Run hm as your normal user, not with sudo."; }
 quoted() { local a; for a in "$@"; do printf "'%s' " "${a//\'/\'\\\'\'}"; done; }
@@ -198,7 +199,7 @@ auth_server() {   # gitea|forgejo URL; token from HM_GIT_TOKEN, otherwise asked 
     fi
   ' _ "$kind" "$url"
 }
-case "${1:-}" in setup|version|"") ;; *) join_docker_group "$@" ;; esac
+case "${1:-}" in setup|update|version|"") ;; *) join_docker_group "$@" ;; esac
 export HM_VERSION="$version" HM_UID="$(id -u)" HM_GID="$(id -g)"
 
 case "${1:-}" in
@@ -271,6 +272,8 @@ case "${1:-}" in
   down)
     [ $# -eq 2 ] || usage
     docker compose -p "hm-$2" down ;;
+  update)
+    shift; . "$here/update.sh"; hm_update "$@" ;;
   version)
     echo "$version" ;;
   ls)

@@ -5,6 +5,12 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- `hm update` upgrades `hm` itself. It shows what is new, checks the download, lets the
+  new version say what it would change in your projects, and asks before installing.
+  Use it for every upgrade from now on. `hm update --check` only looks.
+- Coming from 0.1.0, 0.2.0 or 0.2.1, run the install command once more to get it.
+  Projects, code and logins need no changes.
+
 ## 0.2.1 - 2026-12-28
 
 - `hm` works right after the install. No `newgrp docker` or logging out. Where

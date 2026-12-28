@@ -10,7 +10,7 @@ share="$root/usr/share/harness-manager"
 
 install -d "$root/DEBIAN" "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
 install -m 755 hm harness "$share/"
-install -m 644 VERSION init.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
+install -m 644 VERSION init.sh update.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
 install -m 644 README.md "$root/usr/share/doc/harness-manager/"
 install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"
 echo /etc/apparmor.d/harness-manager > "$root/DEBIAN/conffiles"
@@ -38,7 +38,7 @@ if [ "$1" = configure ]; then
     apparmor_parser -r -T -W /etc/apparmor.d/harness-manager \
       || echo "harness-manager: could not load the AppArmor profile; Docker inside projects may not start." >&2
   fi
-  echo "harness-manager: as your normal user, run 'hm setup' (first install only), then 'hm init'. After an upgrade: 'hm build', then 'hm up PROJECT'."
+  echo "harness-manager: as your normal user, run 'hm setup' (first install only), then 'hm init'. Upgrade later with 'hm update'."
 fi
 EOF
 chmod 755 "$root/DEBIAN/postinst"

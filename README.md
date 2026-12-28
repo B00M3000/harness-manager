@@ -24,9 +24,21 @@ On other distros, clone the repo and link the script instead:
 
 ### Upgrade
 
-Run the install command again, then `hm build`, and `hm up PROJECT` for each
-project. Logins, code and Docker images inside projects are kept. `hm up` tells
-you if the image is out of date.
+```bash
+hm update           # shows what is new, asks, then installs it
+hm update --check   # only looks
+```
+
+Use `hm update` for every upgrade. Before installing, it asks the new version what it
+would change in your projects, and stops if something is in the way. If a new version
+stores things differently, this command converts your projects, and says first what
+is kept and what is not.
+
+Versions before 0.2.2 do not have it: run the install command once more instead.
+Projects, code and logins from 0.1.0 and later work as they are.
+
+To get newer tools inside a project, run `hm build`, then `hm up PROJECT`. That
+restarts the project. Logins, code and Docker images inside it are kept.
 
 ## Set up a project
 
