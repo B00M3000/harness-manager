@@ -1,8 +1,8 @@
 # Throwaway: decides how 0.3.0 runs Docker and sudo inside projects.
-name: spike
+name: spike-seccomp
 on:
   push:
-    branches: [redesign]
+    branches: [spike-seccomp]
     paths: ["spike/**", ".github/workflows/spike.yml"]
 permissions:
   contents: read
@@ -12,9 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
-        variant: [plain-sidecar, remap-sidecar, remap-inner]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - run: bash spike/spike.sh ${{ matrix.variant }}
+      - run: bash spike/function.sh
