@@ -3,8 +3,9 @@
 `hm` is a Bash CLI that runs coding harnesses (Claude Code, Qwen Code,
 Antigravity CLI) in one container per project. A tool can run under several named
 accounts. Each project can have its own rootless Docker daemon. Editors connect
-over ACP (Agent Client Protocol) through `docker exec`. It ships as a `.deb` for
-Debian and Ubuntu; the repo is public.
+over ACP (Agent Client Protocol) through `docker exec`. Supported systems are
+Ubuntu and Fedora, no others. It ships as a `.deb`; on Fedora it runs from a clone.
+The repo is public.
 
 Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
@@ -35,6 +36,8 @@ changing how containers, logins or Docker work.
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
+| `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM and runs `fedora-test.sh` in it |
+| `packaging/fedora-test.sh` | Tests `hm` on Fedora with SELinux enforcing, and lists what SELinux denied |
 | `packaging/release.sh` | Bumps the version, commits, tags and pushes |
 | `.github/workflows/package.yml` | CI and release publishing |
 
