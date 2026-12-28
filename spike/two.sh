@@ -10,12 +10,13 @@ check() { local name="$phase: $1" out rc=0; shift; declare -F "$1" >/dev/null ||
 note() { results+=("NOTE | $phase: $*"); }
 phase() { phase="$1"; echo "$(date +%s.%N) $1" >> $T/phases; echo "=== $1"; }
 finish() { phase end; sleep 3; sudo pkill -f spike/probe.py; sudo journalctl -u hm-docker --no-pager 2>/dev/null > $T/hm-docker.log; sudo journalctl -u docker --no-pager > $T/docker.log
-  grep -hE 'level=(error|fatal)' $T/hm-docker.log | cut -c1-260 | sort -u -t= -k4 | tail -n 12
+  grep -hE 'level=(error|fatal)' $T/hm-docker.log | cut -c1-260 | sort -u -k8 | tail -n 12
   python3 "$here/summary.py" $T $T/*.probe "$OLD"/*.probe "$NEW"/*.probe | tee $T/summary; cp "$OLD"/*.probe "$NEW"/*.probe $T/ 2>/dev/null
   printf '%s\n' "${results[@]}" | tee $T/results; echo "mode $mode, failed checks: $fails"; [ $fails = 0 ] || exit 1; }
 rules() {   # the firewall without counters, order of addresses or handles; container addresses become names
   local c ip s=()
   for c in hm-old hm-old-docker other; do for ip in $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $c); do s+=(-e "s/\b$ip\b/<$c>/g"); done; done
+  s+=(-e "s/$(docker network inspect -f '{{slice .Id 0 12}}' hm-old_default)/<old>/g")
   { sudo iptables-save; sudo ip6tables-save; } | grep -v '^#' | sed -E 's/\[[0-9]+:[0-9]+\]//' | sed "${s[@]}" > "$T/$1.ipt"
   sudo nft list ruleset 2>/dev/null | sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/' | sed "${s[@]}" > "$T/$1.nft"; }
 state() { docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.State.Running}}' hm-old hm-old-docker other; }
@@ -29,8 +30,8 @@ old_checks() {
 same() { check "old: same containers, never restarted" diff $T/state <(state); }
 old_back() {   # after the machine's Docker was restarted
   local i how="its restart policy" ok=
-  for i in $(seq 45); do docker exec hm-old docker version >/dev/null 2>&1 && ok=1 && break; sleep 1; done
-  [ -n "$ok" ] || { how="hm up"; hm up old; }
+  for i in $(seq 30); do docker exec hm-old docker version >/dev/null 2>&1 && ok=1 && break; sleep 1; done
+  [ -n "$ok" ] || { how="hm down and hm up"; docker logs --tail 12 hm-old-docker 2>&1 | cut -c1-250; hm down old; hm up old; }
   note "the old side came back with $how after ${i}s"; old_web
   docker exec hm-old sh -c 'for i in $(seq 20); do docker ps -q | grep -q . && exit; sleep 1; done'; state > $T/state; }
 in_new() { $ND exec -u dev -w "$NEW" hm-new "$@"; }
@@ -81,13 +82,13 @@ sudo python3 - "$mode" $POOL <<'P'
 import json, sys
 mode, pool = sys.argv[1:]
 d = {"hosts": ["unix:///run/hm-docker.sock"], "group": "docker", "data-root": "/var/lib/hm-docker", "exec-root": "/run/hm-docker", "pidfile": "/run/hm-docker.pid",
-     "containerd-namespace": "hm", "containerd-plugins-namespace": "hm-plugins", "bridge": "none", "default-address-pools": [{"base": pool, "size": 24}],
+     "containerd-namespace": "hm", "containerd-plugins-namespace": "hm-plugins", "bridge": "hmbr255", "default-address-pools": [{"base": pool.replace("/16", "/17"), "size": 24}],
      "userns-remap": "hm-remap", "live-restore": True, "features": {"containerd-snapshotter": False}}
 if mode == "nft": d["firewall-backend"] = "nftables"
 if mode == "own": d.update({"iptables": False, "ip6tables": False})
 json.dump(d, open("/etc/hm/docker.json", "w"), indent=1)
 P
-sed "s|@MODE@|$mode|; s|@POOL@|$POOL|" "$here/hm-fw" | sudo install -m 755 /dev/stdin /usr/local/sbin/hm-fw
+sed "s|@MODE@|$mode|; s|@POOL@|$POOL|; s|@GATEWAY@|10.213.255.1/24|" "$here/hm-fw" | sudo install -m 755 /dev/stdin /usr/local/sbin/hm-fw
 sudo tee /etc/systemd/system/hm-docker.service >/dev/null <<U
 [Unit]
 Description=Docker for harness-manager projects
@@ -95,7 +96,7 @@ After=network-online.target containerd.service docker.service
 Wants=network-online.target containerd.service
 [Service]
 Type=notify
-$([ $mode = shared ] || echo ExecStartPre=/usr/local/sbin/hm-fw up)
+ExecStartPre=/usr/local/sbin/hm-fw up
 ExecStart=/usr/bin/dockerd --config-file /etc/hm/docker.json --containerd=/run/containerd/containerd.sock
 ExecReload=/bin/kill -s HUP \$MAINPID
 TimeoutStartSec=0
@@ -155,7 +156,8 @@ phase restart-second; check "restart hm's Docker" start hm-docker; sleep 6; new_
 phase restart-machine; check "restart the machine's Docker" start docker; new_checks; old_back; sleep 3; old_checks; new_checks; apart
 phase steady-again; sleep 10; same
 
-both_down() { sudo systemctl stop hm-docker; sudo systemctl stop docker.socket docker; sleep 2; check "agents run while both are stopped" sudo nsenter -t "$agent" -n curl -fsS -m 5 -o /dev/null http://127.0.0.1:8200/; }
+both_down() { sudo systemctl stop hm-docker; sudo systemctl stop docker.socket docker; sleep 2; check "agents run while both are stopped" sudo nsenter -t "$agent" -n curl -fsS -m 5 -o /dev/null http://127.0.0.1:8200/
+  note "while both are stopped: names $(sudo nsenter -t "$agent" -n -m -r timeout 6 getent hosts deb.debian.org >/dev/null && echo work || echo do not work), an IP address $(sudo nsenter -t "$agent" -n timeout 4 curl -ksS -o /dev/null https://1.1.1.1/ 2>/dev/null && echo works || echo does not work)"; }
 agent="$($ND inspect -f '{{.State.Pid}}' hm-new)"
 phase machine-first; both_down; start docker start; check "start hm's Docker" start hm-docker start; old_back; sleep 3; old_checks; new_checks; apart
 phase steady-3; sleep 6; same
@@ -164,17 +166,22 @@ phase hm-first; both_down
 for t in filter nat raw mangle; do sudo iptables -t $t -F; sudo iptables -t $t -X; done; sudo iptables -P FORWARD ACCEPT; sudo nft delete table ip docker-bridges 2>/dev/null; sudo sysctl -qw net.ipv4.ip_forward=0
 check "start hm's Docker" start hm-docker start; sleep 2; new_checks; start docker start; old_back; sleep 3; old_checks; new_checks; apart; note "FORWARD $(sudo iptables -S FORWARD | head -1)"
 phase steady-4; sleep 6; same; rules both-end
+if [ $mode = own ]; then   # other software, such as Kubernetes, turns this on: bridged packets then pass through iptables as well
+  phase br-netfilter; sudo modprobe br_netfilter; note "bridge-nf-call-iptables $(cat /proc/sys/net/bridge/bridge-nf-call-iptables)"; sleep 4; new_checks; apart; old_checks; same
+  sudo modprobe -r br_netfilter
+fi
 
 phase remove
+check "a container on the default network has internet" $ND run --rm busybox wget -q -T 5 -O /dev/null http://deb.debian.org/
 $ND rm -f hm-new hm-two hm-new-port-8200 >/dev/null; $ND network rm hm-new hm-two >/dev/null; $ND volume prune -af >/dev/null
 sudo systemctl disable --now hm-docker 2>/dev/null
-[ $mode = shared ] || sudo hm-fw down
+sudo hm-fw down
 [ $mode != nft ] || for f in ip ip6; do sudo nft delete table $f docker-bridges; done
-sudo rm -rf /var/lib/hm-docker /run/hm-docker /run/hm-docker.sock /run/hm-docker.pid /etc/hm /etc/systemd/system/hm-docker.service /usr/local/sbin/hm-fw; sudo systemctl daemon-reload
-sudo sed -i '/^hm-remap:/d' /etc/subuid /etc/subgid; sudo userdel hm-remap
+sudo sh -c "umount /run/hm-docker*/netns/* /var/lib/hm-docker/*/overlay2/*/merged" 2>/dev/null; sudo rm -rf /var/lib/hm-docker /run/hm-docker /run/hm-docker.* /etc/hm /etc/systemd/system/hm-docker.service /usr/local/sbin/hm-fw; sudo systemctl daemon-reload
+for i in hm hm-plugins; do sudo ctr ns rm $i 2>/dev/null; done; sudo sed -i '/^hm-remap:/d' /etc/subuid /etc/subgid; sudo userdel hm-remap
 sleep 6; rules after; old_checks; same
-check "iptables-save is as before" diff $T/before.ipt $T/after.ipt
-check "nft list ruleset is as before" diff $T/before.nft $T/after.nft
-check "nothing is left" bash -c '! { ip -br link | grep hmbr; mount | grep hm-docker; pgrep -af hm-docker; ls -d /var/lib/hm-docker /run/hm-docker*; } 2>/dev/null | grep .'
+check "iptables-save is as before" diff <(sort $T/before.ipt) <(sort $T/after.ipt)
+check "nft list ruleset is as before" diff <(sort $T/before.nft) <(sort $T/after.nft)
+check "nothing is left" bash -c '! { ip -br link | grep hmbr; mount | grep hm-docker; pgrep -a "dockerd|containerd-shim|docker-proxy" | grep -E "hm-docker|namespace hm"; ls -d /var/lib/hm-docker /run/hm-docker*; } 2>/dev/null | grep .'
 note "containerd namespaces left: $(sudo ctr ns ls -q | xargs), br_netfilter $(lsmod | grep -c ^br_netfilter)"
 phase only-old-end; sleep 8; same

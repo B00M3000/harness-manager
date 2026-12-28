@@ -1,15 +1,20 @@
 #!/bin/sh
 # hm-fw up|down: the only firewall rules of hm's Docker service. They live in a chain of their own.
-# hm names its bridges hmbr0 to hmbr255. MODE is own (hm's Docker writes no rules) or nft (it has its own table).
+# hm names its bridges hmbr0 to hmbr255. MODE is own (hm's Docker writes no rules), nft (it has its own table) or shared (no rules here).
+# hmbr255 is the default network of hm's Docker: with "bridge": "none" it would delete docker0, which belongs to the machine's Docker.
 set -eu
-MODE=@MODE@ POOL=@POOL@
+MODE=@MODE@ POOL=@POOL@ GATEWAY=@GATEWAY@
 ipt() { iptables -w 10 "$@"; }
 down() {
+  ip link del hmbr255 2>/dev/null || :
   ipt -D DOCKER-USER -j HM-FORWARD 2>/dev/null || :
   ipt -F HM-FORWARD 2>/dev/null || :; ipt -X HM-FORWARD 2>/dev/null || :
   ipt -t nat -D POSTROUTING -s $POOL ! -o hmbr+ -j MASQUERADE 2>/dev/null || :
 }
 up() {
+  ip link show hmbr255 >/dev/null 2>&1 || ip link add hmbr255 type bridge
+  ip addr replace $GATEWAY dev hmbr255; ip link set hmbr255 up
+  [ $MODE != shared ] || return 0
   # What Docker does when it is the one that turns forwarding on: this machine is not a router for others.
   if [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; then ipt -P FORWARD DROP; echo 1 > /proc/sys/net/ipv4/ip_forward; fi
   # Docker keeps what is in DOCKER-USER. It may not have made the chain yet.
