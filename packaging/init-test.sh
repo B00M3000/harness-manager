@@ -53,7 +53,7 @@ server() {   # KIND IMAGE BINARY PORT
   elif grep -q '^Note: git works' "$t/log"; then docker exec "hm-${kind}1" sh -c 'gt auth login --help; fj auth add-token --help' || true; fail "$kind CLI login"; fi
   docker exec "hm-${kind}1" bash -ec 'date > new.txt; git add .; git commit -qm test; git push -q; python3 --version; command -v file'
   # The login must also reach Antigravity, which runs with a different HOME.
-  docker exec -e HOME=/tmp "hm-${kind}1" git ls-remote -q | head -1
+  docker exec -e HOME=/tmp "hm-${kind}1" git ls-remote -q | sed -n 1p
 }
 server gitea gitea/gitea:latest gitea 3101
 server forgejo codeberg.org/forgejo/forgejo:10 forgejo 3102
@@ -69,7 +69,7 @@ echo "== other base images"
 for b in go:'go version' rust:'cargo --version' java:'java -version' ubuntu:'cat /etc/os-release'; do
   n="base-${b%%:*}"
   hm init "$t/$n" --yes --no-docker --image "${b%%:*}" >"$t/log" 2>&1 || { tail -30 "$t/log"; fail "$n"; }
-  docker exec "hm-$n" sh -c "${b#*:}" 2>&1 | head -1
+  docker exec "hm-$n" sh -c "${b#*:}" 2>&1 | sed -n 1p
   for h in claude qwen agy; do docker exec "hm-$n" harness $h --version >/dev/null || fail "$h on $n"; done
   hm down "$n" >/dev/null 2>&1; docker rmi "$(sed -n 's/^HM_BASE_IMAGE=//p' ~/.config/harness-manager/$n.env)" >/dev/null 2>&1 || true
   rm ~/.config/harness-manager/"$n".env
