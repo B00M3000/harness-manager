@@ -1,0 +1,26 @@
+# Throwaway: can hm have its own Docker service next to the machine's Docker?
+name: spike-two-dockers
+on:
+  push:
+    branches: [spike-two-dockers]
+permissions:
+  contents: read
+jobs:
+  two:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+        mode: [shared, nft, own]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash spike/two.sh ${{ matrix.mode }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.mode }}
+          path: /tmp/two

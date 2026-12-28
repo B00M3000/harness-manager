@@ -1,0 +1,37 @@
+#!/bin/sh
+# hm-fw up|down: the only firewall rules of hm's Docker service. They live in a chain of their own.
+# hm names its bridges hmbr0 to hmbr255. MODE is own (hm's Docker writes no rules) or nft (it has its own table).
+set -eu
+MODE=@MODE@ POOL=@POOL@
+ipt() { iptables -w 10 "$@"; }
+down() {
+  ipt -D DOCKER-USER -j HM-FORWARD 2>/dev/null || :
+  ipt -F HM-FORWARD 2>/dev/null || :; ipt -X HM-FORWARD 2>/dev/null || :
+  ipt -t nat -D POSTROUTING -s $POOL ! -o hmbr+ -j MASQUERADE 2>/dev/null || :
+}
+up() {
+  # What Docker does when it is the one that turns forwarding on: this machine is not a router for others.
+  if [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; then ipt -P FORWARD DROP; echo 1 > /proc/sys/net/ipv4/ip_forward; fi
+  # Docker keeps what is in DOCKER-USER. It may not have made the chain yet.
+  ipt -N DOCKER-USER 2>/dev/null || :
+  ipt -C FORWARD -j DOCKER-USER 2>/dev/null || ipt -I FORWARD -j DOCKER-USER
+  {
+    echo '*filter'; echo ':HM-FORWARD - [0:0]'
+    if [ $MODE = own ]; then
+      # Within one bridge. Only needed when the kernel passes bridged packets to iptables (br_netfilter).
+      i=0; while [ $i -lt 256 ]; do echo "-A HM-FORWARD -i hmbr$i -o hmbr$i -j ACCEPT"; i=$((i+1)); done
+      echo '-A HM-FORWARD -i hmbr+ -o hmbr+ -j DROP'
+      echo '-A HM-FORWARD -o hmbr+ -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
+      echo '-A HM-FORWARD -o hmbr+ -j DROP'
+    else
+      echo '-A HM-FORWARD -o hmbr+ -j ACCEPT'    # the nft table still drops what it does not want
+    fi
+    # Towards other Docker networks, the machine's Docker decides.
+    echo '-A HM-FORWARD -i hmbr+ -o docker0 -j RETURN'; echo '-A HM-FORWARD -i hmbr+ -o br-+ -j RETURN'
+    echo '-A HM-FORWARD -i hmbr+ -j ACCEPT'; echo COMMIT
+  } | iptables-restore -w 10 --noflush            # in one step, also when the chain is in use
+  ipt -C DOCKER-USER -j HM-FORWARD 2>/dev/null || ipt -I DOCKER-USER -j HM-FORWARD
+  [ $MODE != own ] || ipt -t nat -C POSTROUTING -s $POOL ! -o hmbr+ -j MASQUERADE 2>/dev/null \
+    || ipt -t nat -A POSTROUTING -s $POOL ! -o hmbr+ -j MASQUERADE
+}
+"$1"
