@@ -14,7 +14,7 @@ serve() { docker exec -d hm-smoke sh -c 'for p in 3456 3457; do python3 -m http.
 prepare() {
   enforcing; grep PRETTY_NAME /etc/os-release; uname -r; rpm -q selinux-policy
   # A desktop or server has a firewall and an audit log; the cloud image has less.
-  sudo dnf -y -q install audit firewalld git jq python3 bash-completion >/dev/null
+  sudo dnf -y -q install audit firewalld git jq python3 >/dev/null
   sudo systemctl enable --now auditd firewalld
   sudo firewall-cmd --get-default-zone
   if [ "$DOCKER_KIND" = moby ]; then sudo dnf -y -q install moby-engine docker-compose docker-buildx >/dev/null; fi
@@ -24,6 +24,8 @@ install() {   # the .rpm, with the installer, which also runs hm setup
   HM_DOWNLOAD_URL="file://$PWD/dist/test/ok" bash install.sh
   rpm -V harness-manager; [ "$(command -v hm)" = /usr/bin/hm ] || fail "not the packaged hm"
   ls -Z /usr/share/harness-manager/hm
+  # The way a shell finds it. bash-completion comes along with the package.
+  bash -c '. /usr/share/bash-completion/bash_completion; _comp_load hm; complete -p hm' || fail "Tab completion"
   rpm -qa 'docker*' 'moby*' containerd* container-selinux | sort
   if [ "$DOCKER_KIND" = ce-selinux ]; then
     echo '{"selinux-enabled": true}' | sudo tee /etc/docker/daemon.json

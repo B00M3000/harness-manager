@@ -31,7 +31,7 @@ else kind=deb; apt-get update -qq && apt-get install -y -qq sudo curl ca-certifi
 # Ubuntu 26.04 uses sudo-rs as its sudo, and it has fewer options than the classic one.
 if [ "$ID$VERSION_ID" = ubuntu26.04 ]; then
   apt-get install -y -qq sudo-rs >/dev/null
-  sudo -V 2>&1 | grep -q sudo-rs || fail "sudo is not sudo-rs, so this would not test it"
+  sudo -V 2>&1 | grep sudo-rs >/dev/null || fail "sudo is not sudo-rs, so this would not test it"
 fi
 useradd -m dev && echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev
 cp -r /repo/dist/test/* /srv
@@ -48,7 +48,7 @@ if [ $kind = rpm ]; then [ ! -e /etc/apparmor.d/harness-manager ]; else [ -f /et
 # The way a shell finds it. bash-completion comes along with the package.
 bash -c '. /usr/share/bash-completion/bash_completion; _comp_load hm 2>/dev/null || _completion_loader hm; complete -p hm' || fail "Tab completion"
 docker compose version
-id -nG dev | grep -qw docker
+id -nG dev | grep -w docker
 # hm must work from a session that started before the group was added.
 # Record which way it took: sudo leaves SUDO_USER behind.
 command -v sg || echo "no sg here"
@@ -67,9 +67,10 @@ sudo -V 2>&1 | sed -n 1p
 rm /usr/local/bin/docker
 run /srv/ok            # running it again must be harmless
 
-# A copy linked by hand hides the package, so the installer has to say so.
+# A copy linked by hand hides the package, so the installer has to say so. On Fedora,
+# /usr/local/sbin can be the same folder as /usr/local/bin.
 ln -s /repo/hm /usr/local/bin/hm
-run /srv/ok > /tmp/out; grep -q 'finds another hm first, at /usr/local/bin/hm' /tmp/out || fail "a hidden install was not reported"
+run /srv/ok > /tmp/out; grep -qE 'finds another hm first, at /usr/local/s?bin/hm' /tmp/out || fail "a hidden install was not reported: $(cat /tmp/out)"
 rm /usr/local/bin/hm
 run /srv/ok > /tmp/out; ! grep -q 'another hm' /tmp/out || fail "false warning about another hm"
 

@@ -21,6 +21,7 @@ about="Claude Code, Qwen Code and Antigravity CLI in a per-project container, wi
 several accounts per tool, a private rootless Docker daemon and ACP support."
 
 # The .rpm: exactly that. cpio is for "hm update", which looks into the next .rpm.
+# bash-completion is required, because dnf can leave out what is only recommended.
 # The macros keep the files as they are and the name of this machine out of the package.
 cat > "$tmp/spec" <<EOF
 Name: harness-manager
@@ -31,8 +32,7 @@ License: LicenseRef-Not-Specified
 URL: $url
 BuildArch: noarch
 AutoReqProv: no
-Requires: bash, curl, ca-certificates, cpio, findutils, gawk
-Recommends: bash-completion
+Requires: bash, curl, ca-certificates, bash-completion, cpio, findutils, gawk
 %description
 $about
 %install
