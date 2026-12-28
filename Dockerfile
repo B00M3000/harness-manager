@@ -33,10 +33,14 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o 
  && curl -fsSL https://gitea.com/gitea/cli/raw/branch/main/scripts/install.sh -o /tmp/gt.sh \
  && GITEA_CLI_VERSION=${GT_VERSION} GITEA_CLI_INSTALL_DIR=/opt/hm/libexec sh /tmp/gt.sh
 
-RUN mkdir /tmp/fj && curl -fsSL -o /tmp/fj.tgz "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-$(uname -m)-linux.tar.gz" \
- && tar xzf /tmp/fj.tgz -C /tmp/fj \
- && install -m 755 "$(find /tmp/fj -type f -name fj | head -1)" /opt/hm/libexec/fj \
+# fj is optional: Codeberg has outages, and git pushes work without it.
+RUN mkdir /tmp/fj \
+ && if curl -fsSL --retry 1 --max-time 60 -o /tmp/fj.tgz "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-$(uname -m)-linux.tar.gz" \
+      && tar xzf /tmp/fj.tgz -C /tmp/fj; then \
+      install -m 755 "$(find /tmp/fj -type f -name fj | head -1)" /opt/hm/libexec/fj; \
+    else echo "WARNING: Codeberg is unreachable, so this image has no fj. Rebuild later to add it." >&2; fi \
  && for t in gh gt fj; do \
+      [ -x /opt/hm/libexec/$t ] || continue; \
       printf '#!/bin/sh\n# Same login whichever harness account is running.\nHOME=/home/dev XDG_DATA_HOME=/home/dev/.config/data exec /opt/hm/libexec/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
     done
 
