@@ -65,7 +65,13 @@ case "${1:-}" in
     export PROJECT_DIR PROJECT_NAME
     files=(-f "$here/compose.yaml")
     case "${3:-}" in
-      "") files+=(-f "$here/compose.docker.yaml") ;;
+      "")
+        files+=(-f "$here/compose.docker.yaml")
+        if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+          [ -f /etc/apparmor.d/harness-manager ] \
+            || { echo "This system needs the AppArmor profile from the .deb. Install that, or use --no-docker." >&2; exit 1; }
+          files+=(-f "$here/compose.apparmor.yaml")
+        fi ;;
       --no-docker) ;;
       *) usage ;;
     esac

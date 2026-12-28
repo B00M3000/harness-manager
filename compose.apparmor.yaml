@@ -1,0 +1,4 @@
+# Added by "hm up" on systems that restrict user namespaces (Ubuntu 23.10+).
+services:
+  docker:
+    security_opt: ["apparmor=harness-manager"]

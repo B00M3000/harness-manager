@@ -9,8 +9,10 @@ share="$root/usr/share/harness-manager"
 
 install -d "$root/DEBIAN" "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
 install -m 755 hm harness "$share/"
-install -m 644 VERSION Dockerfile compose.yaml compose.docker.yaml zed-settings.json "$share/"
+install -m 644 VERSION Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
 install -m 644 README.md "$root/usr/share/doc/harness-manager/"
+install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"
+echo /etc/apparmor.d/harness-manager > "$root/DEBIAN/conffiles"
 ln -s ../share/harness-manager/hm "$root/usr/bin/hm"
 
 cat > "$root/DEBIAN/control" <<EOF
@@ -31,6 +33,10 @@ cat > "$root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
+  if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v apparmor_parser >/dev/null; then
+    apparmor_parser -r -T -W /etc/apparmor.d/harness-manager \
+      || echo "harness-manager: could not load the AppArmor profile; Docker inside projects may not start." >&2
+  fi
   echo "harness-manager: as your normal user, run 'hm setup' (first install only), 'hm build', then 'hm up DIR'."
 fi
 EOF

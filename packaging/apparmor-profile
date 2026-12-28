@@ -1,0 +1,9 @@
+# Ubuntu 23.10+ stops ordinary processes from creating user namespaces, which
+# rootless Docker needs. This allows it for harness-manager's Docker sidecar
+# only, so the protection stays on for everything else.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile harness-manager flags=(unconfined) {
+  userns,
+}
