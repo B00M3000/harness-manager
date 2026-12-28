@@ -13,14 +13,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check that the tag matches VERSION
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
-      - name: Allow rootless Docker on Ubuntu
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test hm setup on a clean Ubuntu
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -ec '
+            apt-get update -qq && apt-get install -y -qq sudo /dist/*.deb >/dev/null
+            useradd -m dev && echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev
+            su dev -c "hm setup"
+            docker compose version
+            id -nG dev | grep -w docker'
       - run: packaging/smoke-test.sh
       - name: Publish release
         if: github.ref_type == 'tag'

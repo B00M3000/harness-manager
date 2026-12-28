@@ -6,15 +6,18 @@ inside, and connect editors over ACP.
 
 ## Setup
 
-Needs Debian or Ubuntu with Docker and its Compose plugin. Run `hm` as a normal
-user who can use Docker, not with sudo.
+Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.
 
 ```bash
 gh release download --repo B00M3000/harness-manager --pattern '*.deb' --dir /tmp --clobber
 sudo apt install /tmp/harness-manager_*_all.deb
+hm setup       # first install only; then log out and back in
 hm build
 hm up ~/code/myproject
 ```
+
+`hm setup` runs the script from get.docker.com if Docker is missing, and adds you
+to the `docker` group. That group is equivalent to root access on the machine.
 
 On other distros, clone the repo and link the script instead:
 `sudo ln -sf "$PWD/hm" /usr/local/bin/hm`

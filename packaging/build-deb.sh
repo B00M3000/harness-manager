@@ -20,7 +20,8 @@ Architecture: all
 Maintainer: B00M3000 <B00M3000@users.noreply.github.com>
 Section: devel
 Priority: optional
-Depends: bash, docker-ce-cli | docker.io, docker-compose-plugin | docker-compose-v2
+Depends: bash, curl, ca-certificates
+Suggests: docker-ce, docker-compose-plugin
 Homepage: https://github.com/B00M3000/harness-manager
 Description: Run coding harnesses in one container per project
  Claude Code, Qwen Code and Antigravity CLI in a per-project container, with
@@ -30,7 +31,7 @@ cat > "$root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-  echo "harness-manager: run 'hm build' as your normal user, then 'hm up DIR' for each project."
+  echo "harness-manager: as your normal user, run 'hm setup' (first install only), 'hm build', then 'hm up DIR'."
 fi
 EOF
 chmod 755 "$root/DEBIAN/postinst"

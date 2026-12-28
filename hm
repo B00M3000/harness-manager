@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# hm setup                       install Docker if missing, let you use it without sudo
 # hm build                       build or update the image
 # hm up DIR [--no-docker]        start a project, with its own Docker daemon
 # hm run NAME HARNESS [args]     open a harness in the terminal
@@ -12,22 +13,45 @@
 # HARNESS is claude, qwen or agy, plus an optional account: claude@work
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-usage() { sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+usage() { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 1; }
 version="$(cat "$here/VERSION")"
 image=harness-manager:latest
 not_root() {
   [ "$(id -u)" -ne 0 ] || { echo "Run hm as your normal user, not with sudo." >&2; exit 1; }
 }
+need_docker() {
+  command -v docker >/dev/null || { echo "Docker is not installed. Run: hm setup" >&2; exit 1; }
+  docker info >/dev/null 2>&1 || { echo "Cannot reach Docker. Run hm setup, then log out and back in." >&2; exit 1; }
+}
 export HM_VERSION="$version" HM_UID="$(id -u)" HM_GID="$(id -g)"
 
 case "${1:-}" in
-  build)
+  setup)
     not_root
+    if ! command -v docker >/dev/null; then
+      echo "Installing Docker with the script from get.docker.com (uses sudo)"
+      script="$(mktemp)"; trap 'rm -f "$script"' EXIT
+      curl -fsSL https://get.docker.com -o "$script"
+      sudo sh "$script"
+    fi
+    docker compose version >/dev/null 2>&1 \
+      || { echo "Docker is installed without its Compose plugin. Install docker-compose-plugin (or docker-compose-v2 with docker.io)." >&2; exit 1; }
+    if [ -d /run/systemd/system ]; then sudo systemctl enable --now docker; fi
+    if id -nG "$(id -un)" | tr ' ' '\n' | grep -qx docker; then
+      echo "Docker is ready. Next: hm build"
+    else
+      sudo groupadd -f docker
+      sudo usermod -aG docker "$(id -un)"
+      echo "Added $(id -un) to the docker group, which is equivalent to root access."
+      echo "Log out and back in (or run: newgrp docker), then: hm build"
+    fi ;;
+  build)
+    not_root; need_docker
     AGY_REFRESH="$(date +%F)" PROJECT_NAME=build PROJECT_DIR=/tmp \
       docker compose -f "$here/compose.yaml" build --pull ;;
   up)
     [ -d "${2:-}" ] || usage
-    not_root
+    not_root; need_docker
     built="$(docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$image" 2>/dev/null)" \
       || { echo "No image yet. Run: hm build" >&2; exit 1; }
     [ "$built" = "$version" ] \

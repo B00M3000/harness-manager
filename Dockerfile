@@ -37,8 +37,8 @@ ARG AGY_REFRESH=none
 RUN echo "agy refresh: ${AGY_REFRESH}" \
  && export HOME=/tmp/agy && mkdir -p "$HOME" \
  && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
- && bash /tmp/agy-install.sh --skip-path --skip-aliases \
- && install -m 755 "$HOME/.local/bin/agy" /usr/local/bin/agy \
+ && bash /tmp/agy-install.sh --dir "$HOME/bin" \
+ && install -m 755 "$HOME/bin/agy" /usr/local/bin/agy \
  && rm -rf /tmp/agy /tmp/agy-install.sh \
  && agy --version
 
