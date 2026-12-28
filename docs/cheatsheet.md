@@ -16,6 +16,33 @@
 | See your projects, and which are running | `hm ls` |
 | See the accounts used | `hm accounts app` |
 
+## Agents that work together
+
+Tell an agent "ask qwen to review this", and it does the rest. To do it yourself, open a
+shell in the project with `hm enter app`. `NAME` is what you call the conversation.
+
+| I want to | Command |
+|---|---|
+| Start a conversation | `acpx claude-work sessions ensure --name NAME` |
+| Ask, and ask again | `acpx --approve-reads claude-work -s NAME "Review the last commit"` |
+| Let it change files | `acpx --approve-all claude-work -s NAME "Fix it"` |
+| Give it a long job, and get your prompt back | `acpx --approve-all claude-work -s NAME --no-wait -f job.md` |
+| Follow it live. Ctrl+C ends that, not the job | `acpx claude-work sessions watch -s NAME` |
+| See your conversations with a worker | `acpx claude-work sessions list` |
+| Read the conversation | `acpx claude-work sessions history NAME` |
+| Stop a job | `acpx claude-work -s NAME cancel` |
+| End the conversation | `acpx claude-work sessions close NAME` |
+| Delete ended ones after 30 days | `acpx claude-work sessions prune --older-than 30 --include-history` |
+
+The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-work` or
+`claude@work` for another one. Always call `acpx` from the same folder.
+
+With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
+`git show | acpx --approve-reads agy -s NAME -f -`.
+
+"Authentication required" means that nobody has logged in to that account yet: run
+`hm run app claude@work` once and log in. Ignore the hint about `auth`.
+
 ## Projects
 
 | I want to | Command |
@@ -79,5 +106,5 @@ push, with `https://` and with SSH addresses.
 | Your code | The project folder on the machine, `~/ws/NAME` by default |
 | Settings | `~/.config/harness-manager/app.env` |
 | Tool logins, all projects | Docker volume `hm-accounts` |
-| Git logins, one project | Docker volume `hm-app_git-auth` |
+| Git logins, and conversations with workers, one project | Docker volume `hm-app_git-auth` |
 | The project's own Docker images and data | Docker volume `hm-app_docker-data` |

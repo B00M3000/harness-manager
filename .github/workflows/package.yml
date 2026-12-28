@@ -75,6 +75,24 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_REPO_TOKEN: ${{ github.token }}
 
+  # The tools give each other work, before and after a restart.
+  # The first test downloads acpx from npm, so it is not in build, which makes the .deb.
+  acpx:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }   # what the image has
+      - run: packaging/acpx-test.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: packaging/acpx-image-test.sh
+
   # A running project made by the first release keeps everything.
   upgrade:
     needs: build
@@ -92,7 +110,7 @@ jobs:
   # Only for a new number on main, and only if every job above passed. It checks for
   # main itself, in case someone adds a branch to the list at the top.
   release:
-    needs: [build, package, init, upgrade]
+    needs: [build, package, init, acpx, upgrade]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04

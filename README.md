@@ -104,6 +104,32 @@ history, and asks you to log in the first time.
 Give agents that work at the same time separate git worktrees, or they will
 overwrite each other's edits.
 
+## Agents that work together
+
+Any of the three can give work to any other, under any account. Just say so:
+
+> Ask qwen to review the last commit, then fix what it finds.
+
+The agent uses the `acpx` command inside the project. It keeps the conversation with its
+worker, so it can ask follow-up questions, and conversations survive `hm down` and
+`hm up`. Workers are named `claude`, `qwen` and `agy`, or `claude-work` for another account.
+A name without an account means the `default` one, whoever asks.
+
+- A worker may change files only if the agent that starts it allows that with
+  `--approve-all`. You see it in the command. Without it, a worker asks before it changes
+  something, and is refused. Commands that an account's own settings always allow stay
+  allowed.
+- A worker cannot start workers of its own.
+- Each worker uses its own account's login and limits, and 150 to 400 MB of memory. Keys and
+  other variables of the agent that asks, or of your shell, do not reach it. It
+  ends 5 minutes after its last job and comes back with its memory of the conversation.
+- `acpx` cannot run inside a terminal sandbox. If Antigravity's is on, it has to ask you to run
+  the command outside it.
+- If the repository has an `.acpxrc.json` that starts programs, replaces hm's agents or allows
+  everything, `acpx` refuses to work until that is gone.
+
+The [cheat sheet](docs/cheatsheet.md) has the commands, to follow a worker or use `acpx` yourself.
+
 ## Docker inside
 
 `hm up` also starts a private rootless Docker daemon for the project. The

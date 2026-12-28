@@ -101,6 +101,58 @@ account is `default`. Each tool is pointed at that folder in its own way:
 - Known gap: `hm enter PROJECT -- agy` skips the shell function that does this for
   `agy`, so that login stays in the container. Use `hm run PROJECT agy`.
 
+## Agents that work together
+
+`acpx` in the image is a wrapper around the real [acpx](https://github.com/openclaw/acpx), a command line
+client for ACP. A coordinator calls it like any other command, and acpx keeps one
+background process per conversation until 5 minutes after its last job.
+
+- **Why not `claude -p` and the like:** they forget the conversation, and each works differently.
+- **Why a wrapper:** acpx finds its settings and conversations through `HOME`, and Antigravity
+  has another one. The wrapper sets `HOME`, writes hm's tools and accounts into acpx's
+  settings on every call, and becomes the real acpx. New accounts work at once. Entries that
+  you add or change in `~/.acpx/config.json` stay; if you give one an `env`, hm's other names
+  for that account get it too, because acpx refuses them otherwise. **Rejected:** a fixed settings file in the image, which knows no
+  accounts, and `.acpxrc.json` in the project, which dirties the repository.
+- **Names:** `claude@work` and `claude-work`, because Qwen takes `@work` in a prompt for a
+  file. A bare name is always the account `default`. **Rejected:** the caller's account, since it
+  would be unclear who pays. An unknown account is refused with the list of accounts; acpx
+  would look for a program of that name and give a confusing error.
+- **Keys:** Claude and Qwen pass on what their account's settings set, and Qwen also the `.env`
+  of the project. A worker would then use the caller's key, or the app's. So a worker gets the
+  variables that the container was started with, and of the caller's only the terminal's,
+  the language and the project's name. To give a worker a variable, put it in its
+  account's settings, or in `env` in `~/.acpx/config.json`. **Rejected:** removing what the
+  settings files name, which missed comments and `.env` files, and a list of key names.
+  Qwen as a worker still reads the project's `.env` itself, as it does without `acpx`.
+- **`.acpxrc.json`:** acpx takes settings from this file in the project, and they win. It comes
+  with the repository, so the wrapper refuses to go on if it does more than set time limits,
+  formats, stricter permissions or agents under other names. A warning would come too late: the
+  worker's key could already be sent somewhere else.
+- **Fixed command:** the entries call `/opt/hm/launch`, a link to `harness`. acpx finds a saved
+  conversation by the exact command, so this path has to stay.
+- **Conversations** are in `/home/dev/.config/acpx`, in the project's `git-auth` volume. In
+  `hm-accounts`, projects would see each other's.
+- **Restarts:** acpx leaves locks behind when a container stops, and cannot tell that their
+  process is gone. The wrapper deletes those from another boot or process namespace, or older than
+  the container's first process. The namespace number alone can repeat.
+- **Sandboxes:** a tool's terminal sandbox can block the network, workers would end with the
+  sandbox, and the locks of live workers look old. The first process of a project's
+  container is `docker-init`; if it is not, the wrapper refuses.
+- **Permissions:** hm sets no default. The coordinator passes `--approve-all` or
+  `--approve-reads`, so it shows in the command. acpx can only refuse what a tool asks. The ACP
+  adapter starts Claude in auto mode, where Claude decides and does not ask, so `claude-worker`
+  starts a worker's Claude in the mode that asks, also if the account is set to `acceptEdits` or
+  `bypassPermissions`. Commands that an account's own settings always allow stay allowed, and so
+  do Qwen's in its `yolo` mode. **Rejected:** `set-mode default` in the
+  skill, which an agent can forget.
+- **Workers cannot start workers.** That avoids endless chains and surprise costs. It is a
+  guard, not a security barrier.
+- **The skill `hm-agents`** tells the tools all this. It is linked where each one looks:
+  `/etc/claude-code/.claude/skills`, `/home/dev/.agents/skills`, and `.agents/skills` in each
+  Antigravity account. **Rejected:** lines in `CLAUDE.md` or `AGENTS.md`, which cost tokens in every
+  turn and belong to the user.
+
 ## Git logins
 
 `/home/dev/.config` is a volume per project (`git-auth`). It holds the commit

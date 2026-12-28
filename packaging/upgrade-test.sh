@@ -38,6 +38,7 @@ said="$(HM_GIT_TOKEN=stand-in hm auth old gitea http://127.0.0.1:9 2>&1)" && fai
 hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"
+[[ "$(inside 'acpx config show')" = *'"claude-work"'* ]] || fail "acpx does not know the account that was already there"
 hm down old; hm up old
 check "after hm down and hm up"
 echo "upgrade test passed: $from to $(hm version)"

@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed for 0.2.3. Check the releases page and the
+Written on 2026-12-28, last changed for 0.2.5. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -41,15 +41,31 @@ Added in 0.2.3:
 - With a stand-in server: an `fj` login for https is never sent over http, a server cannot
   claim another's SSH addresses, and removed address settings stay removed
 
-Changed after 0.2.3: a release is published by the CI run that tested it, and gets its
-tag last. `packaging/release-test.sh` covers `release.sh` and `publish.sh` with a
-stand-in for `gh`: failures half way, a second run, left-over drafts, two commits with one
-number, and taking a number back.
+Changed in 0.2.3: a release is published by the CI run that tested it, and gets its
+tag last. 0.2.3 and 0.2.4 came out this way. `packaging/release-test.sh` covers
+`release.sh` and `publish.sh` with a stand-in for `gh`: failures half way, a second run,
+left-over drafts, two commits with one number, and taking a number back.
+
+Added in 0.2.5, with the real tools and a made-up model instead of logins:
+
+- Claude Code, Qwen Code and Antigravity each give work to all three through `acpx`, in nine
+  directions. Every worker uses its own account's key and address, also when the project's `.env`
+  has another key. Antigravity's come from an `env` in acpx's settings in this test
+- No tool can make a file without `--approve-all`, and each can with it. For Claude also after a
+  restart. A review works with `--approve-reads`; Antigravity has to get the text for it
+- Conversations go on after `docker restart` and after `hm down` and `hm up`, also when a worker
+  was busy. A problem with Antigravity is only a warning, because it is not pinned: read the
+  log of the `acpx` job
+- Without Docker: names of accounts, your own acpx settings, a repository's `.acpxrc.json`, the
+  commands on the cheat sheet, a worker that tries to start a worker, a call from a sandbox
 
 ## Not verified
 
-- The first release published this way on GitHub itself. Remove this line once a
-  `release` job has passed for a new number
+- `acpx` with real logins and real models: whether they use the skill by themselves, and
+  what Claude's auto mode says to a call with `--approve-all`
+- Antigravity's terminal sandbox inside a project. Outside a container, `acpx` refused in it
+  and worked once Antigravity ran the command outside it
+- A worker's job of more than 10 minutes. The 150 to 400 MB for a worker were measured once, outside a container
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
@@ -72,6 +88,10 @@ a server under a path, such as `https://example.com/git`, or for an `http://` se
 login was made before 0.2.3. With any login, an SSH address with a port works only if the
 login could see a repository when it was made, and only if its host is the website's host or
 below it.
+
+Limits of `acpx`: prompts that wait in the queue are lost when the container stops; a
+cancelled job also ends with exit code 0; if a tool cannot load an old conversation, acpx starts
+a new one without saying so; Antigravity cannot ask the coordinator multiple-choice questions.
 
 ## Known security limits
 
