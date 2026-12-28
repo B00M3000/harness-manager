@@ -5,6 +5,20 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Git logins just work. After `hm init`, `hm auth`, or a login with `fj`, `gt` or `gh`
+  itself inside the project, plain `git` can clone, fetch and push. Before, a login made
+  with `fj auth add-token` was only known to `fj`.
+- SSH addresses such as `git@HOST:me/app.git` and `ssh://git@HOST:2222/me/app.git` work
+  too, for servers the project is logged in to. Git sends them over HTTPS, because
+  the container has no SSH keys.
+- `hm auth` can be repeated: the new login replaces the old one, also in `fj` and `gt`. It
+  says clearly when a token is refused, when the server cannot be reached, and when the
+  image has no `fj`.
+- **Existing projects:** run `hm build`, then `hm up PROJECT`, which restarts the project.
+  Logins you already made with `fj`, `gt` or `gh` then work for `git`. Without
+  rebuilding, everything works as before, and running `hm auth` again is enough to
+  make SSH addresses work.
+
 ## 0.2.2 - 2026-12-28
 
 - `hm update` upgrades `hm` itself. It shows what is new, checks the download, lets the

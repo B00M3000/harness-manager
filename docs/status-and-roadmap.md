@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed for 0.2.2. Check the releases page and the
+Written on 2026-12-28, last changed after 0.2.2. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -34,10 +34,18 @@ Added in 0.2.2:
   and mismatched downloads, no terminal, and a new version that refuses
 - A running 0.1.0 project upgraded to the current build
 
+Added after 0.2.2:
+
+- Clone, fetch and push on Gitea and Forgejo over `https://`, `git@HOST:`, `ssh://git@HOST/` and
+  `ssh://git@HOST:2222/` addresses, logged in with `hm` and with only `gt` or `fj`.
+  Check that an `init` run passed after this was added
+
 ## Not verified
 
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
+- Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
+  can reach port 26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor
 - Fedora and other systems that are not Debian or Ubuntu, including SELinux
 - arm64
@@ -50,6 +58,11 @@ First manual test: log in to two accounts of one tool, send a prompt in each, ru
 
 None open. After upgrading to a version that sets `GH_PATH`, projects that already
 had a GitHub login need `hm auth PROJECT github` once.
+
+Limits of Git logins made with `fj` itself; `hm auth` has neither: `git` cannot use them for
+a server under a path, such as `https://example.com/git`, or for a plain `http://` server on
+port 80. With any login, an SSH address with a port works only if the login could see
+a repository when it was made.
 
 ## Known security limits
 

@@ -110,10 +110,26 @@ identity and all Git logins.
   needs.
 - GitHub uses `gh` as Git's credential helper. Gitea and Forgejo use Git's `store`
   helper for that server, so pushes work even if `gt` or `fj` cannot log in.
+- A login made with `fj`, `gt` or `gh` directly works for `git` too. `git-login` is a
+  credential helper in the image's system Git config. It stays silent for a server that
+  `hm auth` logged in to, reads `fj`'s key file (`fj` has no helper), and passes the
+  question on to `gt` or `gh`, but only for servers they are logged in to. It answers for
+  exactly one host and port.
+  - `fj` does not store whether a login is for http or https. A login without a port is
+    only used over https, so the token cannot leak over plain http.
+  - `gt auth login` gets `--credential-store file`, because there is no desktop keyring.
+- SSH addresses are sent over HTTPS with Git's `url.*.insteadOf`, only for servers the
+  project is logged in to. The SSH port comes from the server's API (`ssh_url` of a
+  repository the token can see). A server may only name its own host or a neighbour, so
+  it cannot claim GitHub's addresses. If two servers share a host name, the newest
+  `hm auth` gets `git@HOST:`.
+  - The `gh`, `gt` and `fj` wrappers do this after a login, and `hm up` does it for logins
+    made earlier.
 - Tokens come from `HM_GIT_TOKEN` or a hidden prompt and travel on stdin.
   **Rejected:** token options, which end up in shell history and process lists.
 - `hm init` turns SSH repository addresses into HTTPS, because the container has no
-  SSH keys. A port in the SSH address is dropped.
+  SSH keys. A port in the SSH address is dropped; the website's port comes from
+  `--git-url`.
 - Cloning happens inside the container, so it uses the project's login.
 
 ## Private Docker daemon

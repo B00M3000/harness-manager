@@ -159,20 +159,31 @@ start_project() {
   fi
   docker volume create hm-accounts >/dev/null
   docker compose "${files[@]}" up -d --no-build --remove-orphans
+  # For logins made before the image had this. Older images do not have it at all.
+  timeout 30 docker exec "hm-$PROJECT_NAME" /opt/hm/libexec/git-login sync </dev/null >/dev/null 2>&1 || true
 }
 in_project() { docker exec -i "hm-$PROJECT_NAME" "$@"; }
+# Sent along, not taken from the image: projects made before 0.2.3 do not have it.
+git_login() { in_project bash -c "$(cat "$here/git-login")" git-login "$@"; }
 auth_github() {   # token from HM_GIT_TOKEN, otherwise sign in with a browser code
   if [ -n "${HM_GIT_TOKEN:-}" ]; then
-    printf '%s\n' "$HM_GIT_TOKEN" | in_project gh auth login --hostname github.com --git-protocol https --with-token
+    printf '%s\n' "$HM_GIT_TOKEN" | in_project gh auth login --hostname github.com --git-protocol https --with-token \
+      || die "Not logged in: GitHub did not accept that token, or could not be reached. See the message above."
   else
     [ -t 0 ] || die "Set HM_GIT_TOKEN to log in to GitHub without a terminal."
     docker exec -it "hm-$PROJECT_NAME" gh auth login --hostname github.com --git-protocol https --web
   fi
   in_project gh auth setup-git --hostname github.com
+  git_login rewrite https://github.com </dev/null
 }
 auth_server() {   # gitea|forgejo URL; token from HM_GIT_TOKEN, otherwise asked for
-  local kind="$1" url="${2%/}" token="${HM_GIT_TOKEN:-}"
+  local kind="$1" url="${2%/}" token="${HM_GIT_TOKEN:-}" host path=
   [[ "$url" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]+)?$ ]] || die "Give the server address, such as https://git.example.com"
+  # One spelling for each server, so a second login replaces the first.
+  host="${url#*://}"; [[ "$host" != */* ]] || path="/${host#*/}"
+  host="${host%%/*}"; host="${host,,}"
+  case "$url" in https:*) host="${host%:443}" ;; *) host="${host%:80}" ;; esac
+  url="${url%%://*}://$host$path"
   if [ -z "$token" ]; then
     [ -t 0 ] || die "Set HM_GIT_TOKEN to log in without a terminal."
     echo "Create a token at $url/user/settings/applications with read:user and write:repository."
@@ -180,24 +191,7 @@ auth_server() {   # gitea|forgejo URL; token from HM_GIT_TOKEN, otherwise asked 
   fi
   [[ "$token" =~ ^[A-Za-z0-9_.-]+$ ]] || die "That does not look like a token."
   # The token travels on stdin, so it never shows in a process list.
-  printf '%s\n' "$token" | in_project bash -c '
-    set -euo pipefail
-    kind="$1" url="$2"; read -r token
-    user="$(printf "header = \"Authorization: token %s\"\n" "$token" | curl -fsS -K - "$url/api/v1/user" | jq -er .login)" \
-      || { echo "$url did not accept that token." >&2; exit 1; }
-    git config --global "credential.$url.helper" "store --file=/home/dev/.config/git/credentials"
-    rest="${url#*://}"
-    printf "protocol=%s\nhost=%s\nusername=%s\npassword=%s\n\n" "${url%%://*}" "${rest%%/*}" "$user" "$token" | git credential approve
-    echo "Logged in to $url as $user"
-    # Git access above does not depend on either CLI.
-    if [ "$kind" = gitea ]; then
-      out="$(printf "%s\n" "$token" | gt auth login --host "$url" --with-token --credential-store file 2>&1)" \
-        || printf "Note: git works, but gt could not log in (it needs Gitea 28 or newer):\n%s\n" "$out"
-    else
-      out="$(printf "%s\n" "$token" | fj --host "$url" auth add-token 2>&1)" \
-        || printf "Note: git works, but fj could not log in:\n%s\n" "$out"
-    fi
-  ' _ "$kind" "$url"
+  printf '%s\n' "$token" | git_login login "$kind" "$url"
 }
 case "${1:-}" in setup|update|version|"") ;; *) join_docker_group "$@" ;; esac
 export HM_VERSION="$version" HM_UID="$(id -u)" HM_GID="$(id -g)"
@@ -255,6 +249,8 @@ case "${1:-}" in
   auth)
     [ $# -ge 3 ] || usage
     PROJECT_NAME="$2"
+    need_docker
+    [ "$(docker inspect -f '{{.State.Running}}' "hm-$PROJECT_NAME" 2>/dev/null || true)" = true ] || die "$PROJECT_NAME is not running. Start it with: hm up $PROJECT_NAME"
     case "$3" in
       github) auth_github ;;
       gitea|forgejo) [ $# -eq 4 ] || usage; auth_server "$3" "$4" ;;

@@ -32,6 +32,9 @@ HM_DOWNLOAD_URL="file://$PWD/dist/latest" bash install.sh
 [ "$(hm version)" = "$(cat VERSION)" ] || fail "the local build is not installed"
 [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)" = "$running" ] || fail "the upgrade touched a running project"
 check "after the upgrade"
+# hm auth also works in a container that the new version did not build.
+said="$(HM_GIT_TOKEN=stand-in hm auth old gitea http://127.0.0.1:9 2>&1)" && fail "hm auth logged in to nothing"
+[[ "$said" = *"could not reach http://127.0.0.1:9"* ]] || fail "hm auth in the old container: $said"
 hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"

@@ -33,6 +33,9 @@ hm run myproject claude@work
 hm enter
 ```
 
+If you logged in to a Git server in step 2, `git clone`, `git fetch` and `git push` work
+there. Otherwise, run `hm auth myproject github` on the machine first.
+
 That is all you need. Three habits help:
 
 - Start `tmux` on the machine before `hm run`, so a dropped SSH connection does not

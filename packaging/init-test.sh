@@ -3,7 +3,7 @@
 set -euo pipefail
 t="$(mktemp -d)"; chmod 755 "$t"
 ip="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
-cleanup() { for p in gh1 gitea1 forgejo1 tty1; do hm down $p >/dev/null 2>&1 || true; done; docker rm -f srv-gitea srv-forgejo >/dev/null 2>&1 || true; }
+cleanup() { for p in gh1 gitea1 forgejo1 gitea2 forgejo2 tty1; do hm down $p >/dev/null 2>&1 || true; done; docker rm -f srv-gitea srv-forgejo >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 fail() { echo "FAILED: $*"; exit 1; }
 
@@ -43,21 +43,35 @@ if [ -n "${GITHUB_REPO:-}" ]; then
     --repo "git@github.com:$GITHUB_REPO.git" --git-name T --git-email t@example.com | tail -5
   [ -f "$t/gh1/README.md" ] || fail "GitHub clone"
   docker exec -e HOME=/tmp hm-gh1 git ls-remote -q >/dev/null || fail "GitHub login with another HOME"
+  for a in "git@github.com:$GITHUB_REPO.git" "ssh://git@github.com/$GITHUB_REPO.git"; do
+    docker exec hm-gh1 git ls-remote -q "$a" >/dev/null || fail "GitHub over $a"
+  done
 fi
 
+# Clones, pushes and fetches inside a project, over every kind of address.
+every_address() {   # PROJECT URL
+  local a
+  for a in "$2/tester/demo.git" "git@$ip:tester/demo.git" "ssh://git@$ip/tester/demo.git" "ssh://git@$ip:2222/tester/demo.git"; do
+    docker exec -e GIT_TERMINAL_PROMPT=0 "hm-$1" bash -ec 'd="$(mktemp -d)"; git clone -q "$1" "$d"; cd "$d"; date +%s%N > "$RANDOM$RANDOM"
+      git add .; git -c user.name=T -c user.email=t@example.com commit -qm x; git push -q; git fetch -q' _ "$a" || fail "$1: $a"
+    echo "$1: clone, push and fetch work with $a"
+  done
+}
 server() {   # KIND IMAGE BINARY PORT
   local kind=$1 url="http://$ip:$4" tok
   echo "== $kind ($2)"
-  docker run -d --name "srv-$kind" -p "$4:3000" -e GITEA__security__INSTALL_LOCK=true -e GITEA__server__ROOT_URL="$url/" "$2" >/dev/null
+  docker run -d --name "srv-$kind" -p "$4:3000" -e GITEA__security__INSTALL_LOCK=true -e GITEA__server__ROOT_URL="$url/" \
+    -e GITEA__server__SSH_DOMAIN="$ip" -e GITEA__server__SSH_PORT=2222 "$2" >/dev/null
   for _ in $(seq 60); do curl -fs "$url/api/v1/version" && break; sleep 2; done; echo
   docker exec -u git "srv-$kind" "$3" admin user create --admin --username tester --password 'Passw0rd!x' --email t@example.com --must-change-password=false >/dev/null
   tok="$(docker exec -u git "srv-$kind" "$3" admin user generate-access-token --username tester --token-name t --scopes write:repository,write:user --raw | tail -1)"
   curl -fsS -H "Authorization: token $tok" -H 'Content-Type: application/json' -d '{"name":"demo","private":true,"auto_init":true}' "$url/api/v1/user/repos" >/dev/null
   # Gitea tests the default folder and --memory none; Forgejo a given folder and no --memory.
-  local where=("$t/${kind}1") folder="$t/${kind}1"
-  if [ "$kind" = gitea ]; then where=(--name gitea1 --memory none) folder="$HOME/ws/demo"; fi
+  # Forgejo also gets an SSH address, which does not say that the website is on another port.
+  local where=("$t/${kind}1") folder="$t/${kind}1" repo="ssh://git@$ip:2222/tester/demo.git"
+  if [ "$kind" = gitea ]; then where=(--name gitea1 --memory none) folder="$HOME/ws/demo" repo="$url/tester/demo.git"; fi
   HM_GIT_TOKEN="$tok" hm init "${where[@]}" --yes --no-docker --image python --packages "file" \
-    --git-host "$kind" --git-url "$url" --repo "$url/tester/demo.git" --git-name T --git-email t@example.com | tee "$t/log" | tail -8
+    --git-host "$kind" --git-url "$url" --repo "$repo" --git-name T --git-email t@example.com | tee "$t/log" | tail -8
   [ -d "$folder/.git" ] || fail "$kind: not cloned into $folder"
   [ "$(mem "${kind}1")" = "0 0" ] || fail "$kind: memory is capped: $(mem "${kind}1")"
   if [ "$kind" = forgejo ] && ! docker exec hm-forgejo1 sh -c 'command -v fj' >/dev/null; then echo "::warning::fj not tested"
@@ -65,6 +79,33 @@ server() {   # KIND IMAGE BINARY PORT
   docker exec "hm-${kind}1" bash -ec 'date > new.txt; git add .; git commit -qm test; git push -q; python3 --version; command -v file'
   # The login must also reach Antigravity, which runs with a different HOME.
   docker exec -e HOME=/tmp "hm-${kind}1" git ls-remote -q | sed -n 1p
+  every_address "${kind}1" "$url"
+
+  echo "== $kind, logging in again"
+  local both='cat ~/.config/git/config ~/.config/git/credentials' once
+  once="$(docker exec "hm-${kind}1" sh -c "$both")"
+  HM_GIT_TOKEN=0123456789012345678901234567890123456789 hm auth "${kind}1" "$kind" "$url" 2>"$t/err" && fail "$kind: wrong token accepted"
+  grep -q 'did not accept that token' "$t/err" || fail "$kind: unclear message for a wrong token: $(cat "$t/err")"
+  HM_GIT_TOKEN="$tok" hm auth "${kind}1" "$kind" "$url" | tee "$t/log"
+  [ "$(docker exec "hm-${kind}1" sh -c "$both")" = "$once" ] || fail "$kind: logging in twice changed the Git settings"
+
+  echo "== $kind, logged in with its own command only"
+  hm init "$t/${kind}2" --yes --no-docker --image python --packages "file" >/dev/null 2>&1 || fail "$kind: second project"
+  docker exec -e GIT_TERMINAL_PROMPT=0 "hm-${kind}2" git ls-remote "$url/tester/demo.git" >/dev/null 2>&1 && fail "$kind: the login leaked into another project"
+  if [ "$kind" = gitea ]; then echo "$tok" | docker exec -i hm-gitea2 gt auth login --host "$url" --with-token
+  elif docker exec hm-forgejo2 sh -c 'command -v fj' >/dev/null; then echo "$tok" | docker exec -i hm-forgejo2 fj --host "$url" auth add-token
+  else echo "::warning::fj not tested"; return; fi
+  every_address "${kind}2" "$url"
+  hm down "${kind}2" >/dev/null 2>&1; hm up "${kind}2" >/dev/null 2>&1
+  every_address "${kind}2" "$url"
+  if [ "$kind" = forgejo ]; then
+    echo "== an image without fj"
+    docker exec -u root hm-forgejo2 mv /opt/hm/bin/fj /opt/hm/fj
+    docker exec hm-forgejo2 sh -c 'rm -r ~/.config/data ~/.config/git/config'
+    HM_GIT_TOKEN="$tok" hm auth forgejo2 forgejo "$url" | tee "$t/log"
+    grep -q 'fj command is missing' "$t/log" || fail "hm does not say that fj is missing"
+    every_address forgejo2 "$url"
+  fi
 }
 server gitea gitea/gitea:latest gitea 3101
 server forgejo codeberg.org/forgejo/forgejo:10 forgejo 3102

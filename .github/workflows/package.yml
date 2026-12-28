@@ -22,6 +22,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: packaging/docs-test.sh
+      - run: packaging/git-login-test.sh
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
       - name: Test install.sh on clean systems

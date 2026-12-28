@@ -67,7 +67,7 @@ https_url() {
 
 hm_init() {
   local dir= repo= name= image= packages= host= server= gname= gemail= mem= ports= docker= yes=
-  local s_repo= s_pack= s_ports=
+  local s_repo= s_pack= s_ports= from_ssh=
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) init_help; exit 0 ;;
@@ -95,7 +95,7 @@ hm_init() {
   # --- questions
   [ -n "$yes" ] || [ -n "$s_repo" ] || ask repo "Repository to clone (blank for none)"
   local clean; clean="$(https_url "$repo")"
-  [ "$clean" = "$repo" ] || echo "Using $clean, because the container has no SSH keys."
+  [ "$clean" = "$repo" ] || { from_ssh=1; echo "Using $clean, because the container has no SSH keys."; }
   repo="$clean"
   [ -z "$repo" ] || [[ "$repo" =~ ^https?://[^@[:space:]]+$ ]] || die "Use an https:// repository address without a login in it."
   if [ -z "$dir" ]; then
@@ -134,6 +134,11 @@ hm_init() {
     local guess=; [[ "$repo" =~ ^(https?://[^/]+)/ ]] && guess="${BASH_REMATCH[1]}"
     if [ -n "$yes" ]; then server="$guess"; else ask server "Server address" "$guess"; fi
     [ -n "$server" ] || die "$host needs --git-url."
+  fi
+  # An SSH address does not say on which port the website is. The server address does.
+  if [ -n "$from_ssh" ] && [ -n "$server" ] && [[ "$repo" =~ ^https://([^/:]+)/(.+)$ ]]; then
+    local path="${BASH_REMATCH[2]}"
+    [[ ! "$server" =~ ^https?://"${BASH_REMATCH[1]}"([:/]|$) ]] || repo="${server%/}/$path"
   fi
   [ -z "$yes" ] || [ "$host" = none ] || [ -n "${HM_GIT_TOKEN:-}" ] || die "With --yes, put the $host token in HM_GIT_TOKEN."
   if [ -n "$yes" ]; then gname="${gname:-$def_name}"; gemail="${gemail:-$def_email}"; else
