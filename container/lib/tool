@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Every tool in ../bin is a link to this. It starts the version from "hm update",
+# or the one in the image.
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/common"
+name="$(basename "$0")"; tool="$name"
+[ "$name" != claude-agent-acp ] || tool=claude
+
+# The shared lock on file descriptor 9 stays open in the tool. While it does,
+# "hm update" does not delete this version.
+dir=
+for _ in 1 2 3; do
+  v="$(live_version "$tool")"; [ -n "$v" ] || break
+  if { exec 9<"$live/$tool/$v/.lock"; } 2>/dev/null && flock -s -n 9 && [ -e "$live/$tool/$v/.lock" ]; then
+    dir="$live/$tool/$v"; break
+  fi
+done
+
+case "$name" in
+  claude)
+    cmd=("${dir:-$baked/node}/bin/claude") ;;
+  claude-agent-acp|qwen)   # Node scripts: use the Node they came with, not the project's
+    if [ -n "$dir" ]; then cmd=("$dir/node" "$dir/bin/$name"); else cmd=("$baked/node/bin/node" "$baked/node/bin/$name"); fi ;;
+  gh|gt|fj)                # the same login whichever harness account is running
+    export HOME=/home/dev XDG_DATA_HOME=/home/dev/.config/data
+    cmd=("${dir:-$baked/libexec}/$name") ;;
+  *)
+    cmd=("${dir:-$baked/libexec}/$name") ;;
+esac
+[ -e "${cmd[0]}" ] || { echo "$name is not in this image. On the host, run: hm update $tool" >&2; exit 127; }
+exec "${cmd[@]}" "$@"

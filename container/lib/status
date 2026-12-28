@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# For "hm versions": TOOL IMAGE UPDATED PREVIOUS PINNED USED, with - for nothing.
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/common"
+for t in "${tools[@]}"; do
+  b="$(baked_version "$t")" c="$(link "$t" current)" u="$(live_version "$t")" p=-
+  [ -z "$c" ] || [ "$(link "$t" pinned)" != "$c" ] || p=pinned
+  prev="$(link "$t" previous)"
+  echo "$t ${b:--} ${c:--} ${prev:--} $p ${u:-${b:--}}"
+done

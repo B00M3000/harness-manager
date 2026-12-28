@@ -1,29 +1,56 @@
 #!/usr/bin/env bash
 # hm setup                       install Docker if missing, let you use it without sudo
 # hm init [DIR] [options]        set up a project step by step (hm init --help)
-# hm build [PROJECT]             build or update images (default: every project's)
-# hm up PROJECT|DIR [--no-docker]
+# hm up PROJECT|DIR [--no-docker] [--no-sudo]
 #                                start a project, with its own Docker daemon
 # hm run PROJECT HARNESS [args]  open a harness in the terminal
 # hm acp PROJECT HARNESS         speak ACP on stdio, for editors
+# hm enter [PROJECT] [-- CMD]    open a shell in the project (or run CMD), starting it
+#                                if needed. Inside a project folder, PROJECT is optional
+# hm down PROJECT                stop it. Nothing is lost; hm up starts it again
+# hm update [TOOL[@VERSION]]...  get new harnesses (claude, qwen, agy) and Git tools (gh,
+#                                gt, fj) for all projects. Running sessions carry on
+# hm update --rollback TOOL...   go back to the version before
+# hm update --reset [TOOL]...    go back to the versions that came with the image
+# hm versions [PROJECT]          show the versions in use, and the newest ones
+# hm add PROJECT PACKAGE...      install system packages now, and in later images
+# hm upgrade PROJECT             upgrade its system packages
+# hm set PROJECT NAME VALUE      change memory, docker-memory, ports, sudo or docker
+# hm recreate PROJECT            make its container again, with everything in it
+# hm build [PROJECT] [--no-cache]
+#                                build a new image. With PROJECT, start clean from it
 # hm auth PROJECT github         log this project in to GitHub
 # hm auth PROJECT gitea URL      log this project in to Gitea (gt)
 # hm auth PROJECT forgejo URL    log this project in to Forgejo (fj)
-# hm enter [PROJECT] [-- CMD]    open a shell in the project (or run CMD), starting it
-#                                if needed. Inside a project folder, PROJECT is optional
 # hm accounts PROJECT            list the harness accounts you have used
 # hm config PROJECT              show its settings and where they are saved
-# hm down PROJECT                remove its containers; code, logins, images stay
+# hm rm PROJECT [--volumes]      remove its container, and its data with --volumes
 # hm ls                          list containers
 # hm version                     show the installed version
 #
+# Commands that cut off a running project ask first. --yes answers yes, for scripts.
 # HARNESS is claude, qwen or agy, plus an optional account: claude@work
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/harness-manager"
 version="$(cat "$here/VERSION")"
+. "$here/containers.sh"
+. "$here/update.sh"
 default_base=node:24-trixie
-usage() { sed -n '2,21s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
+# Sorts a command's arguments into args and options.
+parse() {   # "ALLOWED OPTIONS" ARGUMENT...
+  local allowed=" $1 --yes -y " a; shift
+  args=() options=" "
+  for a in "$@"; do
+    case "$a" in
+      -*) [[ "$allowed" = *" $a "* ]] || die "Unknown option $a. See: hm"; options+="$a " ;;
+      *) args+=("$a") ;;
+    esac
+  done
+  ! option --yes && ! option -y || assume_yes=1
+}
+option() { [[ "$options" = *" $1 "* ]]; }
+usage() { sed -n '2,/^set -/s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
 die() { echo "$*" >&2; exit 1; }
 not_root() { [ "$(id -u)" -ne 0 ] || die "Run hm as your normal user, not with sudo."; }
 quoted() { local a; for a in "$@"; do printf "'%s' " "${a//\'/\'\\\'\'}"; done; }
@@ -44,7 +71,7 @@ join_docker_group() {
   # Ubuntu 26.04 may have no sg. sudo to yourself also starts with your current
   # groups, but may ask for your password. Only names here: values would be visible.
   command -v sudo >/dev/null || return 0
-  exec sudo --preserve-env=HM_REGROUPED,HM_GIT_TOKEN,HM_BASE_IMAGE,HM_PACKAGES,HM_DOCKER,HM_PORTS,HM_MEM,DOCKER_MEM \
+  exec sudo --preserve-env=HM_REGROUPED,HM_GIT_TOKEN,HM_BASE_IMAGE,HM_PACKAGES,HM_DOCKER,HM_SUDO,HM_PORTS,HM_MEM,DOCKER_MEM \
     --preserve-env=DOCKER_HOST,DOCKER_CONTEXT,DOCKER_CONFIG,HOME,PATH,TERM,XDG_CONFIG_HOME \
     -u "$(id -un)" -- "$here/hm" "$@"
 }
@@ -54,13 +81,24 @@ need_docker() {
 }
 slug() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-' | sed 's/^[-_]*//'; }
 
-settings=(PROJECT_DIR HM_BASE_IMAGE HM_PACKAGES HM_MEM DOCKER_MEM HM_DOCKER HM_PORTS)
+settings=(PROJECT_DIR HM_BASE_IMAGE HM_PACKAGES HM_MEM DOCKER_MEM HM_DOCKER HM_SUDO HM_PORTS)
 save_config() {   # NAME
   mkdir -p "$conf_dir"
   local k; for k in "${settings[@]}"; do printf '%s=%s\n' "$k" "${!k-}"; done > "$conf_dir/$1.env"
 }
+save_setting() {   # KEY...: change only these in the saved file
+  local f="$conf_dir/$PROJECT_NAME.env" k line
+  [ -f "$f" ] || { save_config "$PROJECT_NAME"; return; }
+  { while IFS= read -r line || [ -n "$line" ]; do
+      case " $* " in *" ${line%%=*} "*) ;; *) printf '%s\n' "$line" ;; esac
+    done < "$f"
+    for k in "$@"; do printf '%s=%s\n' "$k" "${!k-}"; done; } > "$f.new"
+  mv "$f.new" "$f"
+}
 read_config() {   # FILE. Read as data, never executed. The environment wins for memory.
   local k v
+  # What is missing from the file has its default, not the value of another project.
+  for k in "${settings[@]}"; do case "$k" in HM_MEM|DOCKER_MEM) ;; *) printf -v "$k" '' ;; esac; done
   while IFS='=' read -r k v; do
     case " ${settings[*]} " in *" $k "*) ;; *) continue ;; esac
     case "$k" in HM_MEM|DOCKER_MEM) [ -z "${!k:-}" ] || continue ;; esac
@@ -76,13 +114,27 @@ load_project() {  # PROJECT or DIR: sets PROJECT_NAME and settings
       [ -f "$f" ] && grep -qxF "PROJECT_DIR=$dir" "$f" || continue
       PROJECT_NAME="$(basename "$f" .env)"; read_config "$f"; break
     done
-    if [ -z "$PROJECT_DIR" ]; then PROJECT_DIR="$dir"; PROJECT_NAME="$(slug "$dir")"; fi
-  else die "No project or folder called '$1'. Create one with: hm init"; fi
+    if [ -z "$PROJECT_DIR" ]; then PROJECT_DIR="$dir"; PROJECT_NAME="$(slug "$dir")"; settings_from_container; fi
+  else
+    PROJECT_NAME="$1"
+    { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && has_container; } || die "No project or folder called '$1'. Create one with: hm init"
+    PROJECT_DIR="$(inspect '{{.Config.WorkingDir}}')"; settings_from_container
+  fi
   finish_settings
 }
+load_by_name() {   # PROJECT only, for commands where a folder with that name could be a mistake
+  [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Bad project name '$1'."
+  cd /; load_project "$1"
+}
+# host:container, or a bare port, which is opened on this machine only.
+full_ports() { local p list=; for p in $1; do [[ "$p" == *:* ]] || p="127.0.0.1:$p:$p"; list+="${list:+ }$p"; done; echo "$list"; }
 finish_settings() {
   HM_BASE_IMAGE="${HM_BASE_IMAGE:-$default_base}"; HM_PACKAGES="${HM_PACKAGES:-}"
-  HM_DOCKER="${HM_DOCKER:-1}"; HM_PORTS="${HM_PORTS:-}"
+  HM_DOCKER="${HM_DOCKER:-1}"; [ "$HM_DOCKER" = 1 ] || HM_DOCKER=0
+  HM_SUDO="${HM_SUDO:-1}"
+  HM_PORTS="$(full_ports "${HM_PORTS:-}")"
+  # Only a clear 1 gives root inside the container.
+  [[ "$HM_SUDO" = [01] ]] || die "HM_SUDO must be 0 or 1, not '$HM_SUDO'."
   HM_MEM="${HM_MEM:-none}"; DOCKER_MEM="${DOCKER_MEM:-none}"
   # Compose and Docker use 0 for no limit.
   HM_MEM_LIMIT="${HM_MEM/#none/0}" DOCKER_MEM_LIMIT="${DOCKER_MEM/#none/0}"
@@ -93,6 +145,67 @@ finish_settings() {
   HM_IMAGE="harness-manager:$tag"
   export PROJECT_DIR PROJECT_NAME HM_BASE_IMAGE HM_PACKAGES HM_IMAGE HM_MEM_LIMIT DOCKER_MEM_LIMIT
 }
+
+# --- the project's containers: hm-PROJECT, and hm-PROJECT-docker for the sidecar
+inspect() { docker container inspect -f "$1" "hm-$PROJECT_NAME${2:-}" 2>/dev/null; }   # FORMAT [-docker]
+# The service label tells project "app-docker" from the sidecar of "app".
+has_container() { [ "$(inspect '{{index .Config.Labels "com.docker.compose.service"}}' || true)" = agent ]; }
+has_sidecar() { [ "$(inspect '{{index .Config.Labels "com.docker.compose.service"}}' -docker || true)" = docker ]; }
+is_running() { [ "$(inspect '{{.State.Running}}' "${1:-}" || true)" = true ]; }
+# Containers from 0.2.x lack the volumes and mounts that later versions rely on.
+is_current() { case " $(inspect '{{range .Mounts}}{{.Destination}} {{end}}') " in *" /opt/hm-tools "*) ;; *) return 1 ;; esac; }
+label() { inspect "{{index .Config.Labels \"harness-manager.$1\"}}" || true; }
+wanted_settings() { echo "docker=$HM_DOCKER sudo=$HM_SUDO ports=$HM_PORTS"; }
+made_with() {   # docker|sudo|ports: what the container has, whatever the saved file says
+  local s; s="$(label settings)"
+  if [ -z "$s" ]; then   # 0.2.x
+    case "$1" in docker) if has_sidecar; then echo 1; else echo 0; fi ;; esac
+    return
+  fi
+  s="${s#*"$1="}"; [ "$1" = ports ] || s="${s%% *}"; echo "$s"
+}
+settings_from_container() {   # without a saved file, the container knows best
+  has_container || return 0
+  HM_DOCKER="$(made_with docker)"; is_current || return 0
+  HM_SUDO="$(made_with sudo)" HM_PORTS="$(made_with ports)" HM_BASE_IMAGE="$(label base)" HM_PACKAGES="$(label packages)"
+}
+
+# --- asking first
+find_sessions() {   # sets harnesses and others: what runs in the container now
+  harnesses= others=
+  is_running || return 0
+  local kind what
+  while read -r kind what; do
+    [[ "$what" =~ ^[A-Za-z0-9@._+-]{1,64}$ ]] || continue   # comes from inside the container
+    case "$kind" in
+      harness) harnesses+="${harnesses:+, }$what" ;;
+      other) others+="${others:+, }$what" ;;
+    esac
+  done < <(docker exec "hm-$PROJECT_NAME" bash -c "$(cat "$here/container/lib/sessions")" 2>/dev/null </dev/null || true)
+}
+# Call this before changing anything, so that No leaves everything as it was.
+confirm() {   # LINE...
+  local line reply
+  find_sessions
+  { echo; for line in "$@"; do echo "$line"; done
+    [ -z "$harnesses" ] || echo "Running now, and will be cut off: $harnesses"
+    [ -z "$others" ] || echo "Open shells and commands that will end: $others"
+    echo; } >&2
+  [ -z "$assume_yes" ] || return 0
+  [ -t 0 ] || die "This needs a yes, and there is no terminal to ask on. Add --yes to go ahead. Nothing was changed."
+  read -rp "Continue? [y/N]: " reply || die "Nothing was changed."
+  case "$reply" in [Yy]|[Yy][Ee][Ss]) ;; *) die "Nothing was changed." ;; esac
+}
+confirm_restart() {   # WHY. Only a running project has something to lose.
+  is_running || return 0
+  local docker_note=
+  ! has_sidecar || docker_note=" Containers that agents started stop too, but are kept."
+  confirm "This restarts $PROJECT_NAME $1." \
+    "Kept: the project folder, the home folder, logins, and everything installed in the container." \
+    "Lost: whatever is running.$docker_note"
+}
+assume_yes=
+
 # The project whose folder contains the current one: saved projects, then containers.
 project_here() {
   local here_dir f dir name best= best_dir=
@@ -114,50 +227,19 @@ enter_project() {   # [PROJECT] [--] [CMD...]
   if [ $# -gt 0 ] && [ "$1" != -- ]; then name="$1"; shift; fi
   if [ "${1:-}" = -- ]; then shift; fi
   [ -n "$name" ] || name="$(project_here)"
-  dir="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$name" 2>/dev/null || true)"
-  if [ "$(docker inspect -f '{{.State.Running}}' "hm-$name" 2>/dev/null || true)" != true ]; then
+  PROJECT_NAME="$name"; dir="$(inspect '{{.Config.WorkingDir}}' || true)"
+  if ! is_running; then
     not_root
     if [ -f "$conf_dir/$name.env" ] || [ -z "$dir" ]; then load_project "$name"; else load_project "$dir"; fi
     name="$PROJECT_NAME" dir="$PROJECT_DIR"
     echo "Starting $name" >&2
-    start_project "$name" >&2
+    start_project enter >&2
   fi
   # Same folder as outside, when that is inside the project.
   at="$(pwd -P)"; case "$at/" in "$dir"/*) ;; *) at="$dir" ;; esac
   if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
   [ $# -gt 0 ] || set -- bash
   exec docker exec "$tty" -w "$at" -e "TERM=${TERM:-xterm}" -e "HM_PROJECT=$name" "hm-$name" "$@"
-}
-build_image() {
-  echo "Building $HM_IMAGE from $HM_BASE_IMAGE${HM_PACKAGES:+ plus $HM_PACKAGES}"
-  AGY_REFRESH="$(date +%F)" docker compose -f "$here/compose.yaml" build --pull
-}
-image_version() { docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$HM_IMAGE" 2>/dev/null; }
-start_project() {
-  local old built files p
-  [ -d "$PROJECT_DIR" ] || die "$PROJECT_DIR does not exist"
-  old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
-  [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "hm-$PROJECT_NAME already belongs to $old"
-  built="$(image_version)" || die "No image yet. Run: hm build${1:+ $1}"
-  [ "$built" = "$version" ] \
-    || echo "Note: the image is from version ${built:-unknown}, hm is $version. Run: hm build" >&2
-  files=(-f "$here/compose.yaml")
-  if [ "$HM_DOCKER" = 1 ]; then
-    files+=(-f "$here/compose.docker.yaml")
-    if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
-      [ -f /etc/apparmor.d/harness-manager ] \
-        || die "This system needs the AppArmor profile from the .deb. Install that, or use --no-docker."
-      files+=(-f "$here/compose.apparmor.yaml")
-    fi
-  fi
-  if [ -n "$HM_PORTS" ]; then
-    mkdir -p "$conf_dir"
-    { printf 'services:\n  agent:\n    ports:\n'
-      for p in $HM_PORTS; do [[ "$p" == *:* ]] || p="127.0.0.1:$p:$p"; printf '      - "%s"\n' "$p"; done; } > "$conf_dir/$PROJECT_NAME.ports.yaml"
-    files+=(-f "$conf_dir/$PROJECT_NAME.ports.yaml")
-  fi
-  docker volume create hm-accounts >/dev/null
-  docker compose "${files[@]}" up -d --no-build --remove-orphans
 }
 in_project() { docker exec -i "hm-$PROJECT_NAME" "$@"; }
 auth_github() {   # token from HM_GIT_TOKEN, otherwise sign in with a browser code
@@ -225,8 +307,10 @@ case "${1:-}" in
   init)
     shift; . "$here/init.sh"; hm_init "$@" ;;
   build)
+    shift; parse --no-cache "$@"; [ ${#args[@]} -le 1 ] || usage
     not_root; need_docker
-    if [ $# -ge 2 ]; then load_project "$2"; build_image; exit; fi
+    ! option --no-cache || no_cache=1
+    if [ ${#args[@]} = 1 ]; then load_project "${args[0]}"; rebuild_project; exit; fi
     # Every distinct image the configured projects use, or the default.
     done_images=" "
     for f in "$conf_dir"/*.env; do
@@ -237,12 +321,18 @@ case "${1:-}" in
     done
     if [ "$done_images" = " " ]; then
       PROJECT_NAME=build PROJECT_DIR=/tmp; finish_settings; build_image
-    fi ;;
+    fi
+    echo "New projects use this. Existing ones keep their container and do not need it." ;;
   up)
-    [ $# -ge 2 ] || usage
-    not_root; need_docker; load_project "$2"
-    case "${3:-}" in "") ;; --no-docker) HM_DOCKER=0 ;; *) usage ;; esac
-    start_project "$2"
+    shift; parse "--no-docker --no-sudo" "$@"; [ ${#args[@]} = 1 ] || usage
+    not_root; need_docker; load_project "${args[0]}"
+    for o in docker sudo; do
+      option "--no-$o" || continue
+      [ "$(made_with $o)" != 1 ] || die "$PROJECT_NAME was made with $o on. To turn it off: hm set $PROJECT_NAME $o off"
+      if [ $o = docker ]; then HM_DOCKER=0; else HM_SUDO=0; fi
+      [ ! -f "$conf_dir/$PROJECT_NAME.env" ] || save_setting HM_DOCKER HM_SUDO
+    done
+    start_project
     echo "Ready: hm run $PROJECT_NAME claude" ;;
   run)
     [ $# -ge 3 ] || usage
@@ -268,9 +358,28 @@ case "${1:-}" in
     [ $# -eq 2 ] || usage
     [ -f "$conf_dir/$2.env" ] || die "$2 has no saved settings, so it uses the defaults."
     echo "# $conf_dir/$2.env"; cat "$conf_dir/$2.env" ;;
-  down)
-    [ $# -eq 2 ] || usage
-    docker compose -p "hm-$2" down ;;
+  down|rm|set|add|upgrade|recreate)
+    command="$1"; shift
+    parse "$([ "$command" != rm ] || echo --volumes)" "$@"
+    case "$command" in set) n=3 ;; add) n=2 ;; *) n=1 ;; esac
+    [ ${#args[@]} -ge $n ] && { [ $n -gt 1 ] || [ ${#args[@]} = 1 ]; } || usage
+    need_docker; load_by_name "${args[0]}"
+    case "$command" in
+      down) stop_project ;;
+      rm) remove_project ;;
+      set) change_setting "${args[@]:1}" ;;
+      add) add_packages "${args[@]:1}" ;;
+      upgrade)
+        has_container || die "$PROJECT_NAME has no container yet, and a new one gets current packages."
+        change_packages upgrade
+        echo "Upgraded. Programs that are running use the old versions until they restart." ;;
+      recreate) recreate_project ;;
+    esac ;;
+  update)
+    shift; parse "--rollback --reset" "$@"; need_docker; update_tools ;;
+  versions)
+    [ $# -le 2 ] || usage
+    need_docker; [ $# = 1 ] || load_by_name "$2"; show_versions ;;
   version)
     echo "$version" ;;
   ls)

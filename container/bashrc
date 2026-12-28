@@ -1,0 +1,4 @@
+# Sourced by ~/.bashrc in the container.
+[ -z "${HM_PROJECT:-}" ] || PS1="\[\e[1;36m\][$HM_PROJECT]\[\e[0m\] \w \$ "
+# Antigravity finds its account through HOME, which only harness sets.
+agy() { harness agy "$@"; }

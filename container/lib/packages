@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# System packages, as root in the container:
+#   packages install PKG...   packages upgrade
+#   packages added            what was installed since the image was made: "+ PKG", or
+#                             "- PKG" if the image's own package sources do not have it
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+base=/opt/hm/packages.base sources=/opt/hm/apt-sources
+manual() { apt-mark showmanual | LC_ALL=C sort -u; }
+case "${1:-}" in
+  baseline)   # setup runs this once
+    manual > "$base"
+    rm -rf "$sources"; mkdir -p "$sources/sources.list.d"
+    cp -L /etc/apt/sources.list "$sources/" 2>/dev/null || : > "$sources/sources.list"
+    cp -rL /etc/apt/sources.list.d/. "$sources/sources.list.d/" 2>/dev/null || true ;;
+  install)
+    shift; /usr/bin/apt-get update -qq; /usr/bin/apt-get install -y --no-install-recommends "$@" ;;
+  upgrade)
+    /usr/bin/apt-get update -qq; /usr/bin/apt-get upgrade -y --with-new-pkgs; /usr/bin/apt-get clean ;;
+  added)
+    [ -f "$base" ] || exit 0
+    mapfile -t new < <(LC_ALL=C comm -13 "$base" <(manual))
+    [ ${#new[@]} -gt 0 ] || exit 0
+    # A package from a source added by hand would make every later build fail.
+    ls /var/lib/apt/lists/*Packages* >/dev/null 2>&1 || /usr/bin/apt-get update -qq >&2 || true
+    known="$(apt-cache -o Dir::Etc::sourcelist="$sources/sources.list" -o Dir::Etc::sourceparts="$sources/sources.list.d" \
+      -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= madison "${new[@]}" 2>/dev/null | awk '{print $1}' | sort -u)"
+    for p in "${new[@]}"; do
+      if grep -qxF -- "$p" <<<"$known"; then echo "+ $p"; else echo "- $p"; fi
+    done ;;
+  *) echo "usage: packages install|upgrade|added" >&2; exit 1 ;;
+esac

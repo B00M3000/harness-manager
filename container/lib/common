@@ -1,0 +1,20 @@
+# Sourced by the scripts beside it. Which version of a tool to use.
+#   /opt/hm-tools  the shared volume that "hm update" fills, read-only here:
+#                  TOOL/VERSION/ and the links TOOL/current, previous and pinned
+#   /opt/hm        what came with the image; /opt/hm/versions lists it
+live=/opt/hm-tools baked=/opt/hm
+tools=(claude qwen agy gh gt fj)
+
+baked_version() { sed -n "s/^$1 //p" "$baked/versions" 2>/dev/null || true; }
+link() { readlink "$live/$1/$2" 2>/dev/null || true; }   # TOOL current|previous|pinned
+# The version from the volume to use, or nothing for the image's own. The newer one
+# wins, so an old update does not hide a newer image, unless you asked for a version.
+live_version() {
+  local v b; v="$(link "$1" current)"
+  [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || return 0
+  if [ "$(link "$1" pinned)" != "$v" ]; then
+    b="$(baked_version "$1")"
+    [ -z "$b" ] || [ "$b" = "$v" ] || [ "$(printf '%s\n%s\n' "$b" "$v" | sort -V | tail -n 1)" = "$v" ] || return 0
+  fi
+  echo "$v"
+}
