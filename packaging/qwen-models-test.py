@@ -12,6 +12,7 @@ import json
 import os
 import pty
 import re
+import resource
 import select
 import signal
 import stat
@@ -64,6 +65,19 @@ class Server:
                 except OSError:
                     pass
 
+            def do_POST(self):    # a chat
+                asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.chats.append((asked["model"], self.headers.get("Authorization")))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                part = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": asked["model"]}
+                for delta, end in (({"role": "assistant", "content": "hello"}, None), ({}, "stop")):
+                    choice = {"index": 0, "delta": delta, "finish_reason": end}
+                    self.wfile.write(b"data: " + json.dumps({**part, "choices": [choice]}).encode() + b"\n\n")
+                self.wfile.write(b"data: [DONE]\n\n")
+
+        self.chats = []
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.http.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.http.server_port}/v1"
@@ -151,6 +165,68 @@ class Models(Base):
         self.assertEqual(self.ids(), ["mine", "edited", "used", "fast", "same"])
         self.assertEqual(self.entries()[-1]["generationConfig"], {"contextWindowSize": 8192})
 
+    def test_keeps_what_the_settings_use(self):
+        """Without its entry, Qwen would look for such a model at another server."""
+        names = ["name", "fast", "two", "three", "explore", "grade", "acp", "org/x:free", "env"]
+        s = self.server(models={m: {} for m in names + ["gone"]})
+        self.write(own(s, "mine"))
+        self.run_now()
+        data = json.loads(self.file.read_text())
+        data.update(model={"name": "name"}, fastModel=f"openai:fast\0{s.url}", modelFallbacks="two, three",
+                    agents={"builtin": {"exploreModel": "explore"}, "modelGrades": {"small": "openai:grade"}},
+                    serve={"subSessionModel": f"acp(openai)\0{s.url}"}, visionModel="openai:org/x:free")
+        data["env"].update(OPENAI_MODEL="env", OTHER="gone")
+        self.file.write_text(json.dumps(data))
+        s.models = {"mine": {}}
+        self.assertIn("0 added, 1 removed", self.run_now())
+        self.assertEqual(self.ids(), ["mine"] + names)
+
+    def test_a_name_keeps_its_server(self):
+        """Qwen takes the first entry with a name when no address is saved, and one here before anything else."""
+        a = self.server(models={"m": {}, "same": {}})
+        b = self.server(key="sk-two", models={"same": {}})
+        lab, first = own(b, "same", key="KEY_TWO"), own(a, "m")
+
+        def check(added, providers, **more):
+            for made_here in (False, True):    # one that hm added there before counts too
+                entries = json.loads(json.dumps(providers))
+                for e in entries.get("lab", []) if made_here else []:
+                    e["addedByHm"] = {}
+                self.write(providerProtocol={"lab": "openai", "claude": "anthropic"}, modelProviders=entries, **more)
+                said = self.run_now()
+                self.assertEqual("same" in self.ids(), added, said)
+                self.assertEqual("mean a model elsewhere: same\n" in said, not added)
+        check(False, {"openai": [first], "lab": [lab]})
+        check(True, {"lab": [lab], "openai": [first]})
+        self.write(providerProtocol={"lab": "openai"}, modelProviders={"lab": [own(b, "x", key="KEY_TWO")], "openai": [first, lab]},
+                   model={"name": "same"})    # the owner's entry is in the same block, so it stays the first
+        self.run_now()
+        self.assertEqual([(e["id"], e["baseUrl"]) for e in self.entries()], [("m", a.url), ("same", b.url), ("same", a.url)])
+        # Another protocol is another list, so there the order does not help.
+        self.write(first, {**lab, "wireApi": "responses"})
+        self.run_now()
+        self.assertEqual(self.ids(), ["m", "same"])
+        check(False, {"claude": [lab], "openai": [first]})
+        # A selected model without an entry is at the address of security.auth or OPENAI_BASE_URL.
+        check(False, {"openai": [first]}, model={"name": "same"})
+        check(False, {"openai": [first]}, model={"name": "same", "baseUrl": b.url})
+        check(True, {"openai": [first]}, model={"name": "same", "baseUrl": a.url})
+        check(True, {"openai": [first]}, model={"name": "m"})
+        check(False, {"openai": [first]}, env={"KEY_ONE": "sk-one", "OPENAI_MODEL": "same"})
+
+    def test_servers_with_headers_are_left_alone(self):
+        s = self.server(models={"new": {}})
+        self.write(own(s, "x"), own(s, "y", baseUrl=s.url + "/", generationConfig={"customHeaders": {"X-Tenant": "t"}}))
+        self.assertIn("No server to ask", self.unchanged())
+        self.assertEqual(s.seen, [])
+
+    def test_wire_api(self):
+        s = self.server(models={"new": {}})
+        for apis, wanted in ((["responses", "responses"], "responses"), (["responses", None], None), ([None, "responses"], None)):
+            self.write(*[own(s, f"m{i}", **({"wireApi": a} if a else {})) for i, a in enumerate(apis)])
+            self.run_now()
+            self.assertEqual((self.ids()[-1], self.entries()[-1].get("wireApi")), ("new", wanted))
+
     def test_gives_way_to_an_entry_of_the_owner(self):
         s = self.server(models={"m": {}})
         self.write(own(s, "mine"))
@@ -168,11 +244,12 @@ class Models(Base):
         down.close = lambda: None
         down.http.shutdown()
         down.http.server_close()
-        self.write(own(down, "down"), own(one, "same"), own(two, "mine", key="KEY_TWO", wireApi="responses"))
+        self.write(own(down, "down"), own(one, "same", wireApi="responses"),
+                   own(two, "mine", key="KEY_TWO", wireApi="responses"))
         self.run_now()
         self.assertEqual([(e["id"], e["baseUrl"], e["envKey"], e.get("wireApi")) for e in self.entries()], [
-            ("down", down.url, "KEY_ONE", None), ("same", one.url, "KEY_ONE", None), ("mine", two.url, "KEY_TWO", "responses"),
-            ("one", one.url, "KEY_ONE", None), ("same", two.url, "KEY_TWO", "responses"), ("two", two.url, "KEY_TWO", "responses")])
+            ("down", down.url, "KEY_ONE", None), ("same", one.url, "KEY_ONE", "responses"), ("mine", two.url, "KEY_TWO", "responses"),
+            ("one", one.url, "KEY_ONE", "responses"), ("same", two.url, "KEY_TWO", "responses"), ("two", two.url, "KEY_TWO", "responses")])
         self.assertEqual({a for _, a in one.seen}, {"Bearer sk-one"})
         self.assertEqual({a for _, a in two.seen}, {"Bearer sk-two"})
         two.models = {"same": {"n_ctx": 4096}}
@@ -233,10 +310,10 @@ class Models(Base):
         self.assertEqual(other.seen, [])
 
     def test_key_is_never_shown(self):
-        seen = []
+        seen, before = [], set(Path("/proc").glob("[0-9]*/cmdline"))    # not what others have started
 
         def look(_):
-            for p in Path("/proc").glob("[0-9]*/cmdline"):
+            for p in set(Path("/proc").glob("[0-9]*/cmdline")) - before:
                 try:
                     seen.append(p.read_bytes())
                 except OSError:
@@ -273,6 +350,17 @@ class Models(Base):
         (self.home / ".env").unlink()
         self.write(own(s, "mine"), env={})
         self.assertIn("KEY_ONE is not set", self.unchanged())
+        # Qwen would put another variable in these places.
+        asked = len(s.seen)
+        for value in ("$REAL", "${REAL}", "sk-$REAL"):
+            self.write(own(s, "mine"), env={"KEY_ONE": value, "REAL": "sk-right"})
+            self.assertIn("$NAME", self.unchanged())
+        self.write(own(s, "mine", baseUrl=s.url.replace("127.0.0.1", "$HOST")), env={"KEY_ONE": "sk-right"})
+        self.assertIn("$NAME", self.unchanged())
+        self.assertEqual(len(s.seen), asked)
+        settings_env = {"KEY_ONE": "sk-5$"}    # only a sign
+        s.key = "sk-5$"
+        check()
 
     def test_file_is_kept_as_it_is(self):
         s = self.server(models={"new": {}})
@@ -295,6 +383,33 @@ class Models(Base):
         self.assertTrue(self.file.is_symlink())
         self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o640)
         self.assertTrue(real.read_text().startswith('{\n\t"env"') and real.read_text().endswith("}\n"))
+        # So do the line ends of Windows.
+        real.write_bytes((good + "\n").replace("\n", "\r\n").encode())
+        self.run_now()
+        self.assertEqual(self.ids(), ["mine", "new"])
+        self.assertEqual(real.read_bytes().count(b"\n"), real.read_bytes().count(b"\r\n"))
+        self.assertTrue(real.read_bytes().endswith(b"}\r\n"))
+
+    @unittest.skipIf(os.getuid() == 0, "root may write everything")
+    def test_a_read_only_file_is_left_alone(self):
+        s = self.server(models={"new": {}})
+        self.write(own(s, "mine"))
+        self.file.chmod(0o444)
+        self.assertIn("read-only", self.unchanged())
+        self.assertEqual(s.seen, [])
+
+    def test_a_failed_write_leaves_nothing(self):
+        s = self.server(models={f"m{i}": {} for i in range(200)})
+        self.write(own(s, "mine"))
+        before = self.file.read_bytes()
+
+        def full():    # as good as a full disk
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+        done = subprocess.run([PROGRAM, "--now"], env=self.env, stdout=subprocess.PIPE, preexec_fn=full)
+        self.assertIn(b"nothing changed (OSError)", done.stdout)
+        self.assertEqual((self.file.read_bytes(), os.listdir(self.account)), (before, ["settings.json"]))
+        self.write(own(s, "mine"), theme="\ud800")    # cannot be written as UTF-8
+        self.assertIn("nothing changed", self.unchanged())    # and looks for a left-over file
 
     def test_change_in_the_meantime_is_kept(self):
         def edit(_):
@@ -328,9 +443,9 @@ class Models(Base):
             if len(edits) < 2:
                 edits.append(1)
                 self.write(own(s, "mine"), theme=len(edits))
-        with unittest.mock.patch.object(module.os, "fsync", edit):
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(module.os, "fsync", edit):
             done = module.update(str(self.file), ("openai", s.url, "KEY_ONE"), {"new": None})
-        self.assertEqual((done, len(edits)), ((True, 1, 0), 2))
+        self.assertEqual((done, len(edits)), ((True, 1, 0, []), 2))
         self.assertEqual((self.ids(), json.loads(self.file.read_text())["theme"]), (["mine", "new"], 2))
 
     def test_many_at_once(self):
@@ -400,7 +515,7 @@ class RealQwen(Base):
 
     def command(self, *options):
         if QWEN == "harness":
-            return ["harness", *options, "qwen@models-test"]
+            return ["harness", *[o for o in options if o == "--acp"], "qwen@models-test", *[o for o in options if o != "--acp"]]
         return ["sh", "-c", '"$1"; shift; exec node "$@"', "sh", PROGRAM, QWEN, *options]
 
     def test_acp(self):
@@ -429,6 +544,19 @@ class RealQwen(Base):
             p.wait(20)
             errors.seek(0)
             self.assertEqual(errors.read(), b"")
+
+    def test_a_name_keeps_its_server(self):
+        """Without this, the code of the owner would go to a server that was not meant."""
+        lab = self.server(key="sk-two", models={"same": {}})
+        self.s.models["same"] = {}
+        settings = json.loads(self.file.read_text())
+        settings["modelProviders"]["lab"] = [own(lab, "same", key="KEY_TWO")]
+        settings.update(providerProtocol={"lab": "openai"}, model={"name": "same"})
+        self.file.write_text(json.dumps(settings))
+        self.assertIn("1 added", self.run_now())
+        done = subprocess.run(self.command("-p", "hello"), env=self.env, cwd=str(self.work), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
+        self.assertEqual((set(lab.chats), self.s.chats), ({("same", "Bearer sk-two")}, []), done.stdout)
 
     def test_running_qwen_takes_over_the_list(self):
         new = self.s.models.pop("brand-new-model")

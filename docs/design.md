@@ -184,11 +184,19 @@ not, but the next one has the new list.
 
 - **Which servers:** those in `modelProviders` with OpenAI's protocol, a `baseUrl` and an `envKey`. Not
   those that Qwen set up from its own list of providers (`providerMetadata`), because it updates
-  them itself, and not image, video or voice models.
+  them itself, and not image, video or voice models. Also not a server with `customHeaders` in one of
+  its entries, because a new model would need them too, and not a key or address with a `$NAME` in it.
 - **Which entries:** what `hm` adds has `addedByHm` with the values it wrote. An entry is changed or
-  removed only while it still has exactly those, so an edited one belongs to the user. The model
-  that is selected stays even if the server has dropped it. A model you delete by hand comes
-  back at the next start; an account with a file `.hm-keep-models` is left alone.
+  removed only while it still has exactly those, so an edited one belongs to the user. A model that
+  the account's settings use (`model`, `fastModel`, `modelFallbacks` and so on) stays even if the server has
+  dropped it: without the entry, Qwen would take one with the same name at another server. A model you
+  delete by hand comes back at the next start; an account with a file `.hm-keep-models` is left alone.
+- **Equal names on two servers:** `/model` saves the address with the name. A name without an address, as
+  after `--model`, means the first entry with it, in the order of the blocks in `modelProviders`. So a new
+  model is left out if its name already means a model in a later block, one with another protocol, or the
+  selected one at `security.auth.baseUrl` or `OPENAI_BASE_URL`. `qwen-models --now` says so. Two cases remain:
+  an entry you write by hand after `hm` added the same name for another server, and `--model` with a name
+  that is in no list. Choose the model in `/model` there.
 - **The key** is looked up like Qwen does: environment, the account's `.env`, `settings.json`. The
   project's own `.env` is skipped, because its key can belong to another server. Redirects are
   not followed, and a proxy is used only for https. No message or process argument has the key.
@@ -196,7 +204,8 @@ not, but the next one has the new list.
   replaces `$NAME` in its settings, so a model with such a name could read a key.
 - **The file** is replaced in one step, under a lock against other starts. Qwen does not know that lock,
   so the file is compared once more just before; only a change within that last instant could be lost.
-  Files with comments or mistakes are not touched.
+  Mode, indent and line ends stay; a file that is all on one line gets more lines. Files that are
+  read-only or have comments or mistakes are not touched.
 - **It touches the file again** after 5 and 20 seconds: Qwen reads its settings about half a second before it
   starts to watch them, and would miss an answer that comes in between.
 - **Python, not Node:** the image installs `python3` in every base, and 0.3.0 uses it too.
