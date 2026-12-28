@@ -51,7 +51,15 @@ The project is mounted at its host path in both containers.
 - **Rejected:** a fixed path such as `/workspace`, which breaks both.
 
 The mounts use `selinux: z` so that both containers can use the folder on SELinux
-systems (inferred; not tested on Fedora).
+systems (tested on Fedora 44 and 45). Where Docker's SELinux support is on, Docker gives the folder
+the type `container_file_t` at every start of a container, and the project container
+runs as `container_t`: it can read the project, but not files with
+the label of your home folder. The sidecar is privileged, so it runs as `spc_t`, which SELinux does not confine.
+
+- **Docker from get.docker.com has that support off**, also on Fedora. Then the project
+  container runs as `spc_t` too, and folders keep their label. `hm` leaves this as it is.
+- **A file moved into the project** keeps its old label (`user_home_t`), so the container
+  cannot read it until the next start or a `chcon`. Copied and new files get the right one.
 
 ## Tools stage in `/opt/hm`
 

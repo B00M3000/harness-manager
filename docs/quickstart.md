@@ -1,13 +1,15 @@
 # Quick start
 
 From nothing to a working agent in about ten minutes. Most of that is the first image
-build. You need Debian or Ubuntu, and a user that can use `sudo`.
+build. You need Ubuntu or Fedora, and a user that can use `sudo`.
 
 **1. Install**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 ```
+
+That is for Ubuntu. On Fedora, follow the [steps in the README](../README.md#setup).
 
 **2. Make a project.** It asks a few questions; Enter takes the default.
 

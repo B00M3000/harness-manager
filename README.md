@@ -9,7 +9,10 @@ inside, and connect editors over ACP.
 
 ## Setup
 
-Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.
+Supported systems: **Ubuntu** 24.04 and 26.04, and **Fedora** 44 and 45, with SELinux on.
+Others are not supported. Run `hm` as your normal user, not with sudo.
+
+On Ubuntu:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
@@ -22,8 +25,21 @@ it by hand, download the `.deb` from the releases page and `sudo apt install` it
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
 to the `docker` group. That group is equivalent to root access on the machine.
 
-On other distros, clone the repo and link the script instead:
-`sudo ln -sf "$PWD/hm" /usr/local/bin/hm`
+On Fedora there is no package yet. Use a clone:
+
+```bash
+sudo dnf install git
+git clone https://github.com/B00M3000/harness-manager && cd harness-manager
+sudo ln -sf "$PWD/hm" /usr/local/bin/hm
+hm setup
+hm init ~/ws/myproject   # any folder but this clone
+```
+
+To upgrade it, run `git pull` in that folder. Leave SELinux on. Docker from
+get.docker.com does not use it for containers, and `hm` does not change that. Fedora's
+own `moby-engine` does (install `docker-compose` with it). Then an agent cannot read a
+file that you *moved* into the project, only copied ones. To correct that, run
+`chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`.
 
 ### Upgrade
 
@@ -32,7 +48,7 @@ hm update           # shows what is new, asks, then installs it
 hm update --check   # only looks
 ```
 
-Use `hm update` for every upgrade. Before installing, it asks the new version what it
+Use `hm update` for every upgrade of the package. Before installing, it asks the new version what it
 would change in your projects, and stops if something is in the way. If a new version
 stores things differently, this command converts your projects, and says first what
 is kept and what is not.

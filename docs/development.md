@@ -34,6 +34,15 @@ packaging/init-test.sh
 packaging/upgrade-test.sh 0.1.0   # installs that version first; needs the git tags
 ```
 
+On Fedora, `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own
+kernel and SELinux enforcing, and runs `packaging/fedora-test.sh` in it. It needs KVM. It
+is not part of the regular CI yet. A container would not do: it uses the kernel and SELinux of its host.
+
+```bash
+packaging/fedora-vm.sh 45-1.4 moby setup build project enter tools acp inner port git_login downup kept moved reboot kept
+packaging/fedora-vm.sh 45-1.4 ce-selinux setup init   # or smoke
+```
+
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
 named `tty1`, `gh1`, `gitea1`, `gitea2`, `forgejo1`, `forgejo2` and `base-*`. It removes containers but
 leaves volumes, `~/ws/demo` and some files in `~/.config/harness-manager`. The GitHub part runs only

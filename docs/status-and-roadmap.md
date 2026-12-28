@@ -41,6 +41,16 @@ Added in 0.2.3:
 - With a stand-in server: an `fj` login for https is never sent over http, a server cannot
   claim another's SSH addresses, and removed address settings stay removed
 
+Added in 0.2.4, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and
+firewalld on, from a clone of the repository. Run by hand, not by the regular CI:
+
+- `hm setup` with Docker from get.docker.com, that same Docker with its SELinux support on,
+  and Fedora's `moby-engine`; and `hm` from a session without the `docker` group
+- Image build, tool versions, ACP `initialize`, Docker inside a project, `hm enter`, ports, a
+  login to Gitea, `hm down` and `hm up`, and a reboot of the machine
+- `init-test.sh` on both, and `smoke-test.sh` on 45. SELinux denied nothing, except
+  reading a file that was moved into the project, which is described in the README
+
 ## Not verified
 
 - Real harness logins and prompts. CI has no accounts
@@ -48,7 +58,8 @@ Added in 0.2.3:
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
   can reach port 26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor
-- Fedora and other systems that are not Debian or Ubuntu, including SELinux
+- Systems other than Ubuntu and Fedora. They are not supported
+- Fedora Workstation and Atomic: the tests use the Cloud image
 - arm64
 - The sidecar writing to the project with a UID other than the CI runner's
 
