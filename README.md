@@ -150,7 +150,7 @@ login made inside with `gh`, `gt` or `fj` works for `git` as well. Agents can us
 
 - **Docker inside:** `docker` and `docker compose` work as usual, and services are on
   `localhost`. The project never gets your machine's Docker. Leave it out with
-  `hm init --no-docker`.
+  `hm init --no-docker`. A container with `--privileged` also needs `-v /sys:/sys`, or it does not start.
 - **Ports:** `hm set app port+=3000` opens a port on this machine only, and `port-=3000` closes it.
   Use `port+=0.0.0.0:3000:3000` for the network. It also reaches servers that listen on `localhost`.
 - **Memory:** `hm set app memory=8g` caps the project and its Docker together. `memory=none`, the

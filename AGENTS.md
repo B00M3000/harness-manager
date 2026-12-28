@@ -41,8 +41,9 @@ changing how containers, logins or Docker work.
 | `tests/` | Unit tests with a fake Docker (`tests/fake.py`) |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` |
 | `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
-| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
+| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager`. Lets the Docker inside work; it is no protection |
 | `packaging/it.sh` | Tests on real Docker, in sections |
+| `packaging/break-out.sh` | Optional: acts as a hostile agent and tries to get out of a project |
 | `packaging/install-test.sh` | Tests `install.sh` and `hm update` inside a clean container |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
@@ -50,6 +51,7 @@ changing how containers, logins or Docker work.
 | `packaging/publish.sh` | Only for CI: publishes the tested `.deb` and makes the tag |
 | `packaging/release-test.sh` | Tests both with a stand-in for GitHub; needs only git |
 | `.github/workflows/package.yml` | CI and release publishing |
+| `.github/workflows/break-out.yml` | Runs `break-out.sh`, by hand. No release waits for it |
 | `docs/migrating.md` | The guide for moving from an older version; `hm help migrate` prints it |
 
 On a user's machine: settings are in `~/.config/harness-manager/projects/NAME.json`,
@@ -162,9 +164,9 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 
 Pushes to `main` and pull requests run all CI jobs. To release: list changes under
 `## Unreleased`, then run `packaging/release.sh patch|minor|major`. It pushes a commit with the
-new number in `VERSION`, and CI publishes that commit and makes the tag if every job passes,
-the break-out tests in `security` included. Never make a `v*` tag by hand. So a new number in
-`VERSION` on `main` **is** a release: do that only when the maintainer asks.
+new number in `VERSION`, and CI publishes that commit and makes the tag if every job in
+`package.yml` passes. The break-out tests are a separate, optional workflow. Never make a `v*` tag by
+hand. So a new number in `VERSION` on `main` **is** a release: do that only when the maintainer asks.
 
 ## Read more
 

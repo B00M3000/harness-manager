@@ -59,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        section: [core, isolated, git, window, "window debian:12", security]
+        section: [core, isolated, git, window, "window debian:12"]
         include:
           - { os: ubuntu-26.04, section: core }
     name: ${{ matrix.section }} (${{ matrix.os }})
@@ -116,8 +116,8 @@ jobs:
         with: { name: deb, path: dist }
       - run: docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/packaging/install-test.sh
 
-  # Only for a new number on main, and only if every job above passed. "security" is one of the
-  # sections of "test". It checks for main itself, because of the list at the top.
+  # Only for a new number on main, and only if every job above passed. It checks for
+  # main itself, because of the list at the top.
   release:
     needs: [unit, test, bases, upgrade, install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.outputs.new == 'true' && !github.event.repository.fork

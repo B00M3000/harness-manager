@@ -64,8 +64,12 @@ hands out container IDs in the order of those lines.
   `no-new-privileges`. The maintainer agreed to this only together with the remap, so `hm`
   refuses to make a project when `docker info` does not list `name=userns`.
 - `guest/seccomp.json` is Docker's default profile plus `pivot_root`, `keyctl`, `add_key` and
-  `request_key`. The AppArmor profile replaces Docker's, which blocks the mounts that a Docker
-  daemon makes.
+  `request_key`.
+- **The AppArmor profile is not a protection.** It replaces Docker's, which blocks the mounts that a
+  Docker daemon makes, and holds nothing back itself. The user namespace and seccomp do.
+- **Plain `docker run --privileged` does not start in a project.** It wants a new, writable `/sys`, and
+  the kernel refuses that inside this user namespace. With `-v /sys:/sys` it gets the project's own
+  `/sys` and starts. In the break-out tests it did not get out of the project with that.
 - **Cost:** the setting is for the whole Docker daemon. It hides older containers and images,
   works for one `hm` user per machine, and makes Docker use the older `overlay2` storage.
 - **Root inside can undo a read-only mount**, because it owns the mount namespace. So the shared

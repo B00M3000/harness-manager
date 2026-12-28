@@ -89,6 +89,9 @@ with `https://` and with SSH addresses.
 
 `hm ls app` shows the open ports, and `hm set app port-=3000` closes one.
 
+**`docker run --privileged` does not start in a project?** Add `-v /sys:/sys`. In a Compose file, add
+`/sys:/sys` to the `volumes` of that service.
+
 ## Accounts
 
 | I want to | Command |

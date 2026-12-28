@@ -26,6 +26,7 @@ Your projects are moved once. This takes a few minutes for each project, and abo
 What works differently:
 
 - Services of `docker compose` are on `localhost`, not `docker:PORT`.
+- In a project, `docker run --privileged` only starts with `-v /sys:/sys` added.
 - Some commands have new names. The old ones still work, and name the new one when you type them:
   `up` is `window`, `run` or `enter`; `down` is `stop`; `build` is `update tools`; `auth` is `git`;
   `accounts` is `account ls`; `config` is `ls PROJECT`; `enter PROJECT -- COMMAND` is

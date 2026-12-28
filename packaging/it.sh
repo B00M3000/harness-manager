@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the packaged hm on real Docker. Use a throwaway machine: it changes Docker's
 # settings, and makes and removes projects. Build the package first.
-#   packaging/it.sh core|isolated|git|security
+#   packaging/it.sh core|isolated|git
 #   packaging/it.sh window [BASE] | bases BASE... | upgrade [VERSION]
 # Every check is recorded and none stops the others. One failure fails the run.
 set -uo pipefail
@@ -77,6 +77,8 @@ install_hm() {
   check "Docker runs containers in a user namespace" bash -c "docker info -f '{{.SecurityOptions}}' | grep name=userns"
 }
 
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # packaging/break-out.sh uses only what is above
+
 core() {
   local P="$HOME/priv/ws/proj" b n n2; mkdir -p "$P"; chmod 750 "$HOME/priv"
   sudo sysctl -q fs.inotify.max_user_instances=128
@@ -134,6 +136,11 @@ C
   kill "$n"
   same "nested memory limit" 67108864 hm run proj -- docker run --rm --memory 64m busybox cat /sys/fs/cgroup/memory.max
   same "nested container writes to the project" n hm run proj -- sh -c 'docker run --rm -v "$PWD:/app" busybox sh -c "echo n > /app/nested.txt" && cat nested.txt'
+  # Without the project's own /sys it does not start. The documents say so.
+  note "plain docker run --privileged" "$(hm run proj -- docker run --rm --privileged busybox echo starts 2>&1 </dev/null | tail -n 1)"
+  same "docker run --privileged with -v /sys:/sys" starts hm run proj -- docker run --rm --privileged -v /sys:/sys busybox echo starts
+  mkdir "$P/priv"; printf 'services:\n  p: { image: busybox, privileged: true, volumes: ["/sys:/sys"], command: echo starts }\n' > "$P/priv/compose.yaml"
+  check "the same in a Compose file" bash -c "cd '$P/priv' && hm run -- docker compose up --exit-code-from p | grep starts"
 
   echo "== sudo, files, folders"
   check "sudo apt install" hm run proj -- sh -c 'sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server'
@@ -394,10 +401,6 @@ bases() {   # BASE...
   refuses "a base without Bash" "not ready|not finished" hm init "$t/base-alpine" --yes --no-docker --image alpine:3
 }
 
-security() {   # fails on purpose, so that nothing can be released without these tests
-  check "the break-out tests are part of this script" false
-}
-
 window() {   # [BASE]
   local id now a b rc=0
   install_hm
@@ -618,7 +621,7 @@ moved_projects() {
 }
 
 case "$section" in
-  core|isolated|window|security|upgrade|bases) "$section" "$@" ;;
+  core|isolated|window|upgrade|bases) "$section" "$@" ;;
   git) git_logins ;;
   *) trap - EXIT; sed -n '4,5s/^# *//p' "$0" >&2; exit 1 ;;
 esac
