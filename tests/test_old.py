@@ -234,6 +234,13 @@ class Apart(OldTest):
                 initcmd.check_new_name(name, False)
         self.assertIn("old setup", self.hm("up", self.folder("elsewhere/app"))[0])
 
+    def test_docker_host_with_hms_own_docker(self):
+        for value, kept in (("unix:///run/hm-docker.sock", False), ("unix:///var/run/hm-docker.sock", os.path.realpath("/var/run") != "/run"),
+                            ("tcp://127.0.0.1:1", True), ("", True)):
+            with self.subTest(value), mock.patch.dict(os.environ, {"DOCKER_HOST": value}):
+                docker.not_as_old()
+                self.assertEqual("DOCKER_HOST" in os.environ, kept)
+
     def test_ports(self):
         self.env("app", self.app, "HM_PORTS=127.0.0.1:3000:3000 8080:80 5000-5002:5000-5002 53:53/udp 0.0.0.0:9000:9000/tcp junk\n")
         self.assertEqual({(a, p) for _, a, p in old.ports()}, {("127.0.0.1", 3000), ("0.0.0.0", 8080), *(("0.0.0.0", n) for n in (5000, 5001, 5002, 9000))})

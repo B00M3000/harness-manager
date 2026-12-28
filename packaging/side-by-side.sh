@@ -35,7 +35,7 @@ watch_old() {   # every way in which something reaches an old project, or it rea
   phase before
   docker exec -d hm-old python3 "$OLD/w.py" inside "$OLD/inside.probe"
   docker exec -d hm-old python3 "$OLD/w.py" hold "$OLD/hold.probe" open-from-old 10.98.7.2 9000
-  py hold "$t/w/hold.probe" open-to-old 127.0.0.1 8123 >/dev/null 2>&1 &
+  py hold "$t/w/host-hold.probe" open-to-old 127.0.0.1 8123 >/dev/null 2>&1 &
   in_lan python3 "$repo/packaging/side-by-side.py" hold "$t/w/lan-hold.probe" open-from-lan 10.98.7.1 8123 >/dev/null 2>&1 &
   py probe "$t/w/host.probe" old-port=http://127.0.0.1:8123/ other-port=http://127.0.0.1:8124/ >/dev/null 2>&1 &
   in_lan python3 "$repo/packaging/side-by-side.py" probe "$t/w/lan.probe" old-from-lan=http://10.98.7.1:8123/ >/dev/null 2>&1 &
@@ -172,6 +172,7 @@ side() {
   check "hm run new claude" bash -c "hm run --new new claude --version | grep '[0-9]'"
   check "ACP in the new project" acp new claude
   check "a DOCKER_HOST of yours does not matter" env DOCKER_HOST=tcp://127.0.0.1:1 hm enter new -- true
+  check "and with hm's own in it, old projects are still found" env DOCKER_HOST=unix:///run/hm-docker.sock hm enter old -- docker version
   echo keep | hm enter new -- sh -c 'cat > ~/marker'
   untouched "in use"
 

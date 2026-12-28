@@ -434,6 +434,7 @@ def run(argv):
     if not argv:
         parser().print_help(sys.stderr)
         return 1
+    docker.not_as_old()
     if name not in ("setup", "version", "help") and not name.startswith("-"):
         docker.join_group([sys.executable, "-I", str(ROOT / "hm"), *argv])
         old.route(argv)   # first: projects of hm 0.2 work also when the rest of this hm does not

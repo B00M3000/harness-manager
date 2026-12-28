@@ -51,6 +51,14 @@ def try_run(args, command=HM):
     return done.returncode, out if done.returncode == 0 else out + _text(done.stderr)
 
 
+def not_as_old():
+    """Without DOCKER_HOST when it names hm's own Docker. The scripts of 0.2 obey it, and would make the
+    containers of an old project in the wrong place."""
+    address = os.environ.get("DOCKER_HOST", "")
+    if address.startswith("unix:///") and os.path.realpath(address.removeprefix("unix://")) == os.path.realpath(SOCKET):
+        del os.environ["DOCKER_HOST"]
+
+
 def old_try(args):
     """try_run for the machine's own Docker, reached the way that 0.2 does it. Only to look."""
     return try_run(args, ("docker",))

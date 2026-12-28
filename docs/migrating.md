@@ -10,12 +10,12 @@ So 0.3 runs **next to** your 0.2 projects, in a Docker service of its own. One `
 
 `hm ls` shows both kinds. The old ones are under "Old setup (0.2)":
 
-    NAME      STATE    AGENTS  PORTS      MEMORY  FOLDER
-    app-try   running  -       8080:3000  8 GB    ~/ws/app-try
+    NAME     STATUS   PORTS      CODE
+    app-try  running  8080:3000  /home/you/ws/app-try
 
     Old setup (0.2)
-    NAME      STATE    PORTS  FOLDER
-    app       running  3000   ~/ws/app
+    NAME  STATUS   PORTS  CODE
+    app   running  3000   /home/you/ws/app
 
 `app` below is the name of your project.
 

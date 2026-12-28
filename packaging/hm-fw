@@ -39,7 +39,8 @@ up() {
     || ipt -t nat -A POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE
 }
 down() {   # the machine's Docker keeps its own rules, and everybody else theirs
-  ip link del hmbr255 2>/dev/null || :
+  # Docker leaves the bridges of the projects behind, and makes them again when it starts.
+  for bridge in /sys/class/net/hmbr*; do ip link del "${bridge##*/}" 2>/dev/null || :; done
   ipt -D DOCKER-USER -j HM-FORWARD 2>/dev/null || :
   ipt -F HM-FORWARD 2>/dev/null || :; ipt -X HM-FORWARD 2>/dev/null || :
   ipt -t nat -D POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null || :

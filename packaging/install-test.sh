@@ -17,6 +17,7 @@ repack() {   # DIR VERSION [SCRIPT]: the local build under another number, with 
   mkdir -p "$1"; dpkg-deb -R /repo/dist/latest/harness-manager.deb /tmp/pkg
   sed -i "s/^Version: .*/Version: $2/" /tmp/pkg/DEBIAN/control; echo "$2" > /tmp/pkg/usr/share/harness-manager/VERSION
   if [ -n "${3:-}" ]; then printf '%s\n' "$3" > /tmp/pkg/usr/share/harness-manager/hm; fi
+  case "$2" in 0.2.*) rm /tmp/pkg/DEBIAN/prerm ;; esac   # those have none, and dpkg would also ask it
   dpkg-deb --root-owner-group -b /tmp/pkg "$1/harness-manager.deb" >/dev/null; rm -r /tmp/pkg
   (cd "$1" && sha256sum harness-manager.deb > SHA256SUMS)
   printf '# Changelog\n\n## Unreleased\n\nnot yet\n\n## %s - 2030-01-01\n\nnew thing \033[31m\n\n## 90.0.0 - 2029-01-01\n\nold thing\n' "$2" > "$1/CHANGELOG.md"
