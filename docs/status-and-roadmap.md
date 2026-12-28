@@ -27,13 +27,23 @@ not use `hm` itself:
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
 
-**0.3.0 itself: nothing on real Docker yet.** `docs/development.md` lists what the CI jobs cover.
+**Moving a real project of 0.2.2 and taking it back, in the CI job `move`** (Ubuntu 24.04 with Docker 28.0.4 and
+29.10.2, and 26.04 with 29.10.2):
+
+- Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
+- Killed three times on the way: `hm up` brought the old project back, and `hm update` finished the move
+- With Docker 28.0.4 the private Docker of 0.2 could not start again, and `hm` repaired it each time
+- No probe of another old project failed meanwhile, and its editor session kept answering
+
+**The rest of 0.3.0:** `docs/development.md` lists what the CI jobs cover.
 Move an item here once its job has passed.
 
 ## Not verified
 
 - Real harness logins and prompts, and real numbers in the usage bar. CI has no accounts
-- Continuing a real conversation after a restart
+- Continuing a real conversation after a restart, or after a move from 0.2. For Antigravity that may not work
+- The commands for databases in `docs/migrating.md`. CI only checks that the old database is still there
+- After `hm rm` of a project that moved, with Docker 28.0.4: the old one needs `hm down` before `hm up`
 - That root in a project cannot change the shared tools. `packaging/it.sh security` tries it
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
