@@ -17,9 +17,9 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from . import config, migrations, project   # all of them now: the install replaces these files
+from . import config, migrations, project, ui   # all of them now: the install replaces these files
 from .errors import HmError
-from .project import clean
+from .ui import clean
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = Path("/usr/share/harness-manager")   # where the .deb puts hm
@@ -38,7 +38,7 @@ execv = os.execv
 
 def show(*lines):
     for line in lines:
-        print(clean(line), flush=True)   # apt and docker print too, and the order matters
+        ui.out(line)   # at once: apt and docker print too, and the order matters
 
 
 def number(text):
@@ -194,7 +194,7 @@ def upgrade(have, new, args):
         if args.dry_run:
             show("Nothing was changed. To go on: hm update")
             return
-        project.confirm(["", f"Install hm {new}?"], args.yes)
+        ui.confirm(["", f"Install hm {new}?"], args.yes)
         install(deb, new)
     hm = str(ROOT / "hm")
     try:
@@ -249,12 +249,12 @@ def finish(args):
     # Known when an older hm update started this one. The way back then names that version.
     old = args.finish or ""
     try:
-        project.confirm(["Do this now?"], args.yes)
+        ui.confirm(["Do this now?"], args.yes)
     except HmError as e:
         raise HmError("\n".join([f"{e} Your projects wait, and nothing is lost. When you are ready: hm update", *_way_back(steps[0])])) from None
     migrations.run_steps(steps, args.stop_running, old)
-    show("", "Done. Start each project with: hm start PROJECT. The first time takes a few minutes.",
-         "Then see them with: hm ls. Check this machine with: hm doctor",
+    show("", "Done. A project starts when you use it: hm window PROJECT. The first time takes a few minutes.",
+         "See them with: hm ls. Check this machine with: hm setup --check",
          "Your old data is still there. To go back: hm update --undo")
 
 
@@ -265,7 +265,7 @@ def carry_strays(args):
     if busy and not args.stop_running:
         raise HmError(f"Still running: {', '.join(busy)}. Finish there first, or add --stop-running. Nothing was changed.")
     try:
-        project.confirm(["", "Carry them over now?"], args.yes)
+        ui.confirm(["", "Carry them over now?"], args.yes)
     except HmError as e:   # hm itself is up to date, so this is no failure
         show(f"{e} hm goes on without them. To carry them over later: hm update")
         return
@@ -283,7 +283,7 @@ def undo(args):
     if problems:
         raise HmError("\n".join([*problems, "Nothing was changed."]))
     old = migrations.old_version(step)
-    project.confirm([f"This takes back: {step.title}", *step.undo_plan(migrations.Context(migrations.backups() / backup))], args.yes)
+    ui.confirm([f"This takes back: {step.title}", *step.undo_plan(migrations.Context(migrations.backups() / backup))], args.yes)
     migrations.undo_step(step, backup)
     show(f"Taken back. Your data is as hm {old} left it, and this hm does not work with that.",
          f"To use hm {old} again: {_reinstall(old)}",
@@ -304,8 +304,9 @@ def lock():
 # --- hm update
 
 def parser():
-    ap = argparse.ArgumentParser(prog="hm update", description="Installs the newest hm and brings your projects and logins along. It shows what is new and "
-                                 "what changes, and asks first. Use it for every upgrade. The coding tools are updated with: hm tools update",
+    ap = ui.Parser(prog="hm update", usage=("hm update [options]", "hm update tools [NAME...]"), description="Installs the newest hm and brings your projects and logins along. It shows what is new and "
+                                 "what changes, and asks first. With 'tools' it updates the coding tools and Git CLIs instead, for all projects.",
+                   examples=(("hm update --check", "is there a new version?"), ("hm update tools", "the newest Claude Code and the others"), ("hm update tools claude@2.1.350", "one tool, in one version")),
                                  epilog="The guide for every version: hm help migrate")
     what = ap.add_mutually_exclusive_group()
     what.add_argument("--check", action="store_true", help="only look for a new version")
@@ -318,7 +319,17 @@ def parser():
     return ap
 
 
+def tools_parser():
+    ap = ui.Parser(prog="hm update tools", usage="hm update tools [NAME...]", description="Installs the newest tools for all projects, or only the ones you name. "
+                   "A tool that is running keeps its version until you start it again. See the versions with: hm --version --verbose")
+    ap.add_argument("names", nargs="*", metavar="NAME", help=f"{', '.join(config.ALL_TOOLS)}; or with a version: claude@2.1.350")
+    return ap
+
+
 def update(argv):
+    if argv[:1] == ["tools"]:
+        from . import tools
+        return tools.update(tools_parser().parse_args(argv[1:]).names)
     args = parser().parse_args(argv)
     if args.plan is not None:
         return plan(args)

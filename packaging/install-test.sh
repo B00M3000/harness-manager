@@ -34,6 +34,8 @@ says "Next: hm setup" "$out" "no next step after a first install"
 [ "$(hm version)" = 90.0.0 ] || fail "hm does not start"
 for d in hmlib guest; do diff -r -x __pycache__ "/repo/$d" "/usr/share/harness-manager/$d" || fail "$d is not complete in the package"; done
 [ -x /usr/share/harness-manager/guest/boot.sh ] || fail "guest/boot.sh cannot be run"
+for f in bash-completion/completions/hm zsh/vendor-completions/_hm fish/vendor_completions.d/hm.fish; do [ -s "/usr/share/$f" ] || fail "no Tab completion: $f"; done
+[ "$(dev 'hm __complete "hm wind"')" = window ] || fail "hm does not answer the Tab key"
 [ -f /usr/lib/sysctl.d/10-harness-manager.conf ] || fail "no settings for file watchers"
 out="$(dev 'hm help migrate')" && says "hm update --undo" "$out" "no guide for moving"
 

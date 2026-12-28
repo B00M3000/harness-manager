@@ -17,6 +17,9 @@ find hmlib guest -type f ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 | whi
   install -D -m "$mode" "$f" "$share/$f"
 done
 install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migrate prints it
+install -D -m 644 completion/hm.bash "$root/usr/share/bash-completion/completions/hm"
+install -D -m 644 completion/_hm "$root/usr/share/zsh/vendor-completions/_hm"
+install -D -m 644 completion/hm.fish "$root/usr/share/fish/vendor_completions.d/hm.fish"
 install -D -m 644 README.md "$root/usr/share/doc/harness-manager/README.md"
 install -m 644 zed-settings.json "$root/usr/share/doc/harness-manager/"
 install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"
@@ -40,6 +43,7 @@ Maintainer: B00M3000 <B00M3000@users.noreply.github.com>
 Section: devel
 Priority: optional
 Depends: python3 (>= 3.12), curl, ca-certificates, gpg
+Recommends: bash-completion
 Suggests: docker-ce
 Homepage: https://github.com/B00M3000/harness-manager
 Description: Run coding harnesses in one container per project

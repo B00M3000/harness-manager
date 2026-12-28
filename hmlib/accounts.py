@@ -2,10 +2,8 @@
 
 Normal projects share the folder DATA/accounts on this machine. An isolated project has a volume of its
 own, so for that one the same functions run inside its container."""
-import argparse
 import contextlib
 import fcntl
-import getpass
 import glob
 import inspect
 import json
@@ -19,7 +17,7 @@ import tarfile
 import tempfile
 from contextlib import suppress
 
-from . import config, docker, plan, project
+from . import config, docker, plan, project, ui
 from .errors import HmError
 
 INSIDE = "/home/dev/.accounts"
@@ -294,32 +292,39 @@ def _secret(question, twice=False):
     if not sys.stdin.isatty():
         value = sys.stdin.readline().rstrip("\r\n")
     else:
-        value = getpass.getpass(f"{question} (hidden): ")
-        if twice and getpass.getpass("The same again: ") != value:
+        value = ui.hidden(question)
+        if twice and ui.hidden("The same again") != value:
             raise HmError("Those two were not the same. Nothing was changed.")
     if not value or not value.isprintable():
         raise HmError("Nothing usable was given, so nothing was changed. Type it, or pass it on stdin.")
     return value
 
 
-def account(argv):
-    ap = argparse.ArgumentParser(prog="hm account", description="The accounts of the tools. Normal projects share them; an isolated project has its own.")
+def parser():
+    ap = ui.Parser(prog="hm account", usage="hm account COMMAND [-p PROJECT] ...", description="The accounts of the tools. Normal projects share them; an isolated project has its own.",
+                   examples=(("hm account ls", "all accounts, and which are logged in"), ("hm account set claude@router ANTHROPIC_API_KEY", "asks for the value"),
+                             ("hm account export accounts.gpg", "all of them in one encrypted file")),
+                   epilog="A new account is made with: hm run --new PROJECT TOOL@ACCOUNT")
     sub = ap.add_subparsers(dest="do", metavar="COMMAND", required=True)
-    common = argparse.ArgumentParser(add_help=False)
+    common = ui.Parser(add_help=False)
     common.add_argument("-p", "--project", metavar="PROJECT", help="the accounts of this isolated project")
-    ask = argparse.ArgumentParser(add_help=False)
+    ask = ui.Parser(add_help=False)
     ask.add_argument("-y", "--yes", action="store_true", help="do not ask")
-    sub.add_parser("ls", parents=[common], help="list accounts, and which are logged in")
+    sub.add_parser("ls", parents=[common], usage="hm account ls [-p PROJECT]", help="list accounts, and which are logged in")
     for name, text in (("set", "keep an API key or endpoint for one account; the value is asked for, or read from stdin"),
                        ("unset", "remove such a key")):
-        c = sub.add_parser(name, parents=[common], help=text, description=text)
+        c = sub.add_parser(name, parents=[common], usage=f"hm account {name} TOOL@ACCOUNT KEY [-p PROJECT]", help=text, description=f"{text[:1].upper()}{text[1:]}.")
         c.add_argument("account", metavar="TOOL@ACCOUNT")
         c.add_argument("key", metavar="KEY")
-    sub.add_parser("rm", parents=[common, ask], help="remove an account").add_argument("account", metavar="TOOL@ACCOUNT")
+    sub.add_parser("rm", parents=[common, ask], usage="hm account rm TOOL@ACCOUNT [-p PROJECT] [--yes]", help="remove an account").add_argument("account", metavar="TOOL@ACCOUNT")
     for name, text in (("export", "save all accounts in one encrypted file"), ("import", "add the accounts from such a file")):
-        c = sub.add_parser(name, parents=[common, ask], help=text, description=f"{text}. The passphrase is asked for, or is the first line of stdin.")
+        c = sub.add_parser(name, parents=[common, ask], usage=f"hm account {name} FILE [-p PROJECT] [--yes]", help=text, description=f"{text[:1].upper()}{text[1:]}. The passphrase is asked for, or is the first line of stdin.")
         c.add_argument("file", metavar="FILE")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def account(argv):
+    args = parser().parse_args(argv)
 
     p = None
     if args.project:
@@ -334,11 +339,11 @@ def account(argv):
     elif args.do == "set":
         tool, name, key = *config.check_account(args.account), _key(args.key)
         _on(p, change_key, tool, name, key, _secret(f"Value of {key}"))
-        print(f"{tool}@{name} has {key} now. A tool that is running gets it at its next start.")
+        ui.done(f"{tool}@{name} has {key} now. A tool that is running gets it at its next start.")
     elif args.do == "unset":
         tool, name = config.check_account(args.account)
         _on(p, change_key, tool, name, _key(args.key, new=False), None)
-        print(f"{tool}@{name} no longer has {args.key}.")
+        ui.done(f"{tool}@{name} no longer has {args.key}.")
     elif args.do == "rm":
         remove(p, *config.check_account(args.account), args.yes)
     elif args.do == "export":
@@ -350,11 +355,17 @@ def account(argv):
 def ls(p=None):
     found = _accounts(p)
     if not found:
-        print("No accounts yet. A tool makes one when you start it: hm run PROJECT claude")
-    wide = max((len(f"{t}@{a}") for t, a, *_ in found), default=0)
-    for tool, name, login, keys in found:
-        state = "logged in" if login else "not logged in"
-        print(f"{tool + '@' + name:{wide}}  {state}" + (f", keys: {' '.join(keys)}" if keys else ""))
+        ui.say("No accounts yet. A tool makes one when you start it: hm run PROJECT claude")
+        return
+    ui.table(("ACCOUNT", "LOGIN", "KEYS"), [[f"{tool}@{name}", ("logged in", "green") if login else ("not logged in", "yellow" if not keys else "dim"), " ".join(keys)]
+                                            for tool, name, login, keys in found], signs=["on" if login or keys else "off" for _, _, login, keys in found])
+
+
+def names(p):
+    """The accounts that this project can use."""
+    if p.isolated:
+        project.ensure_running(p)
+    return [f"{tool}@{name}" for tool, name, *_ in _accounts(p if p.isolated else None)]
 
 
 def remove(p, tool, name, yes):
@@ -365,11 +376,11 @@ def remove(p, tool, name, yes):
     for q in [p] if p else [q for q in config.all_projects() if not q.isolated]:
         with suppress(HmError):   # without Docker nothing can be using it
             busy += [q.name] if name_at in project.sessions(q) else []
-    project.confirm([f"This removes {name_at} for good: its login, settings and conversations.",
+    ui.confirm([f"This removes {name_at} for good: its login, settings and conversations.",
                      *([f"It is in use right now in: {', '.join(busy)}"] if busy else [])], yes)
     with _staging(p):
         _on(p, remove_account, tool, name, _place(p))
-    print(f"{name_at} is removed.")
+    ui.done(f"{name_at} is removed.")
 
 
 # --- one encrypted file with all accounts
@@ -401,7 +412,7 @@ def export(p, file, yes):
         raise HmError("There are no accounts to export.")
     file = os.path.abspath(os.path.expanduser(file))
     if os.path.lexists(file):
-        project.confirm([f"{file} exists. This replaces it."], yes)
+        ui.confirm([f"{file} exists. This replaces it."], yes)
     passphrase = _secret("Passphrase for the file", twice=True)
     temp = f"{file}.{os.getpid()}.part"
     try:
@@ -422,8 +433,8 @@ def export(p, file, yes):
     finally:
         with suppress(FileNotFoundError):
             os.unlink(temp)
-    print(f"Saved {len(names)} accounts, encrypted, in {file}")
-    print("It has every login in it, so keep the passphrase somewhere else. A Claude login can stop working "
+    ui.done(f"Saved {len(names)} accounts, encrypted, in {file}")
+    ui.note("It has every login in it, so keep the passphrase somewhere else. A Claude login can stop working "
           "in one place when the other place renews it; then log in again there.")
 
 
@@ -471,9 +482,8 @@ def import_(p, file, yes):
             if _tar(p, ["--no-same-owner", "--no-same-permissions", "-xf", "-", "-C", stage, *("/".join(n) for n in chosen)], stdin=tar) != 0:
                 raise HmError("The accounts could not be unpacked, see above. Nothing was changed.")
             _on(p, finish_import, stage, chosen)
-    print(f"Added: {', '.join('@'.join(n) for n in chosen)}")
+    ui.done(f"Added: {', '.join('@'.join(n) for n in chosen)}")
 
 
 def _replace(name):
-    print(f"{'@'.join(name)} exists here. Replace its login, settings and conversations? [y/N]: ", end="", file=sys.stderr, flush=True)
-    return sys.stdin.readline().strip().lower() in ("y", "yes")
+    return ui.yes_no(f"{'@'.join(name)} exists here. Replace its login, settings and conversations?", False)

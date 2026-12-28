@@ -1,29 +1,33 @@
 """hm window: the project's tmux workspace, opened on this terminal."""
-import argparse
 import os
 import re
 import signal
 import sys
 
-from . import cli, config, docker, plan, project
+from . import config, docker, plan, project, ui
 from .errors import HmError
 
 TOOLS = ("claude", "qwen", "agy")   # what guest/manager.py can run
 
 
+def parser():
+    ap = ui.Parser(
+        prog="hm window", usage="hm window [PROJECT] [TOOL[@ACCOUNT]] [-n NAME]",
+        description="Opens the project's windows here. They keep running when you leave (Ctrl+\\ then d) or the connection breaks.",
+        examples=(("hm window app", "the windows, or the chooser"), ("hm window app claude@work", "a new window with a tool"), ("ssh -t HOST hm window app", "from another machine")))
+    ap.add_argument("words", nargs="*", metavar="PROJECT, TOOL[@ACCOUNT]", help="without PROJECT: the one of this folder; with TOOL: a new window for it")
+    ap.add_argument("-n", "--name", help="name of the new window, or of the open one to go to")
+    return ap
+
+
 def parse(argv):
     """(project or None for the current folder, tool or None, name or None)"""
-    parser = argparse.ArgumentParser(
-        prog="hm window", usage="hm window [PROJECT] [TOOL[@ACCOUNT]] [-n NAME]",
-        description="Opens the project's windows here. They keep running when you leave (Ctrl+\\ then d) or the connection breaks.")
-    parser.add_argument("words", nargs="*", metavar="PROJECT, TOOL[@ACCOUNT]", help="without PROJECT: the one of this folder; with TOOL: a new window for it")
-    parser.add_argument("-n", "--name", help="name of the new window, or of the open one to go to")
-    args = parser.parse_intermixed_args(argv)
+    args = parser().parse_intermixed_args(argv)
     words = args.words
     if len(words) > 2:
-        parser.error("give at most a project and a tool")
+        parser().error("give at most a project and a tool")
     # A project can be called "claude". Then the word means the project, as the tool can be started inside.
-    tool = words.pop() if words and (len(words) == 2 or (cli.is_tool(words[0]) and not cli.is_project(words[0]))) else None
+    tool = words.pop() if words and (len(words) == 2 or (config.is_tool(words[0]) and not config.is_project(words[0]))) else None
     if tool:
         name, _ = config.check_account(tool)
         if name not in TOOLS:
@@ -37,8 +41,8 @@ def window(argv):
     name, tool, title = parse(argv)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise HmError("hm window needs a terminal. Over ssh, add -t: ssh -t HOST hm window PROJECT")
-    p = cli.find(name)
-    folder = cli.workdir(p)
+    p = project.find(name)
+    folder = project.workdir(p)
     project.ensure_running(p)
     note, dead = _views(p)
     device = _device(note)

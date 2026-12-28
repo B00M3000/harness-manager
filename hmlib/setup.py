@@ -1,6 +1,5 @@
 """hm setup: Docker, your access to it, and the settings that keep root in a project from being root here.
 hm update uses docker_plan() and change_docker() too, after it has carried over the projects of hm 0.2."""
-import argparse
 import contextlib
 import difflib
 import grp
@@ -16,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import docker, migrations, move, project
+from . import config, docker, migrations, move, project, ui
 from .errors import HmError
 
 USER = "hm-remap"
@@ -131,10 +130,11 @@ def _restart_docker():
         _sh("sudo", "systemctl", "restart", "docker", check=False)
     else:
         _sh("sudo", "service", "docker", "restart", check=False)
-    for _ in range(WAIT):
-        if docker.try_run(["version"])[0] == 0:
-            return True
-        time.sleep(1)
+    with ui.busy("Waiting for Docker"):
+        for _ in range(WAIT):
+            if docker.try_run(["version"])[0] == 0:
+                return True
+            time.sleep(1)
     return False
 
 
@@ -180,19 +180,35 @@ def _changes(path, old, new):
     return [f"  {path}:", *(f"    {line}" for line in lines if not line.startswith("@@"))] if lines else []
 
 
+def _shown(names):
+    """For people: a project by its own name, and every other container by the name that Docker knows."""
+    ours = {p.container: p.name for p in config.all_projects()}
+    return ", ".join(dict.fromkeys(ours.get(n.partition("-port-")[0], n) for n in names))
+
+
 def _running():
     return docker.run(["ps", "--format", "{{.Names}}"], quiet=True).split()
 
 
 # --- hm setup
 
-def setup(argv):
-    ap = argparse.ArgumentParser(prog="hm setup", description="Prepares this machine: installs Docker if it is missing, lets you use it, "
+def parser():
+    ap = ui.Parser(prog="hm setup", usage="hm setup [--check | --undo] [--yes]", description="Prepares this machine: installs Docker if it is missing, lets you use it, "
                                  "and changes its settings so that root in a project is not root here. "
                                  "It shows every change and asks first. It is safe to run again.")
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask")
-    ap.add_argument("--undo", action="store_true", help="give Docker its previous settings back")
-    args = ap.parse_args(argv)
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument("--check", action="store_true", help="only look if this machine and your projects are in order")
+    what.add_argument("--undo", action="store_true", help="give Docker its previous settings back")
+    return ap
+
+
+def setup(argv):
+    args = parser().parse_args(argv)
+    if args.check:
+        from . import check
+        docker.join_group([sys.executable, "-I", str(Path(__file__).resolve().parent.parent / "hm"), "setup", *argv])
+        return check.check()
     if os.geteuid() == 0:
         raise HmError("Run hm setup as your normal user, not with sudo. It asks for your password when it needs it.")
     if args.undo:
@@ -213,9 +229,9 @@ def setup(argv):
     migrations.start_new()   # stops when there is something of an older hm: the change below would hide it
     lines = docker_plan()
     if lines:
-        project.confirm(lines, args.yes)
+        ui.confirm(lines, args.yes)
         change_docker()
-    print("Docker is ready. Next: hm init")
+    ui.done("Docker is ready. Next: hm init")
 
 
 def _docker_itself(yes):
@@ -233,7 +249,7 @@ def _docker_itself(yes):
         lines.append("  Install Docker, with the script from https://get.docker.com")
     if join:
         lines.append(f"  Add {user} to the docker group. Its members can do anything on this machine, like root.")
-    project.confirm(lines, yes)
+    ui.confirm(lines, yes)
     if install:
         with tempfile.TemporaryDirectory() as folder:
             script = os.path.join(folder, "get-docker.sh")
@@ -292,9 +308,9 @@ def docker_plan():
         lines += ["", "Docker then no longer shows the containers, images and volumes it has now. They are not deleted,",
                   "and can be brought back. Images are downloaded again when something needs them."]
         if others:
-            lines.append(f"OTHER CONTAINERS THAT DISAPPEAR FROM DOCKER THIS WAY: {', '.join(others)}")
+            lines.append(f"OTHER CONTAINERS THAT DISAPPEAR FROM DOCKER THIS WAY: {_shown(others)}")
         if set(running) - set(old):
-            lines.append(f"Running now, and stopped by this: {', '.join(n for n in running if n not in old)}")
+            lines.append(f"Running now, and stopped by this: {_shown(n for n in running if n not in old)}")
     return lines
 
 
@@ -356,11 +372,11 @@ def undo(yes):
         lines += [*_changes(DAEMON, now, before), "  Docker restarts. It then shows its earlier containers, images and volumes again.",
                   "  Projects made with this version of hm are no longer shown. They are not deleted: hm setup or hm update brings them back."]
         if running:
-            lines.append(f"  Running now, and stopped by this: {', '.join(running)}")
+            lines.append(f"  Running now, and stopped by this: {_shown(running)}")
     if move.moved():
         lines += [f"  The settings of hm 0.2 go back from {move.old_dir()} to where it looks for them.",
                   "  Tools you used since the move may ask you to log in again."]
-    project.confirm(lines, yes)
+    ui.confirm(lines, yes)
     if remapped or restart:
         try:
             if running:
@@ -372,4 +388,4 @@ def undo(yes):
             raise
         _sh("sudo", "rm", "-f", BEFORE)
     move.put_back()
-    print("Docker has its previous settings back.")
+    ui.done("Docker has its previous settings back.")

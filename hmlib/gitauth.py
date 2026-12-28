@@ -1,12 +1,11 @@
 """Logs a project in to GitHub, Gitea or Forgejo, and keeps logins you want to use again.
 What happens inside the project is in guest/git-login, which also handles SSH addresses."""
-import getpass
 import json
 import os
 import re
 import sys
 
-from . import config, docker, plan, project
+from . import config, docker, plan, project, ui
 from .errors import HmError
 
 KINDS = ("github", "gitea", "forgejo")
@@ -49,8 +48,8 @@ def get_token(kind, url):
             raise HmError(f"Put the {kind} token in the environment variable HM_GIT_TOKEN to log in without a terminal.")
         if kind == "github":
             return None
-        print(f"Create a token at {url}/user/settings/applications with read:user and write:repository.", file=sys.stderr)
-        token = getpass.getpass("Token (hidden): ").strip()
+        ui.say(f"Create a token at {url}/user/settings/applications with read:user and write:repository.")
+        token = ui.hidden("Token").strip()
     return check_token(token)
 
 
@@ -73,10 +72,10 @@ def auth(p, kind, url=None, label=None, token=None):
     if token is None:
         token = _browser(p)
     try:   # the token goes in on stdin, so it never shows in a list of processes
-        user = project.clean(docker.run(_exec(p, [LOGIN, "login", kind, url]), input=token + "\n")).strip()
+        user = ui.clean(docker.run(_exec(p, [LOGIN, "login", kind, url]), input=token + "\n")).strip()
     except HmError:   # the reason is on the terminal already
         raise HmError(f"{p.name} is not logged in to {url}, see above.") from None
-    print(f"Logged in {p.name} to {url} as {user}")
+    ui.done(f"Logged in {p.name} to {url} as {user}")
     if label:
         _save(label, {"kind": kind, "url": url, "user": user, "token": token})
 
@@ -100,7 +99,7 @@ def get_config(p, key):
 def _browser(p):
     """gh shows a code and an address. Returns the token that it got."""
     if docker.call(_exec(p, ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"], tty=True)) != 0:
-        raise HmError(f"The GitHub login did not finish. To try again: hm auth {p.name} github")
+        raise HmError(f"The GitHub login did not finish. To try again: hm git {p.name} github")
     return check_token(docker.run(_exec(p, ["gh", "auth", "token", "--hostname", "github.com"])).strip())
 
 
@@ -128,9 +127,9 @@ def saved(label):
         return {"kind": login["kind"], "url": url, "user": str(login.get("user", "")), "token": check_token(login["token"])}
     except FileNotFoundError:
         raise HmError(f"No saved login called '{label}'. Saved: {', '.join(labels()) or 'none'}. "
-                      "Save one with: hm auth PROJECT KIND URL --save NAME") from None
+                      "Save one with: hm git PROJECT KIND URL --save NAME") from None
     except (OSError, ValueError, KeyError, TypeError):
-        raise HmError(f"{file} is damaged. Save the login again with: hm auth PROJECT KIND URL --save {label}") from None
+        raise HmError(f"{file} is damaged. Save the login again with: hm git PROJECT KIND URL --save {label}") from None
 
 
 def _check_folder():
@@ -148,4 +147,4 @@ def _check_folder():
 
 def _save(label, login):
     config.write_private(_folder() / f"{label}.json", json.dumps(login, indent=2) + "\n")
-    print(f"Saved this login as {label}. Use it in another project: hm auth PROJECT --use {label}")
+    ui.done(f"Saved this login as {label}. Use it in another project: hm git PROJECT --use {label}")

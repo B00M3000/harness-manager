@@ -3,7 +3,6 @@ import ipaddress
 import json
 import os
 import re
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +12,7 @@ from .errors import HmError
 
 SCHEMA = 1
 TOOLS = ("claude", "qwen", "agy")   # the ones with accounts; gh, gt and fj use the project's own Git login
+ALL_TOOLS = ("docker", "node", "claude", "qwen", "agy", "gh", "gt", "fj")   # what hm update tools installs for all projects
 PRESETS = {
     "node": "node:24-trixie",
     "python": "python:3.14-trixie",
@@ -89,6 +89,24 @@ def check_name(name):
     if name in RESERVED or "-port-" in name:
         raise HmError(f"The project name '{name}' is reserved. Pick another one.")
     return name
+
+
+def check_new_name(name):
+    """For a project that is made now. Older ones can be called like a tool."""
+    if check_name(name) in TOOLS:
+        raise HmError(f"'{name}' is the name of a tool. Pick another project name, such as {name}-app.")
+    return name
+
+
+def is_tool(word):
+    return word.partition("@")[0] in TOOLS
+
+
+def is_project(word):
+    try:
+        return exists(word)
+    except HmError:
+        return False
 
 
 def slug(folder):
@@ -237,7 +255,7 @@ def load(name):
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise HmError(f"No project called '{name}'. See hm ls, or create one with: hm init") from None
+        raise HmError(f"No project called '{name}'. See hm ls, or make one with: hm init") from None
     except (OSError, ValueError) as e:
         raise HmError(f"Cannot read {file}: {e}") from None
     try:
@@ -294,7 +312,8 @@ def all_projects():
         try:
             found.append(load(file.stem))
         except HmError as e:
-            print(f"Skipped: {e}", file=sys.stderr)
+            from . import ui
+            ui.warn(f"Skipped: {e}")
     return found
 
 

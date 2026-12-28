@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import signal
 import socket
 import socketserver
@@ -147,6 +148,17 @@ class Launch(TempTest):
         for f in (folder, folder.parent):
             self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o700)
 
+    def test_notes_which_accounts_a_project_uses(self):
+        used = self.home / ".hm/used"
+        self.account("claude/work")
+        for tool in ("claude", "claude@work", "claude@work"):
+            self.launch(tool)
+        self.assertEqual(sorted(f.name for f in used.iterdir()), ["claude@default", "claude@work"])
+        self.assertEqual(stat.S_IMODE(used.stat().st_mode), 0o700)
+        shutil.rmtree(used)
+        used.write_text("in the way")
+        self.assertEqual(self.launch("claude")[0].returncode, 0)   # it is only a note
+
     def test_named_account_is_made_private(self):
         folder = Path(self.account("claude/work"))
         folder.chmod(0o755)
@@ -253,7 +265,7 @@ class Launch(TempTest):
         (self.tools / "claude/current").unlink()
         done, _, _ = self.launch("claude")
         self.assertEqual((done.returncode, done.stdout), (127, ""))
-        self.assertIn("hm tools update claude", done.stderr)
+        self.assertIn("hm update tools claude", done.stderr)
         self.assertFalse((self.home / ".accounts/claude").exists())
 
     def test_exit_code(self):
@@ -394,7 +406,7 @@ class Boot(TempTest):
         (self.t / "state/ready").touch()
         (self.t / "tools/docker/current").unlink()
         p = self.start()
-        self.assertIn("hm tools update docker", p.stdout.readline())
+        self.assertIn("hm update tools docker", p.stdout.readline())
         self.assertEqual(p.stdout.readline(), "portd\n")
         self.stop(p, 3)
 

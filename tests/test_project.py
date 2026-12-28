@@ -5,7 +5,7 @@ import stat
 import threading
 from unittest import mock
 
-from hmlib import config, plan, project
+from hmlib import config, plan, project, ui
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest
@@ -105,7 +105,7 @@ class Create(ProjectTest):
     def test_failed_setup_goes_on_later(self):
         self.docker.on("exec hm-app /opt/hm/setup.sh", code=1)
         for _ in range(2):   # also when the container is running by then
-            with self.assertRaisesRegex(HmError, "hm start app"):
+            with self.assertRaisesRegex(HmError, "hm enter app"):
                 project.create(self.p)
         self.docker.rules.clear()
         project.ensure_running(self.p)
@@ -189,7 +189,7 @@ class Create(ProjectTest):
         self.p.ports = [3000, "8080:80"]
         self.docker.on("run hm-app-port-3000", err="port is already allocated", code=125)
         project.create(self.p)
-        self.assertIn("port 3000 is not open", self.err.getvalue())
+        self.assertIn("Port 3000 is not open. Port 3000 of this machine is in use", self.err.getvalue())
         self.assertIn("hm-app-port-80", self.docker.containers)
         self.assertIn(["rm", "-f", "hm-app-port-3000"], self.docker.calls)
 
@@ -221,20 +221,24 @@ class Running(ProjectTest):
         self.assertIn("HM_PACKAGES=openssh-server", self.setups()[0])
         self.assertEqual(self.docker.find("volume", "rm"), [])
 
-    def test_restart(self):
-        self.p.ports = [3000]
+    def test_the_image_is_downloaded_only_when_it_is_missing(self):
         self.made()
-        project.restart(self.p)
-        self.assertEqual(self.docker.find("restart"), [["restart", "-t", "30", "hm-app"]])
+        self.assertEqual(self.docker.find("pull"), [])
         self.docker.containers.clear()
-        project.restart(self.p)
-        self.assertEqual(set(self.docker.containers), {"hm-app", "hm-app-port-3000"})
+        self.docker.on("image inspect", err="No such image", code=1)
+        project.ensure_running(self.p)
+        self.assertEqual(self.docker.find("pull"), [["pull", "-q", "node:24-trixie"]])
+        self.docker.containers.clear()
+        self.docker.on("pull", err="Error response from daemon: manifest unknown\n\nRun 'docker pull --help' for more information\n", code=1)
+        with self.assertRaises(HmError) as e:
+            project.ensure_running(self.p)
+        self.assertEqual(str(e.exception), "The base image node:24-trixie could not be downloaded. manifest unknown")
 
     def test_a_container_that_does_not_start(self):
         self.made()
         project.stop(self.p)
         self.docker.on("start hm-app", err="network hm-app not found", code=1)
-        with self.assertRaisesRegex(HmError, "network hm-app not found\n.*docker rm hm-app"):
+        with self.assertRaisesRegex(HmError, "app does not start.*network hm-app not found\n.*docker rm hm-app"):
             project.ensure_running(self.p)
 
     def test_docker_is_down(self):
@@ -258,8 +262,8 @@ class Running(ProjectTest):
         self.docker.on("exec hm-app bash -s", out=f"bash\nclaude@w{evil}\n{evil}\nx y\nqwen@a\rb\n{'x' * 81}\n")
         self.assertEqual(project.sessions(self.p), ["bash", "claude", "something", "qwen"])
         with self.assertRaises(HmError):
-            project.confirm([f"This stops {evil}\tapp"], False)
-        project.say(f"x{evil}y")
+            ui.confirm([f"This stops {evil}\tapp"], False)
+        ui.say(f"x{evil}y")
         self.assertNotRegex(self.err.getvalue(), "[\x1b\x07]")
 
     def test_lock(self):
@@ -295,17 +299,17 @@ class Remove(ProjectTest):
         project.remove(self.p)   # again, after a crash half way
 
     def test_confirm(self):
-        self.assertTrue(project.confirm(["This removes x."], True))
+        self.assertTrue(ui.confirm(["This removes x."], True))
         with self.assertRaisesRegex(HmError, "nothing was changed.*--yes"):
-            project.confirm(["This removes x."], False)
+            ui.confirm(["This removes x."], False)
         for typed, ok in (("y\n", True), ("YES\n", True), ("\n", False), ("n\n", False), ("", False), ("yellow\n", False)):
             with self.subTest(typed=typed):
                 self.terminal(typed)
                 if ok:
-                    self.assertTrue(project.confirm(["x"], False))
+                    self.assertTrue(ui.confirm(["x"], False))
                 else:
                     with self.assertRaisesRegex(HmError, "Nothing was changed"):
-                        project.confirm(["x"], False)
+                        ui.confirm(["x"], False)
         self.assertIn("This removes x.", self.err.getvalue())
         self.assertEqual(self.out.getvalue(), "")
 
@@ -368,8 +372,12 @@ class Changes(ProjectTest):
     def test_port_that_is_taken_is_not_saved(self):
         self.made()
         self.docker.on("run hm-app-port-3000", err="port is already allocated", code=125)
-        with self.assertRaisesRegex(HmError, "already allocated"):
+        with self.assertRaisesRegex(HmError, "Port 3000 of this machine is in use.*3001:3000"):
             project.add_port(self.p, "3000")
+        self.docker.on("run hm-app-port-3000", err="docker: Error response from daemon: odd\n\nRun 'docker run --help' for more information", code=125)
+        with self.assertRaises(HmError) as e:
+            project.add_port(self.p, "3000")
+        self.assertEqual(str(e.exception), "Port 3000 could not be opened. Something went wrong in Docker: odd")
         self.assertEqual(config.load("app").ports, [])
         self.assertIn(["rm", "-f", "hm-app-port-3000"], self.docker.calls)
 

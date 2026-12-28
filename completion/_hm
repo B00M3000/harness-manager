@@ -1,0 +1,11 @@
+#compdef hm
+# Tab completion for hm in zsh. "hm __complete LINE" knows the words.
+local word
+for word in ${(f)"$($words[1] __complete "${(j: :)words[1,CURRENT-1]} $PREFIX" 2>/dev/null)"}; do
+  case $word in
+    :dirs) _files -/ ;;
+    :files) _files ;;
+    *=) compadd -S '' -- $word ;;   # a value follows
+    *) compadd -- $word ;;
+  esac
+done

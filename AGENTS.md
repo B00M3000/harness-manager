@@ -3,7 +3,7 @@
 `hm` runs coding harnesses (Claude Code, Qwen Code, Antigravity CLI) in one permanent
 Docker container per project. The host side is Python 3.12+ with only the standard library;
 the scripts inside the container are in `guest/`. Editors connect over ACP (Agent Client
-Protocol) through `docker exec`. It ships as a `.deb` for Debian and Ubuntu; the repo is
+Protocol) through `docker exec`. It ships as a `.deb` for Ubuntu; the repo is
 public.
 
 Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
@@ -14,20 +14,25 @@ changing how containers, logins or Docker work.
 | Path | What it is |
 |---|---|
 | `hm` | Entry script; starts `hmlib/cli.py` |
-| `hmlib/cli.py` | Commands and options, also the ones kept from 0.2.1 |
+| `hmlib/cli.py`, `commands.py` | Finds the function for a command; the list of commands that the help and the Tab key show |
+| `hmlib/run.py`, `projects.py`, `check.py` | `hm run`, `enter` and `acp`; `hm ls`, `set`, `stop` and `rm`; `hm setup --check` |
+| `hmlib/old.py` | The commands of 0.2, which keep working until at least 1.0 |
+| `hmlib/ui.py` | How `hm` looks: the only file that prints, asks and shows help |
+| `hmlib/complete.py` | What the Tab key suggests |
+| `completion/hm.bash`, `_hm`, `hm.fish` | The Tab key in bash, zsh and fish. They only ask `hm __complete` |
 | `hmlib/config.py` | Settings files, and the checks for everything a user types |
 | `hmlib/docker.py`, `errors.py` | The only module that runs `docker`; `HmError`, a message for the user |
 | `hmlib/plan.py` | Pure functions that build Docker arguments. The security rules are here |
 | `hmlib/project.py` | Create, start, stop, remove, ports, memory |
 | `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup` |
 | `hmlib/update.py`, `migrations.py`, `move.py` | `hm update`; the steps that bring older data along; the step from 0.2 |
-| `hmlib/gitcmd.py`, `ask.py` | `hm auth`, and the Git questions that `hm init` shares with it; questions on the terminal |
+| `hmlib/gitcmd.py` | `hm git`, and the Git questions that `hm init` shares with it |
 | `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
 | `hmlib/tools.py`, `window.py` | The shared tools volume; `hm window` |
 | `guest/` | Mounted read-only at `/opt/hm` in every project |
 | `guest/boot.sh`, `setup.sh` | Runs as long as the container does; prepares a new container |
 | `guest/launch`, `guest/tools/*.json` | Starts a tool under an account; one file per tool |
-| `guest/git-login` | Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth` |
+| `guest/git-login` | Git's credential helper, SSH addresses over HTTPS, and the login step of `hm git` |
 | `guest/window`, `manager.py`, `tmux.conf` | The workspace and its chooser |
 | `guest/usage.py`, `usage-bar` | Collects and shows usage |
 | `guest/portd.py`, `relay.js` | The two ends of an opened port |
@@ -76,7 +81,7 @@ Security, do not weaken these without the maintainer's agreement:
 - Root in a project can undo a read-only mount. Anything shared between projects must also
   belong to a user that no project has.
 - Text from files, tools or agents is reduced to safe characters before it reaches a tmux
-  format or the terminal. On the host, check what a container answers (`project.clean`): root in a
+  format or the terminal. On the host, check what a container answers (`ui.clean`): root in a
   project can replace every program in it.
 - Never write or unpack in the accounts folder by path: agents can put links there. Open folders with
   `O_NOFOLLOW`, and prepare new files outside of it.
@@ -103,14 +108,20 @@ Behaviour:
 
 - Mount the project at the same path inside and outside.
 - No TTY (`-t`) for `hm acp`. Only the tool writes to its stdout; `hm` uses stderr.
-- Error messages say what to do next.
+- Error messages say what to do next. They name projects, never containers, volumes or networks. Docker's
+  own text may only follow a sentence of `hm`, when something unexpected failed.
+- Print only through `hmlib/ui.py`: `ui.out` and `ui.table` for results, and `ui.done`, `note`, `warn`
+  and `step` for messages on stderr. Write a command as `Run: hm ...`, so that it gets its colour.
 
 When you add something:
 
-- **A command:** add it in `hmlib/cli.py` with help text, to `docs/cheatsheet.md`, and a test in
-  `tests/`. A story through several modules goes into `tests/test_flow.py`.
+- **A command:** the maintainer agreed to a fixed list of twelve, so ask first. Then add it to
+  `FUNCTIONS` in `hmlib/cli.py`, to `hmlib/commands.py` and `complete.py`, to `docs/cheatsheet.md`, to the
+  list in `packaging/docs-test.sh`, and a test in `tests/`. A story through several modules goes into `tests/test_flow.py`.
 - **A setting:** add it to `Project` in `hmlib/config.py` with a default and a check, so old
-  settings files still load. Then add the option, question and summary line in `initcmd.py`.
+  settings files still load. Then add the option, question and summary line in `initcmd.py`, and
+  `hm set` and `hm ls PROJECT` in `projects.py`.
+- **An option:** add it to the parser and to `OPTIONS` in `hmlib/complete.py`. A test compares them.
 - **A tool:** add `guest/tools/TOOL.json`, its download in `guest/update-tools.sh`, and its
   name to `TOOLS` in `hmlib/config.py`.
 - **A file:** put it in `hmlib/` or `guest/`. The `.deb` takes both folders whole. Scripts

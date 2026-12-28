@@ -31,6 +31,10 @@ def ids(text):
 
 
 class SubidText(HmTest):
+    def test_projects_go_by_their_own_name(self):
+        config.save(config.Project("app", str(self.folder("ws/app")), "node:24-trixie"))
+        self.assertEqual(setup._shown(["hm-app", "hm-app-port-3000", "hm-other", "my-db"]), "app, hm-other, my-db")
+
     def test_new(self):
         self.assertEqual(setup.subid_text("", 1000, 1000000), "hm-remap:1000000:1000\nhm-remap:1000:1\nhm-remap:1001001:64535\n")
 

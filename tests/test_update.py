@@ -488,6 +488,6 @@ class GuideTest(unittest.TestCase):
     def test_guide(self):
         """What hm help migrate prints."""
         text = (Path(update.__file__).resolve().parent.parent / "docs/migrating.md").read_text(encoding="utf-8")
-        for words in ("hm update --undo", "pg_dumpall", "mysqldump", "HM_INSTALL_VERSION=0.2.2", "NOT carried over", "docker volume ls", "hm start app"):
+        for words in ("hm update --undo", "pg_dumpall", "mysqldump", "HM_INSTALL_VERSION=0.2.2", "NOT carried over", "docker volume ls", "hm setup --check"):
             self.assertIn(words, text)
         self.assertEqual([c for c in text if c != "\n" and not c.isprintable()], [])

@@ -13,8 +13,10 @@
 | Use another account | `hm run app claude@work` |
 | Make a new account | `hm run --new app claude@work` |
 | Open a shell in the project | `hm enter app` |
-| Run one command inside | `hm enter app -- npm test` |
+| Run one command inside | `hm run app -- npm test` |
 | See all projects | `hm ls`, or `hm ls --isolated` |
+| See one in full: ports, memory, accounts, what runs | `hm ls app` |
+| Not type names | Press Tab. It knows projects, tools, accounts and options |
 
 ## In hm window
 
@@ -49,22 +51,24 @@ Press `Ctrl-\`, let go, then:
 | Set one up | `hm init` |
 | Set one up without questions | `hm init ~/ws/app --yes --repo URL --image python` |
 | Set one up for code I do not trust | `hm init --isolated --repo URL` |
-| Start, stop or restart it | `hm start app`, `hm stop app`, `hm restart app` |
-| Limit its memory, or not | `hm memory app 8g`, `hm memory app none` |
+| Start it | Use it: `hm window`, `hm run` and `hm enter` start it |
+| Stop it | `hm stop app` |
+| See what can be changed | `hm set app` |
+| Limit its memory, or not | `hm set app memory=8g`, `hm set app memory=none` |
 | Remove it | `hm rm app`. Your project folder stays; the code of an isolated project does not |
 
-`hm stop`, `hm restart` and `hm rm` ask first. In scripts, add `--yes`.
+`hm stop` and `hm rm` ask first. In scripts, add `--yes`, and read `hm ls --json`.
 
 ## Git
 
 | I want to | Command |
 |---|---|
-| Set up login, name and repository | `hm auth app` |
-| Only log in | `hm auth app github`, `hm auth app gitea URL`, `hm auth app forgejo URL` |
+| Set up login, name and repository | `hm git app` |
+| Only log in | `hm git app github`, `hm git app gitea URL`, `hm git app forgejo URL` |
 | Keep that login for other projects | Add `--save work` |
-| Use it in another project | `hm auth other --use work` |
-| Only set the repository | `hm auth app --repo URL` |
-| Only set the commit name | `hm auth app --git-name NAME --git-email EMAIL` |
+| Use it in another project | `hm git other --use work` |
+| Only set the repository | `hm git app --repo URL` |
+| Only set the commit name | `hm git app --git-name NAME --git-email EMAIL` |
 
 GitHub signs you in through your browser; the others ask for a token. Never put a token on the
 command line. Scripts pass it in `HM_GIT_TOKEN`. Run the same command again to replace a login.
@@ -78,11 +82,11 @@ with `https://` and with SSH addresses.
 | From | How to reach it |
 |---|---|
 | Inside, a server or container that an agent started | `localhost:3000` |
-| This machine | `hm port app add 3000` |
-| Your network | `hm port app add 0.0.0.0:3000:3000` |
-| Your laptop | `hm port app add 3000`, then `ssh -L 3000:localhost:3000 your-server` |
+| This machine | `hm set app port+=3000` |
+| Your network | `hm set app port+=0.0.0.0:3000:3000` |
+| Your laptop | `hm set app port+=3000`, then `ssh -L 3000:localhost:3000 your-server` |
 
-`hm port app` lists open ports, and `hm port app rm 3000` closes one.
+`hm ls app` shows the open ports, and `hm set app port-=3000` closes one.
 
 ## Accounts
 
@@ -99,12 +103,12 @@ with `https://` and with SSH addresses.
 |---|---|
 | See if there is a new version | `hm update --check` |
 | Upgrade `hm` | `hm update` |
-| Get newer harnesses and Git CLIs | `hm tools update` |
-| See their versions, or that of `hm` | `hm tools`, `hm version` |
-| Check that everything is in order | `hm doctor` |
+| Get newer harnesses and Git CLIs | `hm update tools`, or one: `hm update tools claude` |
+| See the version of `hm`, or of the tools too | `hm --version`, `hm --version --verbose` |
+| Check that everything is in order | `hm setup --check` |
 | Prepare Docker, or repair that | `hm setup` |
-| Connect an editor over ACP | `hm acp app claude`; see [zed-settings.json](../zed-settings.json) |
-| Get help | `hm help`, `hm run --help`, `hm help migrate` |
+| Connect an editor | See [editors](editors.md) |
+| Get help | `hm --help`, `hm run --help`, `hm help migrate` |
 
 ## Where things are
 
@@ -114,5 +118,4 @@ with `https://` and with SSH addresses.
 | Settings | `~/.config/harness-manager/projects/app.json` |
 | Tool logins, all normal projects | `~/.local/share/harness-manager/accounts` |
 | Git logins kept with `--save` | `~/.local/share/harness-manager/git` |
-| The project's home folder, with its Git logins | Docker volume `hm-app-home` |
-| The project's own Docker images and data | Docker volume `hm-app-docker` |
+| The project's home folder, Git logins, Docker images and data | In the project. They stay until `hm rm` |

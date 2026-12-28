@@ -96,8 +96,8 @@ class AccountsTest(Base):
         self.put("other/default/x", "")
         (self.root / "claude/link").symlink_to(self.home)
         self.assertEqual(self.hm("ls").splitlines(), [
-            "agy@default    logged in", "agy@new        not logged in", "claude@old     not logged in",
-            "claude@router  not logged in, keys: ANTHROPIC_AUTH_TOKEN", "claude@work    logged in", "qwen@default   logged in"])
+            "ACCOUNT        LOGIN          KEYS", "agy@default    logged in", "agy@new        not logged in", "claude@old     not logged in",
+            "claude@router  not logged in  ANTHROPIC_AUTH_TOKEN", "claude@work    logged in", "qwen@default   logged in"])
         self.no_secrets(KEY, "secret-token")
 
     def test_ls_nothing(self):
@@ -168,7 +168,7 @@ class AccountsTest(Base):
         os.mkfifo(self.root / "claude/pipe/.credentials.json")
         (self.root / "claude/link").mkdir()
         (self.root / "claude/link/.credentials.json").symlink_to(self.put("elsewhere", LOGIN, self.home))
-        out = self.hm("ls").splitlines()
+        out = self.hm("ls").splitlines()[1:]
         self.assertEqual([line.split()[0] for line in out], [f"claude@{n}" for n in ("deep", "deeper", "large", "link", "pipe")])
         self.assertEqual(sum("damaged" in line for line in out), 4)
         self.assertFalse([line for line in out if " logged in" in line.replace("not logged in", "")])
@@ -200,11 +200,11 @@ class AccountsTest(Base):
     def test_isolated(self):
         self.put("claude/shared/.credentials.json", LOGIN)
         self.put("claude/own/.credentials.json", LOGIN, self.volume)
-        self.assertEqual(self.hm("ls", "-p", "iso").splitlines(), ["claude@own  logged in"])
+        self.assertEqual(self.hm("ls", "-p", "iso").splitlines(), ["ACCOUNT     LOGIN      KEYS", "claude@own  logged in"])
         self.hm("set", "-p", "iso", "claude@router", "ANTHROPIC_AUTH_TOKEN", stdin=KEY + "\n")
         self.no_secrets(KEY)
         self.assertEqual(json.loads((self.volume / "claude/router/.hm-env.json").read_text()), {"ANTHROPIC_AUTH_TOKEN": KEY})
-        self.assertIn("keys: ANTHROPIC_AUTH_TOKEN", self.hm("ls", "-p", "iso"))
+        self.assertIn("ANTHROPIC_AUTH_TOKEN", self.hm("ls", "-p", "iso"))
         self.hm("unset", "-p", "iso", "claude@router", "ANTHROPIC_AUTH_TOKEN")
         with self.assertRaisesRegex(HmError, "no account claude@nope"):   # the message from inside
             self.hm("unset", "-p", "iso", "claude@nope", "X")

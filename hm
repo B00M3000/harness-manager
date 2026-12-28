@@ -7,6 +7,10 @@ if sys.version_info < (3, 12):
     sys.exit("hm needs Python 3.12 or newer.")
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
+if sys.argv[1:2] == ["__complete"]:   # the Tab key: quick, and without everything else
+    from hmlib.complete import main
+    sys.exit(main(sys.argv[2:]))
+
 from hmlib.cli import main  # noqa: E402
 
 sys.exit(main(sys.argv[1:]))

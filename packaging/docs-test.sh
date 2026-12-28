@@ -3,19 +3,33 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bad=0; fail() { echo "FAILED: $1" >&2; bad=1; }
-# Every command in the help text is on the cheat sheet, and the other way around.
-help="$(COLUMNS=80 python3 -I -B hm --help)"
-in_help="$(sed -n 's/^    \([a-z][a-z]*\)  .*/\1/p' <<<"$help" | sort -u)"
-in_sheet="$(grep -o '`hm [a-z]*' docs/cheatsheet.md | cut -d' ' -f2 | sort -u)"
-[ -n "$in_help" ] || fail "found no commands in the output of hm --help"
-[ "$in_help" = "$in_sheet" ] || fail "hm's help and docs/cheatsheet.md differ: $(diff <(echo "$in_help") <(echo "$in_sheet") | grep '^[<>]' | tr '\n' ' ')"
-# Commands in the other documents exist, also the ones kept from 0.2.
-old='up|down|build|accounts|config|shell|versions'
-for f in README.md docs/quickstart.md docs/development.md; do
+# The commands that the maintainer agreed to. The help and the cheat sheet show these and no others.
+agreed="$(printf '%s\n' init window run enter ls set stop rm git account setup update | sort)"
+old='up|down|build|auth|accounts|config|version|shell'   # from 0.2: they work, but only the README and the changelog name them
+never='start|restart|port|memory|tools|doctor|versions'  # were never in a release
+differ() { diff <(echo "$1") <(echo "$2") | grep '^[<>]' | tr '\n' ' '; }
+help="$(python3 -I -B hm --help)"
+in_help="$(sed -n 's/^  \([a-z][a-z]*\)  .*/\1/p' <<<"$help" | sort -u)"
+in_sheet="$(grep -oE '`hm [a-z]+' docs/cheatsheet.md | cut -d' ' -f2 | grep -vx help | sort -u)"
+[ "$in_help" = "$agreed" ] || fail "hm --help differs from the agreed commands: $(differ "$agreed" "$in_help")"
+[ "$in_sheet" = "$agreed" ] || fail "docs/cheatsheet.md differs from the agreed commands: $(differ "$agreed" "$in_sheet")"
+# Commands in the other documents exist. The guide for moving has steps to do with 0.2, so it may use its commands.
+used() { grep -ohE '(^ *|`|\| |ssh [^ ]+ )hm [a-z]+' "$1" | sed 's/.*hm //' | sort -u; }
+for f in README.md AGENTS.md docs/*.md; do
+  case "$f" in README.md|docs/migrating.md|docs/design.md) also="$old" ;; *) also='-' ;; esac
   while read -r word; do
-    grep -qx "$word" <<<"$in_help" || [[ "$word" =~ ^($old)$ ]] || fail "$f mentions 'hm $word', which hm does not have"
-  done < <(grep -oE '(^|`)hm [a-z]+' "$f" | sed 's/.*hm //' | sort -u)
+    grep -qx "$word" <<<"$agreed" || [[ "$word" =~ ^(acp|help|$also)$ ]] || fail "$f mentions 'hm $word', which is not a command to show"
+  done < <(used "$f")
 done
+# In no text of hm and in no document: commands that never came out.
+text="$(git ls-files -co --exclude-standard hmlib guest docs completion README.md AGENTS.md install.sh packaging zed-settings.json | grep -v '^packaging/docs-test.sh$' | while read -r f; do [ ! -f "$f" ] || echo "$f"; done)"
+if found="$(grep -nE "\bhm ($never)( |\$|\`|\"|')" $text CHANGELOG.md | grep -v 'hm tools volume')"; then fail "commands that do not exist: $found"; fi
+# Options after a command in the documents are options of that command.
+while read -r command option; do
+  case "$command" in acp|help) continue ;; account) shown="$(for c in ls set unset rm export import; do python3 -I -B hm account $c --help; done)" ;; *) shown="$(python3 -I -B hm "$command" --help)" ;; esac
+  grep -qE -- "(^|[ ,])$option\b" <<<"$shown" || fail "the documents use 'hm $command $option', which hm does not have"
+done < <(grep -ohE '`hm [a-z]+[^`]*`|^hm [a-z]+.*' README.md docs/cheatsheet.md docs/quickstart.md docs/editors.md | tr -d '`' | sed 's/ -- .*//; s/  *#.*//' \
+  | grep -vE "^hm ($old) " | awk '{for (i = 3; i <= NF; i++) if ($i ~ /^--[a-z]/) {sub(/[^a-z-]+$/, "", $i); print $2, $i}}' | sort -u)
 # Links to files in this repository work.
 for f in *.md docs/*.md; do
   while IFS= read -r link; do
@@ -23,7 +37,7 @@ for f in *.md docs/*.md; do
   done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^(https?:|#)' || true)
 done
 # Every program is in the file map of AGENTS.md.
-for f in hm install.sh packaging/* hmlib/*.py guest/*; do
+for f in hm install.sh packaging/* hmlib/*.py guest/* completion/*; do
   [ -f "$f" ] && [ "$f" != hmlib/__init__.py ] || continue
   grep -qE "^\|.*\`(${f%/*}/)?${f##*/}\`.*\|.*\|" AGENTS.md || fail "$f is not in the file map of AGENTS.md"
 done

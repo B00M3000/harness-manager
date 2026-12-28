@@ -272,7 +272,7 @@ class GateTest(MigrationTest):
                     migrations.gate(command)
                 self.assertEqual(str(e.exception), wanted)
                 self.assertEqual(out.getvalue(), "")
-        for command in ("update", "setup", "version", "help", "doctor", None, "--help"):
+        for command in ("update", "setup", "version", "help", "--version", None, "--help"):
             migrations.gate(command)
         self.assertEqual(self.snapshot(), before)
 

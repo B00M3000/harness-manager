@@ -227,7 +227,7 @@ class GitAuth(HmTest):
         self.assertEqual(gitauth.labels(), ["work"])
         shutil.rmtree(self.dev / ".config")
         del os.environ["HM_GIT_TOKEN"]
-        self.auth(None, label="work")   # hm auth app --use work
+        self.auth(None, label="work")   # hm git app --use work
         self.assertEqual(self.login_for("https://git.example.com"), TOKEN)
         self.no_token_seen()
 
