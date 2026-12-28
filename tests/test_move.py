@@ -626,6 +626,7 @@ class Undo(MoveTest):
         self.assertEqual(self.tree(self.machine.root), volumes)
         self.assertEqual(set(self.docker.volumes), {"hm-app-home", "hm-app-docker"})
         self.assertIn("in the old setup again, and runs", text)
+        self.assertIn("only containers with a restart policy started again", text)
         # What was said in the old setup meanwhile comes along, but not its Git logins: the new ones may be newer.
         self.machine.volume("hm-accounts", {"claude/default/projects/-ws-oauth-token/1.jsonl": "one\ntwo\nthree\n"})
         self.docker.calls.clear()
@@ -705,7 +706,7 @@ class Undo(MoveTest):
         self.machine.project("app", self.app, sidecar=False)
         self.machine.project("db", self.folder("ws/db"))
         self.move()
-        self.undo()
+        self.assertNotIn("restart policy", self.undo())
         self.assert_old(["hm-app"])
         self.assertNotIn("hm-app-docker", self.machine.containers)
         self.assertEqual(self.v02_calls, [])

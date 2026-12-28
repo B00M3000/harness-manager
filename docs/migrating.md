@@ -174,7 +174,8 @@ tables before the import, and then both get mixed:
 
     hm enter app -- docker compose up -d db
 
-When it accepts connections, put the export into it. Postgres:
+Its first start runs the server twice. Wait until `hm enter app -- docker compose logs db` says for the second time that it is
+ready for connections. Then put the export into it. Postgres:
 
     hm enter app -- docker exec -i DB sh -c 'psql -q -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-postgres.sql
 
@@ -211,6 +212,8 @@ Your code is the same folder, so changes to it stay.
 
 - Files that a container of the new project wrote as root are not yours, so nothing in the old one can change them. `hm` names
   them before it asks. Make them yours first: `hm enter app -- sudo chown -R dev: FILE`.
+- In its private Docker, only containers with a restart policy start again. For the others: `hm enter app -- docker compose up -d`.
+  The same is true after a move that failed, and after `hm down` and `hm up`.
 - If the old containers do not start any more, for example after `docker network prune`: `hm down app`, then `hm up app`. That
   makes them again. Databases, images and logins stay. Programs that you installed by hand in the container are lost.
 

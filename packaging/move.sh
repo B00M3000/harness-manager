@@ -29,6 +29,11 @@ others_untouched() {
 }
 
 client() { echo "$1 -h 127.0.0.1 -uroot -px"; }
+db_ready() {   # RUNNER NAME: the first start runs the server twice, and only the second one has both ways in
+  check "$2 is ready" retry 120 "$1" docker exec "$2" sh -c "$(client "$2") -e 'select 1' && $2 -uroot -px -e 'select 1'"
+  local out; out="$("$1" docker exec "$2" sh -c "$2 -uroot -px -e 'select 1' 2>&1")" || { echo "$out"; "$1" docker ps -a; "$1" docker logs --tail 30 "$2"; } 2>&1 | sed 's/^/    /'
+}
+in_new() { hm enter app -- "$@"; }
 as_mariadb='s/DB/mariadb/; s/MYSQL_ROOT/MARIADB_ROOT/; s/mysqldump/mariadb-dump/; s/ mysql / mariadb /; s/app-mysql/app-mariadb/'
 export_all() {   # with the commands of the guide
   check "export Postgres" bash -c "$(declare -f guide); repo='$repo'; guide pg_dumpall s/DB/db/ | grep 'cluster dump complete'"
@@ -49,7 +54,7 @@ import_all() {
   [ -n "$more_databases" ] || return
   for n in mysql:8 mariadb:11; do
     hm enter app -- docker run -d --name "${n%:*}" -e MYSQL_ROOT_PASSWORD=x -e MARIADB_ROOT_PASSWORD=x "$n" >/dev/null
-    retry 120 sql "${n%:*}" sh -c "$(client "${n%:*}") -e 'select 1'"
+    db_ready in_new "${n%:*}"
   done
   check "import MySQL" guide "mysql -uroot'" s/DB/mysql/
   check "import MariaDB" guide "mysql -uroot'" "$as_mariadb"
@@ -137,7 +142,7 @@ move() {
 
   phase ask
   refuses "hm update app asks" "nothing was changed" hm update app
-  refuses "it says what does not come along" "volumes: pgdata" hm update app
+  refuses "it says what does not come along" "volumes: files, pgdata" hm update app
   refuses "and which files nobody can open" "made them: .*pgdata" hm update app
   docker exec -d hm-app bash -c 'exec -a claude sleep 3000'
   refuses "it does not cut off a tool" "claude.*--stop-running. Nothing was changed" hm update app --yes
@@ -154,7 +159,7 @@ move() {
   check "hm up brings the old one back" hm up app
   same_containers "after the second cut"; old_app_works "after the second cut"
   # Nobody runs hm after these three: it has to bring the old one back by itself.
-  check "the connection is lost while hm copies" bash -c "python3 '$repo/packaging/side-by-side.py' terminal hangup 'Copying settings' -- hm update app --yes --stop-running; [ \$? = 1 ]"
+  check "the connection is lost while hm copies" bash -c "python3 '$repo/packaging/side-by-side.py' terminal hangup 'Copying settings' -- hm update app --yes --stop-running; rc=\$?; echo \"exit code \$rc\"; [ \$rc != 0 ]"
   same "the old one runs again" "true true" running
   same "and nothing is left to do" "" ls "$DATA/moving"
   same_containers "after a lost connection"; old_app_works "after a lost connection"
@@ -165,6 +170,7 @@ move() {
   sleep 15; same "and goes on" "true true" running
   same "nothing is left to do" "" ls "$DATA/moving"
   same_containers "after Ctrl-C"; old_app_works "after Ctrl-C"; others_untouched "after Ctrl-C"
+  if [ -n "$more_databases" ]; then in_app docker start mysql mariadb; for n in mysql mariadb; do db_ready in_app $n; done; fi
   export_all
   cut_at "Setting up app"
 

@@ -549,6 +549,7 @@ def _start_again(name, was):
         if _old_side(name).get(container, {}).get("running"):
             _stop_container(name, container)
     there = _old_side(name)
+    stopped = [container for container in (private, main) if not there.get(container, {}).get("running")]
     for container in (private, main):
         if container in was["running"] and container in there and not there[container]["running"]:
             code, out = docker.old_change(["start", container])
@@ -569,6 +570,8 @@ def _start_again(name, was):
             _make_private_docker(name, there[main]["folder"])
             if not _private_docker_answers(name):
                 raise HmError(f"its private Docker does not answer. Its databases are not lost. To see why: docker logs {private}")
+        if private in stopped:
+            say(f"In the private Docker of the old {name}, only containers with a restart policy started again. For the others: hm enter {name}, then docker compose up -d")
     there = _old_side(name)
     if not all(there.get(container, {}).get("running") for container in was["running"]):
         raise HmError("it stopped again. To see why: docker logs " + (main if there.get(private, {}).get("running") else private))

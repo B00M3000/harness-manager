@@ -111,7 +111,8 @@ def terminal(do, *words):
         if found < 0:
             break
         seen = found + 1
-        time.sleep(1)   # so it is in the middle of what it said
+        if text == words[0]:
+            time.sleep(1)   # so it is in the middle of what it said. The second one must not come too late
         if do == "hangup":
             os.close(screen)
         else:
