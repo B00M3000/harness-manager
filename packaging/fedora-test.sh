@@ -8,7 +8,8 @@ p="$HOME/ws/smoke" state="$HOME/.fedora-test"; mkdir -p "$state"
 fail() { echo "FAILED: $*"; docker logs hm-smoke-docker 2>&1 | tail -30 || true; exit 1; }
 in_c() { docker exec hm-smoke "$@"; }
 enforcing() { [ "$(getenforce)" = Enforcing ] || fail "SELinux is $(getenforce)"; }
-ready() { hm ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +~/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
+# hm 0.2 shortens the folder, 0.3 does not.
+ready() { hm ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +(~|'"$HOME"')/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
 answers() { [ "$(curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:3456/hello)" = "from the project" ] || fail "port 3456"; }
 serve() { docker exec -d hm-smoke sh -c 'for p in 3456 3457; do python3 -m http.server $p -d www & done; wait'; }
 
@@ -47,8 +48,8 @@ build() { hm build; docker image ls harness-manager; }
 machine() {
   docker ps -aq | xargs docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' | sort
   docker volume ls -q | sort; docker network ls --format '{{.ID}} {{.Name}}' | sort
-  systemctl show docker firewalld -p MainPID; sudo sh -c 'cat /etc/docker/daemon.json /etc/subuid /etc/subgid' 2>&1
-  sudo nft list ruleset | sed -E 's/packets [0-9]+ bytes [0-9]+//' | sha256sum; sha256sum "$HOME"/.config/harness-manager/*.env
+  systemctl show docker firewalld -p MainPID; sudo sh -c 'cat /etc/docker/daemon.json /etc/subuid /etc/subgid' 2>&1 || true   # the first is often missing
+  sudo nft list ruleset | sed -E 's/packets [0-9]+ bytes [0-9]+//'; sha256sum "$HOME"/.config/harness-manager/*.env
 }
 untouched() { diff "$state/machine" <(machine) || fail "$1 changed something"; echo "$1 changed nothing"; ready; }
 says_no() {   # TEXT COMMAND...
@@ -69,7 +70,7 @@ new() {   # hm update of 0.2 brings 0.3
 project() {
   mkdir -p "$p/www"; echo "from the project" > "$p/www/hello"; ls -dZ "$p"
   hm init "$p" --yes --ports "3456 0.0.0.0:3457:3457" --git-name T --git-email t@example.com
-  ready; ls -dZ "$p" "$p/www/hello"; machine | tee "$state/machine"
+  ready; ls -dZ "$p" "$p/www/hello"; machine > "$state/machine"; grep -c . "$state/machine"; tail -n 1 "$state/machine"
   docker inspect -f '{{.Name}} {{.ProcessLabel}} {{.MountLabel}}' hm-smoke hm-smoke-docker
   ps -eZ | grep -E 'dockerd|containerd|rootlesskit|sleep' | sort -u -k1,1 -k5,5 || true
 }
