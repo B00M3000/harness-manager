@@ -25,7 +25,8 @@ Added in 0.2.1, on Ubuntu 26.04:
 - `install.sh` in a clean container, with `sudo-rs` as `sudo`, and `hm` from a
   session without the `docker` group
 - The `package` job on a 26.04 runner: image build, accounts, ACP, and Docker inside a
-  project with the AppArmor profile. `hm init` and Git logins are tested on 24.04 only
+  project. Nobody checked that this runner restricts user namespaces, which is when the
+  AppArmor profile is used. `hm init` and Git logins are tested on 24.04 only
 
 ## Not verified
 

@@ -92,13 +92,14 @@ account is `default`. Each tool is pointed at that folder in its own way:
   folder variable is used for it here.
 - Changing `HOME` would hide the Git config, so the image sets
   `GIT_CONFIG_GLOBAL`, and wrappers for `gh`, `gt` and `fj` set `HOME` back to
-  `/home/dev`. See the known `gh` bug in `status-and-roadmap.md`.
+  `/home/dev`. `GH_PATH` makes Git call that `gh` wrapper too.
 - The `hm-accounts` volume is shared by all projects, so you log in once (inferred).
   The cost is that every project can read every harness login. Per-project logins
   are on the roadmap.
-- Accounts are chosen by `harness`. Typing plain `claude` inside `hm enter` skips
-  it and stores the login in the container, where `hm down` deletes it. Use
-  `harness claude@work` there.
+- Accounts are chosen by `harness`. Plain `claude`, `qwen` or `agy` in an `hm enter`
+  shell uses the `default` account; for another one, use `harness claude@work`.
+- Known gap: `hm enter PROJECT -- agy` skips the shell function that does this for
+  `agy`, so that login stays in the container. Use `hm run PROJECT agy`.
 
 ## Git logins
 

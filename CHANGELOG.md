@@ -23,6 +23,11 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 - The Zed example uses the path the `.deb` installs to.
 - Documentation for contributors and coding agents.
 
+**Before you upgrade from 0.2.0:** if you logged in by typing plain `claude`, `qwen` or
+`agy` in `hm enter`, that login is only in the container. The next `hm build` and
+`hm up`, or `hm down`, deletes it, and you log in once more. Logins made with `hm run`
+are kept.
+
 ## 0.2.0 - 2026-12-28
 
 - `hm enter` opens a shell in a project from its folder, starting it if needed.
