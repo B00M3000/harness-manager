@@ -7,11 +7,15 @@ in_app() { docker exec hm-app "$@"; }                    # the old one, whoever 
 row() { local i; for i in $(seq 60); do in_app docker exec db psql -U postgres -Atc 'select * from t' 2>/dev/null && return; sleep 1; done; return 1; }
 state() { docker inspect -f '{{.Id}} {{.State.Running}}' hm-app hm-app-docker | cut -c1-12,65- | xargs; }
 ids() { docker inspect -f '{{.Id}}' hm-app hm-app-docker | xargs; }
-new_state() { hd inspect -f '{{.State.Running}}' hm-app; }
+new_state() { hd ps -a --filter 'name=^hm-app$' --format '{{.State}}' | grep -x running || echo stopped; }
 app_volumes() { docker volume ls -q | grep '^hm-app_' | sort | xargs; }
-marks='hm-app'                                           # what belongs to app in the lists of side-by-side.sh
-remember_net() {   # its rules come and go with it, and hm down gives it another network
-  local id net
+marks='hm-app|-d 127\.0\.0\.1/32 .*--dport 3131 '   # what belongs to app in the lists of side-by-side.sh
+unnamed() { docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{.Destination}}{{"\n"}}{{end}}{{end}}' hm-app-docker | grep -vE '^(hm-app_|$)'; }
+remember_net() {   # its rules come and go with it, and hm down of 0.2 gives it another network and unnamed volume
+  local id net place
+  while read -r id place; do
+    marks="$marks|$id"; same "the unnamed volume of its private Docker is empty: $place" "" docker exec hm-app-docker ls -A "$place"
+  done < <(unnamed)
   id="$(docker network inspect -f '{{slice .Id 0 12}}' hm-app_default)"; net="$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' hm-app_default)"
   marks="$marks|br-$id|[^0-9]$(sed -E 's/\.0\.0\/16$/./; s/\.0\/[0-9]+$/./; s/\./\\./g' <<<"$net")"
 }
@@ -45,11 +49,12 @@ old_app() {   # with something of everything that a move is about
 }
 old_app_works() {
   check "$1: hm enter app" hm enter app -- true
-  check "$1: its private Docker answers" retry 60 hm enter app -- docker version
+  check "$1: its private Docker answers" retry 60 in_app docker version
+  in_app docker version >/dev/null 2>&1 || { docker inspect -f '{{json .State}}' hm-app-docker; docker logs --tail 40 hm-app-docker; } 2>&1 | cut -c1-600 | sed 's/^/    /'
   same "$1: its database is as it was" before row
   docker exec -d hm-app python3 "$APP/w.py" serve 8125
   same "$1: its port is open to the network" old in_lan curl -fsS --retry 10 --retry-all-errors --retry-delay 1 -m 3 10.98.7.1:8125
-  same "$1: the new one does not run" false bash -c "docker -H unix:///run/hm-docker.sock inspect -f '{{.State.Running}}' hm-app 2>/dev/null || echo false"
+  same "$1: the new one does not run" stopped new_state
   same "$1: it is an old project" old side_of app
 }
 side_of() { hm ls 2>/dev/null | awk -v p="$1" '/^Old setup/ {old=1} $1 == p {print old ? "old" : "new"}'; }
@@ -103,7 +108,7 @@ move() {
   check "hm up brings the old one back" hm up app
   old_app_works "after the first cut"; others_untouched "after the first cut"
   cut_at "Setting up app"
-  same "the new one runs already" true new_state
+  same "the new one runs already" running new_state
   same "but it is still an old project" old side_of app
   check "hm up brings the old one back" hm up app
   old_app_works "after the second cut"
@@ -134,7 +139,7 @@ move() {
   check "hm stop" hm stop app --yes
   docker start hm-app >/dev/null
   refuses "with the old one started by hand, the new one does not start" "runs in your old setup" hm start app
-  same "really" false new_state
+  same "really" stopped new_state
   refuses "hm update asks before it stops that one" "nothing was changed" hm update app
   check "hm update stops it and starts the new one" hm update app --yes
   new_app_works "after that"; others_untouched "after that"
