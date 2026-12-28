@@ -131,6 +131,8 @@ fill_home() {   # HOME SKEL
   done
   mkdir -p .hm/notes/claude .local/bin .config/git
   [ -d .accounts ] || mkdir -m 700 .accounts
+  # How to give other agents work, for Qwen. The others: agent_skills below, and launch.
+  [ -e .agents/skills/hm-agents ] || { mkdir -p .agents/skills && ln -sfn /opt/hm/skills/hm-agents .agents/skills/hm-agents; }
   # git writes to this file when it exists. Antigravity has another HOME and is pointed to it.
   [ -e .gitconfig ] || [ -e .config/git/config ] || : > .config/git/config
   # One line that never has to change. At the end, so that the prompt is not replaced.
@@ -159,7 +161,10 @@ done
 unset hm_dir
 export PATH
 # The host name is the project's name.
-if [ -n "${BASH_VERSION:-}" ] && [ -n "${PS1:-}" ]; then PS1='\[\e[1;36m\][\h]\[\e[0m\] \w \$ '; fi
+if [ -n "${BASH_VERSION:-}" ] && [ -n "${PS1:-}" ]; then
+  PS1='\[\e[1;36m\][\h]\[\e[0m\] \w \$ '
+  [ ! -r /opt/hm/acpx-completion.bash ] || . /opt/hm/acpx-completion.bash
+fi
 P
   } > "$etc/profile.d/hm.sh"
 }
@@ -176,6 +181,7 @@ new_glibc() {   # glibc 2.39 or newer
 link_tools() {
   local t
   for t in claude qwen agy gh gt; do link "$t" /opt/hm/launch; done
+  link acpx /opt/hm/acpx
   # Without the link, what looks for fj does not find one that cannot start.
   if new_glibc; then link fj /opt/hm/launch
   else say "fj is left out: it needs glibc 2.39 or newer, as in Debian 13 or Ubuntu 24.04. Git works without it."; fi
@@ -212,6 +218,12 @@ if "autoMemoryDirectory" not in settings:
 P
 }
 
+agent_skills() {   # where Claude looks, whatever the account
+  local d="$etc/claude-code/.claude/skills"
+  mkdir -p "$d"
+  [ -e "$d/hm-agents" ] || ln -sfn /opt/hm/skills/hm-agents "$d/hm-agents"
+}
+
 setup() {
   [ "$(id -u)" = 0 ] || die "setup.sh has to run as root."
   mkdir -p "$state"
@@ -222,6 +234,7 @@ setup() {
   link_tools
   git_helper
   claude_settings
+  agent_skills
   [ ${#failed[@]} = 0 ] || say "Not installed: ${failed[*]}. The project works without them."
   more_packages
   [ ${#failed[@]} = 0 ] || say "Not installed: ${failed[*]}. The project works without them. To try again inside it: sudo $manager install NAME"

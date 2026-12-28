@@ -49,9 +49,20 @@ jobs:
           overwrite: true   # when the whole run is started again
       - name: Choose the old versions to upgrade from
         id: releases
-        run: |   # the first one, the last one without hm update, and the newest 0.2
+        run: |   # the first one, the last one without hm update, and the newest 0.2. 0.2.5 is not released yet
           newest="$(git tag --list 'v0.2.*' --sort=-v:refname | sed -n '1s/^v//p')"
-          echo "list=$(printf '%s\n' 0.1.0 0.2.1 "$newest" | sort -uV | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          git rev-parse -q --verify v0.2.5 >/dev/null || next="0.2.5 cf57f18"
+          echo "list=$(printf '%s\n' 0.1.0 0.2.1 "$newest" ${next:+"$next"} | sort -uV | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  # The acpx command itself, with a made-up agent and without Docker.
+  acpx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }   # as in the shared tools
+      - run: packaging/acpx-test.sh
 
   test:
     needs: unit
@@ -59,7 +70,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        section: [core, isolated, git, window, "window debian:12"]
+        # agents: every tool gives work to every other through acpx. A problem with Antigravity is only a warning.
+        section: [core, isolated, git, window, "window debian:12", agents, "agents isolated", agents_restart, qwen]
         include:
           - { os: ubuntu-26.04, section: core }
     name: ${{ matrix.section }} (${{ matrix.os }})
@@ -119,7 +131,7 @@ jobs:
   # Only for a new number on main, and only if every job above passed. It checks for
   # main itself, because of the list at the top.
   release:
-    needs: [unit, test, bases, upgrade, install]
+    needs: [unit, acpx, test, bases, upgrade, install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04

@@ -15,7 +15,7 @@ Your projects are moved once. This takes a few minutes for each project, and abo
 - **Save databases first.** Data in a project's private Docker (databases, volumes, images,
   containers) is not carried over. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
 - Carried over: your code, which stays where it is; project settings; the logins, settings and
-  history of Claude, Qwen and Antigravity; Git logins and commit identity.
+  history of Claude, Qwen and Antigravity; Git logins and commit identity; conversations with workers of `acpx`.
 - Everything that runs in your projects stops. Finish your agents first.
 - Docker on this machine gets new settings and restarts. It then hides all earlier containers and
   images, also those that are not from `hm`. They are not deleted.
@@ -35,6 +35,7 @@ What works differently:
 - `hm ls` says under DOCKER whether a project has its own Docker, not whether that is ready, and no longer
   since when a project runs. Scripts should read `hm ls --json`.
 - A new project cannot be called `claude`, `qwen` or `agy`.
+- `acpx`, and new models for Qwen Code, need no `hm build` and no restart: every project has them.
 - A new account needs `hm run --new`, so a typing mistake does not make one.
 - `hm init` makes no project in the folder of another one, or in a system folder such as `/tmp` itself.
   Projects inside one another are carried over, with a warning. One in a system folder is not.
@@ -80,6 +81,26 @@ What works differently:
 ### For contributors
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
+
+## 0.2.5 - not released yet
+
+- **Agents work together.** Claude Code, Qwen Code and Antigravity can each give work to any of
+  the three, under any account. Say "ask qwen to review this". They use the new `acpx` command
+  inside the project and keep the conversation for follow-up questions, also after `hm down`
+  and `hm up`. Each worker uses its own account. A worker is refused changes to files unless
+  the agent passes `--approve-all`, and it cannot start workers of its own. See the
+  [cheat sheet](docs/cheatsheet.md#agents-that-work-together) for the commands.
+- **Qwen Code gets new models of your own server by itself.** Each time Qwen starts, also as
+  a worker, `hm` asks the servers of that account for their models in the background, and adds
+  new ones with their context size. A running Qwen shows them when you open `/model` again.
+  Models you set up yourself stay as they are, and one that is gone from the server is removed
+  only if `hm` added it and your settings do not use it. A new model is left out if you already
+  use its name for another server and Qwen could then [mix them up](docs/design.md#new-models-for-qwen-code). To
+  turn it off for an account, see the [cheat sheet](docs/cheatsheet.md#setup-and-editors).
+- **Existing projects** get both after you run `hm build` once, and then `hm up PROJECT` once for
+  each project. That restarts the project and ends agents that are running in it, so let
+  them finish first. Code, logins and settings stay. Until then, everything works as before.
+  The image grows by about 50 MB.
 
 ## 0.2.4 - 2026-12-28
 

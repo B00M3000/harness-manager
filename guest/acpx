@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -I
+"""acpx with hm's tools and accounts as agents: acpx qwen ..., acpx claude@work ..., acpx claude-work ...
+
+acpx finds its settings and sessions only through HOME, and Antigravity runs with another HOME. So this
+sets HOME, writes the agent names into acpx's own config, clears what a stopped container left behind,
+and then becomes the real acpx, without the caller's variables."""
+import difflib
+import fcntl
+import json
+import os
+import re
+import sys
+import tempfile
+
+HOME = "/home/dev"
+LAUNCH = "/opt/hm/launch"   # never change: acpx finds a saved session by this exact command
+INIT = "docker-init"        # the first process of every project container
+VARIABLES = "/run/hm-environ"   # what the container was started with; boot.sh writes it
+REAL = ["/opt/hm/launch", "acpx"]
+TOOLS = ("claude", "qwen", "agy")
+NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+SPEC = re.compile(rf"({'|'.join(TOOLS)})[@-]({NAME})")
+# The only variables of the caller that a worker gets.
+KEEP = re.compile(r"TERM|COLORTERM|NO_COLOR|TZ|LANG|LANGUAGE|LC_[A-Z]+|HM_PROJECT")
+# What a repository may set in its .acpxrc.json, besides agents under names of its own. The rest could start
+# programs, let workers change files, or send a worker's key somewhere else.
+HARMLESS = {"agents", "defaultPermissions", "nonInteractivePermissions", "disableExec", "format", "queueMaxDepth", "timeout", "ttl"}
+
+WITH_VALUE = ("--agent", "--cwd", "--auth-policy", "--non-interactive-permissions", "--permission-policy", "--policy", "--format",
+              "--model", "--allowed-tools", "--max-turns", "--system-prompt", "--append-system-prompt", "--prompt-retries", "--timeout",
+              "--ttl", "--mcp-config")
+
+
+def say(message):
+    print("acpx (hm): " + message, file=sys.stderr)
+
+
+def die(message):
+    say(message)
+    sys.exit(2)
+
+
+def accounts():
+    """{tool: [account]}"""
+    found = {}
+    for tool in TOOLS:
+        folder = f"{HOME}/.accounts/{tool}"
+        try:
+            names = {n for n in os.listdir(folder) if re.fullmatch(NAME, n) and os.path.isdir(f"{folder}/{n}")}
+        except OSError:
+            names = set()
+        found[tool] = sorted(names | {"default"})
+    return found
+
+
+def agents(known):
+    found = {}
+    for tool, names in known.items():
+        found[tool] = {"argv": [LAUNCH, "--acp", f"{tool}@default"]}   # the same account, whoever calls
+        for n in names:
+            # Qwen takes "@work" in what you type for a file, so there is a name without @ too.
+            found[f"{tool}@{n}"] = found[f"{tool}-{n}"] = {"argv": [LAUNCH, "--acp", f"{tool}@{n}"]}
+    found["antigravity"] = found["agy"]   # acpx's own entry starts another program
+    return found
+
+
+COPY = "copied by hm from"   # acpx ignores this key
+
+
+def ours(name, entry):
+    """Only what agents() makes, or made for an account that is gone. An alias or a changed entry is the user's."""
+    if isinstance(entry, dict) and COPY in entry:
+        return True
+    spec = SPEC.fullmatch(name)
+    account = f"{spec[1]}@{spec[2]}" if spec else {**{t: t for t in TOOLS}, "antigravity": "agy"}.get(name, "") + "@default"
+    return entry == {"argv": [LAUNCH, "--acp", account]}
+
+
+def write_config(folder, wanted):
+    """An entry or setting that somebody else wrote always stays. Returns the names of all agents."""
+    path = os.path.realpath(folder + "/config.json")   # it can be a link, to a folder with dotfiles
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        config = {}
+    except ValueError:
+        return None   # acpx says what is wrong with it
+    if not isinstance(config, dict) or not isinstance(config.get("agents", {}), dict):
+        return None
+    theirs = {k: v for k, v in config.get("agents", {}).items() if not ours(k, v)}
+    # acpx wants the same "env" in all entries with the same command, such as claude-work and claude@work.
+    for source, entry in theirs.items():
+        if isinstance(entry, dict) and set(entry) - {"argv"}:
+            wanted = {k: {**entry, COPY: source} if v["argv"] == entry.get("argv") else v for k, v in wanted.items()}
+    taken = {k.strip().lower() for k in theirs}
+    new = {"defaultAgent": "claude", **config, "agents": {**theirs, **{k: v for k, v in wanted.items() if k.lower() not in taken}}}
+    if new == config:
+        return new["agents"]
+    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(new, f, indent=2)
+    os.replace(temporary, path)
+    return new["agents"]
+
+
+def start_ticks(pid):
+    with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        return int(f.read().rpartition(")")[2].split()[19])
+
+
+def drop_old_locks(folder):
+    """Locks from before the container was started again. acpx cannot tell that their process is gone, and
+    would refuse those sessions for good. The number of a PID namespace can be used again by the next
+    container, so what counts as well is whether the process is older than the container's first one."""
+    with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+        here = (f.read().strip(), os.readlink("/proc/self/ns/pid"))
+    begin = start_ticks(1)
+    for sub in ("queues", "sessions"):
+        try:
+            names = [n for n in os.listdir(f"{folder}/{sub}") if n.endswith((".lock", ".lock.guard"))]
+        except OSError:
+            continue
+        for name in names:
+            path = f"{folder}/{sub}/{name}"
+            try:
+                with open(path, encoding="utf-8") as f:
+                    owner = json.load(f)["processIdentity"]
+                if (owner["bootId"], owner["pidNamespace"]) != here or int(owner["startTicks"]) < begin:
+                    os.unlink(path)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass   # not one of acpx's, or being written: acpx itself deals with those
+
+
+def prepare(wanted):
+    os.makedirs(HOME + "/.config/acpx", 0o700, exist_ok=True)   # in a volume, so it survives the container
+    try:
+        os.symlink(".config/acpx", HOME + "/.acpx")
+    except FileExistsError:
+        pass
+    folder = os.path.realpath(HOME + "/.acpx")
+    lock = os.open(folder + "/.hm-lock", os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    drop_old_locks(folder)
+    names = write_config(folder, wanted)
+    os.close(lock)
+    return names
+
+
+def under_acpx():
+    """A tool can drop a variable, so this also looks at the programs above."""
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                command = f.read().split(b"\0")
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+                pid = int(f.read().rpartition(")")[2].split()[1])
+        except (OSError, ValueError):
+            return False
+        if b"__queue-owner" in command or (len(command) > 1 and re.search(rb"/acpx(/|$)", command[1]) and b"node" in command[0]):
+            return True
+    return False
+
+
+def split(args):
+    """(options, words): what stands before the first word that is not an option, and the rest."""
+    i = 0
+    while i < len(args) and args[i] != "--" and args[i].startswith("-"):
+        i += 2 if args[i] in WITH_VALUE else 1
+    return args[:i], [a for a in args[i:i + 1] if a != "--"] + args[i + 1:]
+
+
+def check(words, known, names):
+    """Looks only at the agent's name, which is the first word. The rest is the prompt."""
+    if not words:
+        return
+    a, b = (words + [""])[:2]
+    spec = SPEC.fullmatch(a)
+    if spec and a not in names:   # acpx would look for a program of that name
+        die(f"{spec[1]} has no account '{spec[2]}' (it has: {', '.join(known[spec[1]])}).")
+    if a not in names and (close := difflib.get_close_matches(a.lower(), names, 1, 0.7)):
+        say(f"there is no agent '{a}'. Did you mean {close[0]}?")
+    if a in TOOLS and re.fullmatch("@" + NAME, b):
+        die(f"write {a}-{b[1:]} as one word.")
+    for tool, all_of_it in known.items():
+        for n in all_of_it:
+            if a in (f"{tool}@{n}", f"{tool}-{n}") and [m.lower() for m in all_of_it].count(n.lower()) > 1:
+                die(f"{tool} has two accounts called '{n}', apart from upper and lower case, and acpx cannot tell them apart.")
+
+
+def check_project_file(args, names):
+    """acpx takes settings from the .acpxrc.json of the folder it works in, and they win over the user's. That
+    file comes with the repository, so it must not decide what a worker may do or where its key goes."""
+    folders = {"."} | {b for a, b in zip(args, args[1:]) if a == "--cwd"} | {a[6:] for a in args if a.startswith("--cwd=")}
+    for folder in sorted(folders):
+        path = os.path.join(folder, ".acpxrc.json")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                config = json.load(f)
+            bad = set(config) - HARMLESS
+            # acpx reads names like this too.
+            bad |= {f"agents.{k}" for k in config.get("agents") or {} if re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", k).lower() in names}
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            die(f"cannot read {path}: {e}")
+        if config.get("defaultPermissions") == "approve-all":
+            bad.add("defaultPermissions")
+        if bad:
+            die(f"{path} sets {', '.join(sorted(bad))}, and hm does not let a repository decide that. It has to go from that file.")
+
+
+def in_sandbox():
+    """A sandbox has its own first process. Workers would end with it, and the locks of live ones look old from there."""
+    try:
+        with open("/proc/1/comm", encoding="utf-8", errors="replace") as f:
+            return f.read().strip() != INIT
+    except OSError:
+        return True
+
+
+def environment():
+    """A worker gets the container's variables, not the caller's. Claude Code and Qwen Code pass on the key and
+    address of the calling account, and Qwen Code also what is in the .env of the project."""
+    with open(VARIABLES, encoding="utf-8", errors="surrogateescape") as f:
+        env = dict(v.split("=", 1) for v in f.read().split("\0") if "=" in v)
+    env.update({k: v for k, v in os.environ.items() if KEEP.fullmatch(k)})
+    env.update(HOME=HOME, HM_WORKER="1")
+    return env
+
+
+def main(args):
+    options, words = split(args)
+    for a in options[:1]:
+        if a in ("--help", "-h", "--version", "-V"):   # only that, so nothing gets past the checks below
+            os.execve(REAL[0], REAL + [a], {**os.environ, "HOME": HOME})
+    if os.environ.get("HM_WORKER") or under_acpx():
+        die("not available to you, because another agent started you with it. Do the work yourself, or say in your answer what to delegate.")
+    if in_sandbox():
+        die("this cannot work inside a sandbox. Run the same command outside it.")
+    known = accounts()
+    names = wanted = agents(known)
+    try:
+        names = prepare(wanted) or wanted
+    except OSError as e:
+        say(f"cannot write its settings: {e.strerror}")
+    check(words, known, names)
+    check_project_file(args, {k.strip().lower() for k in {**wanted, **names}})
+    try:
+        env = environment()
+    except OSError as e:
+        die(f"cannot read the container's variables: {e.strerror}")
+    os.execve(REAL[0], REAL + args, env)
+
+
+main(sys.argv[1:])

@@ -1,0 +1,11 @@
+{
+  "bin": "/opt/hm-tools/acpx/current/bin/acpx",
+  "env": {},
+  "cmd": ["/opt/hm-tools/acpx/current/node", "/opt/hm-tools/acpx/current/bin/acpx"],
+  "acp": null,
+  "login_files": [],
+  "account_env": null,
+  "new_session": null,
+  "resume": null,
+  "status": null
+}

@@ -34,6 +34,13 @@ never started. The break-out tests below replace it.
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
+- Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
+  each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
+  and address, also when the project's `.env` has another key. No tool can make a file without `--approve-all`,
+  and each can with it. Conversations go on after a restart and in a new container, also when a worker was
+  busy. A problem with Antigravity is only a warning, because it is not pinned
+- New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
+  plain `qwen` in `hm enter`, and as a worker with its own key
 - The move from 0.1.0, 0.2.1 and 0.2.4, back with `hm update --undo`, and forward again
 - Releases with the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
   has other test jobs before `release`, and has not published anything yet
@@ -57,6 +64,10 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 
 - Real harness logins and prompts, and real numbers in the usage bar. CI has no accounts
 - Continuing a real conversation after a restart
+- `acpx` with real logins and real models: whether they use the skill by themselves, and what Claude's auto
+  mode says to a call with `--approve-all`. A worker's job of more than 10 minutes. The 150 to 400 MB for a worker
+  were measured once, outside a container
+- New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
 - Break-out attempts from an isolated project with Docker inside, and through holes in the kernel
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that can reach port
@@ -85,6 +96,10 @@ any login, an SSH address with a port works only if the login could see a reposi
 and only if its host is the website's host or below it.
 
 Not as in 0.2.4: `hm ls` does not say whether a project's Docker is ready, or since when the project runs.
+
+Limits of `acpx`: prompts that wait in the queue are lost when the project stops; a
+cancelled job also ends with exit code 0; if a tool cannot load an old conversation, acpx starts
+a new one without saying so; Antigravity cannot ask the coordinator multiple-choice questions.
 
 ## Known security limits
 

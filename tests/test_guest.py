@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -17,8 +18,11 @@ import time
 import unittest
 from pathlib import Path
 
+from hmlib import config
+
 GUEST = Path(__file__).resolve().parent.parent / "guest"
-BASH = ("boot.sh", "setup.sh", "update-tools.sh")
+BASH = ("boot.sh", "setup.sh", "update-tools.sh", "claude-worker")
+PYTHON = ("launch", "portd.py", "acpx", "qwen-models")
 
 
 def script(path, text):
@@ -47,15 +51,16 @@ class Files(unittest.TestCase):
     def test_syntax(self):
         for name in BASH:
             subprocess.run(["bash", "-n", GUEST / name], check=True)
-        for name in ("launch", "portd.py"):
+        subprocess.run(["bash", "-n", GUEST / "acpx-completion.bash"], check=True)
+        for name in PYTHON:
             compile((GUEST / name).read_text(), name, "exec")
 
     def test_they_can_be_started(self):
-        for name in (*BASH, "launch", "portd.py"):
+        for name in (*BASH, *PYTHON):
             self.assertTrue(os.access(GUEST / name, os.X_OK), name)
 
     def test_ascii(self):
-        for name in (*BASH, "launch", "portd.py", "relay.js"):
+        for name in (*BASH, *PYTHON, "acpx-completion.bash", "relay.js"):
             self.assertTrue((GUEST / name).read_bytes().isascii(), name)
 
     def test_seccomp_is_dockers_profile_plus_one_entry(self):
@@ -90,6 +95,7 @@ class Files(unittest.TestCase):
                 self.assertTrue(all(isinstance(v, str) for v in spec["env"].values()))
         env = {t: json.loads((GUEST / f"tools/{t}.json").read_text())["account_env"] for t in ("claude", "qwen", "agy", "gh")}
         self.assertEqual(env, {"claude": "CLAUDE_CONFIG_DIR", "qwen": "QWEN_HOME", "agy": "HOME", "gh": None})
+        self.assertLessEqual({f.stem for f in (GUEST / "tools").glob("*.json")}, set(config.ALL_TOOLS))
 
 
 class Launch(TempTest):
@@ -220,7 +226,7 @@ class Launch(TempTest):
         inside = {k: v for k, v in env.items() if k.startswith(("ANTHROPIC", "HM_"))}
         # Another account must not send its login to that endpoint, and the same one still works.
         _, _, env = self.launch("claude@work", env=inside)
-        self.assertFalse([k for k in env if k.startswith(("ANTHROPIC", "HM_"))])
+        self.assertFalse([k for k in env if k.startswith(("ANTHROPIC", "HM_ACCOUNT"))])
         _, _, env = self.launch("claude", env={**inside, "CLAUDE_CONFIG_DIR": router})
         self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "s3cret")
         _, _, env = self.launch("gh", env=inside)
@@ -261,6 +267,35 @@ class Launch(TempTest):
         _, words, _ = self.launch("--acp", "claude", status=status)
         self.assertNotIn("--settings", words)
 
+    def test_the_skill_for_antigravity(self):
+        """It looks for skills in its own HOME, which is the account."""
+        skill = self.home / ".accounts/agy/default/.agents/skills/hm-agents"
+        self.launch("agy")
+        self.assertEqual(os.readlink(skill), "/opt/hm/skills/hm-agents")
+        skill.unlink()
+        skill.mkdir()   # one of your own stays
+        done, _, _ = self.launch("agy")
+        self.assertEqual((done.stderr, skill.is_symlink()), ("", False))
+
+    def test_the_projects_name(self):   # the skill hm-agents tells agents to use it
+        self.assertEqual(self.launch("agy")[2]["HM_PROJECT"], os.uname().nodename)
+
+    def test_claude_as_a_worker(self):
+        """guest/acpx sets HM_WORKER. Only then, and only over ACP, claude-worker comes in between."""
+        for args, env, worker in ((("--acp", "claude"), {"HM_WORKER": "1"}, True), (("--acp", "claude"), {}, False), (("claude",), {"HM_WORKER": "1"}, False)):
+            got = self.launch(*args, env=env)[2]
+            self.assertEqual((got.get("CLAUDE_CODE_EXECUTABLE"), got.get("HM_CLAUDE_OF_ACP")),
+                             (f"{self.t}/guest/claude-worker", f"{self.tools}/claude/1.0/bin/claude-of-acp") if worker else (None, None))
+
+    def test_new_models_for_qwen(self):
+        """qwen-models gets the variables that Qwen gets, and neither its output nor its result matters."""
+        self.account("qwen/work", {"OPENAI_API_KEY": "k"})
+        script(self.t / "guest/qwen-models", f'#!/bin/sh\necho noise; echo noise >&2; echo "$QWEN_HOME $OPENAI_API_KEY $OPENAI_MODEL" >> {self.t}/asked; exit 3\n')
+        for args in (("qwen@work",), ("--acp", "qwen@work"), ("claude",)):
+            done, words, env = self.launch(*args, env={"OPENAI_MODEL": "m"})
+            self.assertEqual((done.stderr, "noise" in done.stdout), ("", False))
+        self.assertEqual((self.t / "asked").read_text(), f"{self.home}/.accounts/qwen/work k m\n" * 2)
+
     def test_tool_that_is_not_installed(self):
         (self.tools / "claude/current").unlink()
         done, _, _ = self.launch("claude")
@@ -286,11 +321,11 @@ class Launch(TempTest):
 class Boot(TempTest):
     """boot.sh with its folders moved, and a dockerd that only writes down what happens to it."""
 
-    FOLDERS = 'state=$T/state tools=$T/tools home=$T/home cgroup=$T/cgroup run=$T/run here=$T\nas_dev() { "$@"; }\n'
+    FOLDERS = 'state=$T/state tools=$T/tools home=$T/home cgroup=$T/cgroup run=$T/run first=$T/first here=$T\nas_dev() { "$@"; }\n'
 
     def setUp(self):
         super().setUp()
-        for folder in ("state", "home/.hm", "cgroup", "run/docker", "tools/docker/29.1/bin", "bin"):
+        for folder in ("state", "home/.hm", "cgroup", "run/docker", "first", "tools/docker/29.1/bin", "bin"):
             (self.t / folder).mkdir(parents=True)
         (self.t / "tools/docker/29.1/.lock").touch()
         (self.t / "tools/docker/current").symlink_to("29.1")
@@ -365,6 +400,14 @@ class Boot(TempTest):
         p = self.start()
         self.wait_for((self.t / "run/hm-boot-id").exists)
         self.stop(p, 2)
+
+    def test_the_containers_variables_for_acpx(self):
+        """From the first process, and not what this script has: hm-environ is all that a worker gets."""
+        (self.t / "first/environ").write_bytes(b"PATH=/image/bin\0OWN=a=b\0")
+        self.start()
+        file = self.t / "run/hm-environ"
+        self.wait_for(file.exists)
+        self.assertEqual((file.read_bytes(), file.stat().st_mode & 0o777), (b"PATH=/image/bin\0OWN=a=b\0", 0o644))
 
     def test_every_start_has_another_id(self):
         ids = set()
@@ -540,6 +583,7 @@ class Setup(TempTest):
         self.assertIn("/etc/profile.d/hm.sh", lines[1])
         for f in (".hm/notes/claude", ".local/bin", ".config/git/config", ".accounts"):
             self.assertTrue((home / f).exists(), f)
+        self.assertEqual(os.readlink(home / ".agents/skills/hm-agents"), "/opt/hm/skills/hm-agents")   # Qwen looks there
         self.assertEqual(self.log(), [f"chown dev:dev {self.t}/{d}" for d in ("home", "home/.accounts", "isolated/app")])
         # Again, after somebody changed things.
         (home / ".bashrc").write_text("mine\n. /etc/profile.d/hm.sh\n")
@@ -576,10 +620,16 @@ class Setup(TempTest):
         for _ in range(2):
             self.run_setup("link_tools")
             links = {f.name: os.readlink(f) for f in (self.t / "bin").iterdir()}
-            self.assertEqual(links, {**{t: "/opt/hm/launch" for t in ("claude", "qwen", "agy", "gh", "gt", "fj")},
+            self.assertEqual(links, {**{t: "/opt/hm/launch" for t in ("claude", "qwen", "agy", "gh", "gt", "fj")}, "acpx": "/opt/hm/acpx",
                                      "docker": f"{self.t}/tools/docker/current/bin/docker",
                                      "node": f"{self.t}/tools/node/current/bin/node", "npx": f"{self.t}/tools/node/current/bin/npx"})
             self.assertEqual(os.readlink(self.t / "libexec/cli-plugins"), f"{self.t}/tools/docker/current/cli-plugins")
+
+    def test_the_skill_for_claude(self):
+        for _ in range(2):
+            self.run_setup("agent_skills")
+        self.assertEqual(os.readlink(self.t / "etc/claude-code/.claude/skills/hm-agents"), "/opt/hm/skills/hm-agents")
+        self.assertIn("name: hm-agents\n", (GUEST / "skills/hm-agents/SKILL.md").read_text())
 
     def test_no_fj_where_it_cannot_start(self):
         for glibc, there in (("2.36", False), ("2.38", False), ("2.39", True), ("2.100", True)):
@@ -713,6 +763,18 @@ class UpdateTools(TempTest):
         self.assertEqual(os.readlink(new / "bin/npx"), "../lib/node_modules/npm/bin/npx-cli.js")
         self.assertIn("prefix=/home/dev/.local", (new / "lib/node_modules/npm/npmrc").read_text())
         self.assertTrue((new / "bin/node").samefile(self.tools / ".node/v24.1.0"))
+
+    def test_acpx_is_pinned(self):
+        pin = re.search(r"(?m)^ACPX_VERSION=(\S+)", (GUEST / "update-tools.sh").read_text())[1]
+        # npm notes what it was asked for, and the program it installs says its version.
+        (self.t / "bin/npm").unlink()
+        script(self.t / "bin/npm", f"""#!/bin/sh
+            echo "$*" >> {self.t}/npm; [ "$1" = install ] || exit 1
+            mkdir -p "$4/bin"; printf 'echo {pin}\\n' > "$4/bin/acpx" """)
+        self.assertIn(f"works only with {pin}", self.update("acpx@0.1.0", ok=False).stderr)
+        self.assertEqual(self.update("acpx").stdout, f"acpx: {pin}\n")
+        self.assertRegex((self.t / "npm").read_text(), rf"^install -g --prefix \S+ .*--ignore-scripts acpx@{re.escape(pin)}\n$")
+        self.assertEqual(self.links("acpx"), [pin, None])
 
     def test_one_failure_does_not_stop_the_others(self):
         self.image("29.1.0")

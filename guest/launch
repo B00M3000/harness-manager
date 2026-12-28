@@ -19,6 +19,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -114,6 +115,27 @@ def account_keys(folder):
     return {k: v for k, v in keys.items() if k not in refused}
 
 
+def refresh_models(env):
+    """Qwen asks a server for its models only once. This gets the new ones, in the background, with Qwen's own keys."""
+    try:
+        subprocess.run([HERE + "/qwen-models"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def link_skill(folder):
+    """How to give other agents work. Antigravity looks for skills in its own HOME; setup.sh does the same for the others."""
+    skill = folder + "/.agents/skills/hm-agents"
+    try:
+        if not os.path.exists(skill):
+            os.makedirs(os.path.dirname(skill), exist_ok=True)
+            if os.path.islink(skill):
+                os.unlink(skill)
+            os.symlink("/opt/hm/skills/hm-agents", skill)
+    except OSError:
+        pass
+
+
 def environment(spec, folder):
     env = dict(os.environ)
     if spec["account_env"]:
@@ -121,6 +143,7 @@ def environment(spec, folder):
         for key in env.pop("HM_ACCOUNT_KEYS", "").split():
             env.pop(key, None)
     env["HOME"] = HOME   # another tool may have changed it for its own account
+    env.setdefault("HM_PROJECT", os.uname().nodename)
     path = env.get("PATH") or os.defpath
     env["PATH"] = ":".join([b for b in BINS if b not in path.split(":")] + [path])
     env.update(spec["env"])
@@ -166,6 +189,12 @@ def main(argv):
     if folder:
         note_use(tool, folder)
     env = environment(spec, folder)
+    if tool == "agy":
+        link_skill(folder)
+    if tool == "qwen":
+        refresh_models(env)
+    if tool == "claude" and acp and env.get("HM_WORKER"):   # guest/acpx started it
+        env.update(CLAUDE_CODE_EXECUTABLE=HERE + "/claude-worker", HM_CLAUDE_OF_ACP=version + "bin/claude-of-acp")
     status = spec.get("status") or []
     if args and re.fullmatch(r"[a-z][a-z-]*", args[0]):
         status = []   # a subcommand such as "mcp" has to stay the first word

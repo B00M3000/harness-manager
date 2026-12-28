@@ -19,7 +19,7 @@ project folder               same path inside          (not for isolated project
 accounts folder              /home/dev/.accounts       (not for isolated projects)
 /usr/share/.../guest         /opt/hm, read-only        hm's own scripts
 hm-tools                     /opt/hm-tools, read-only  harnesses, Git CLIs, Node, Docker
-hm-NAME-home                 /home/dev                 Git logins, history, caches
+hm-NAME-home                 /home/dev                 Git logins, history, workers' conversations
 hm-NAME-docker               /var/lib/docker           images and data of its Docker
 hm-NAME-code, -accounts      isolated projects only
 ```
@@ -120,7 +120,7 @@ the accounts are in `hm-NAME-accounts`.
 
 ## Shared tools
 
-`hm-tools` holds the harnesses, `gh`, `gt`, `fj`, Node and Docker, each as `TOOL/VERSION` with a
+`hm-tools` holds the harnesses, `acpx`, `gh`, `gt`, `fj`, Node and Docker, each as `TOOL/VERSION` with a
 link `current`. A short-lived container fills it; projects only read it. Its files belong to the
 host's `nobody`, a user that no project has. For that, this one container runs outside the user
 namespace, as `nobody` and without capabilities.
@@ -155,6 +155,63 @@ namespace, as `nobody` and without capabilities.
 - An unknown account is refused unless you ask for a new one, because a typing mistake would
   otherwise look like a lost login.
 - `agy` runs with another `HOME`, so the Git settings are named by `GIT_CONFIG_GLOBAL`.
+
+## Agents that work together
+
+`guest/acpx` is a wrapper around the real [acpx](https://github.com/openclaw/acpx), a command line
+client for ACP. A coordinator calls it like any other command, and acpx keeps one
+background process per conversation until 5 minutes after its last job.
+
+- **Why not `claude -p` and the like:** they forget the conversation, and each works differently.
+- **Why a wrapper:** acpx finds its settings and conversations through `HOME`, and Antigravity
+  has another one. The wrapper sets `HOME`, writes hm's tools and accounts into acpx's
+  settings on every call, and becomes the real acpx. New accounts work at once. Entries that
+  you add or change in `~/.acpx/config.json` stay; if you give one an `env`, hm's other names
+  for that account get it too, because acpx refuses them otherwise. **Rejected:** a fixed settings file, which knows no
+  accounts, and `.acpxrc.json` in the project, which dirties the repository.
+- **Names:** `claude@work` and `claude-work`, because Qwen takes `@work` in a prompt for a
+  file. A bare name is always the account `default`. **Rejected:** the caller's account, since it
+  would be unclear who pays. An unknown account is refused with the list of accounts; acpx
+  would look for a program of that name and give a confusing error.
+- **Keys:** Claude and Qwen pass on what their account's settings set, and Qwen also the `.env`
+  of the project. A worker would then use the caller's key, or the app's. So a worker gets the
+  variables that the container was started with, which `boot.sh` copies to `/run/hm-environ` because `dev`
+  cannot read them from the first process, and of the caller's only the terminal's,
+  the language and the project's name. To give a worker a variable, put it in its
+  account's settings, or in `env` in `~/.acpx/config.json`. **Rejected:** removing what the
+  settings files name, which missed comments and `.env` files, and a list of key names.
+  Qwen as a worker still reads the project's `.env` itself, as it does without `acpx`.
+- **`.acpxrc.json`:** acpx takes settings from this file in the project, and they win. It comes
+  with the repository, so the wrapper refuses to go on if it does more than set time limits,
+  formats, stricter permissions or agents under other names. A warning would come too late: the
+  worker's key could already be sent somewhere else.
+- **Fixed command:** the entries call `/opt/hm/launch`, as in 0.2.5. acpx finds a saved
+  conversation by the exact command, so this path has to stay.
+- **Conversations** are in `/home/dev/.config/acpx`, in the project's home volume. In the
+  accounts folder, projects would see each other's.
+- **Restarts:** acpx leaves locks behind when a container stops, and cannot tell that their
+  process is gone. The wrapper deletes those from another boot or process namespace, or older than
+  the container's first process. The namespace number alone can repeat.
+- **Sandboxes:** a tool's terminal sandbox can block the network, workers would end with the
+  sandbox, and the locks of live workers look old. The first process of a project's
+  container is `docker-init`; if it is not, the wrapper refuses.
+- **Permissions:** hm sets no default. The coordinator passes `--approve-all` or
+  `--approve-reads`, so it shows in the command. acpx can only refuse what a tool asks. The ACP
+  adapter starts Claude in auto mode, where Claude decides and does not ask, so `claude-worker`
+  starts a worker's Claude in the mode that asks, also if the account is set to `acceptEdits` or
+  `bypassPermissions`. Commands that an account's own settings always allow stay allowed, and so
+  do Qwen's in its `yolo` mode. **Rejected:** `set-mode default` in the
+  skill, which an agent can forget.
+- **Workers cannot start workers.** That avoids endless chains and surprise costs. It is a
+  guard, not a security barrier.
+- **acpx is one of the shared tools,** but pinned in `guest/update-tools.sh`: small versions change its command
+  line, and the wrapper and the skill depend on that. `hm update tools` brings the version that the installed
+  `hm` was tested with.
+- **Isolated projects** work the same, with only their own accounts.
+- **The skill `hm-agents`** tells the tools all this. It is linked where each one looks:
+  `/etc/claude-code/.claude/skills`, `/home/dev/.agents/skills`, and `.agents/skills` in each
+  Antigravity account. **Rejected:** lines in `CLAUDE.md` or `AGENTS.md`, which cost tokens in every
+  turn and belong to the user.
 
 ## Git logins
 
@@ -244,6 +301,43 @@ you look at.
 
 `hm acp` runs `docker exec -i`, so the editor talks to the harness on stdin and stdout. There is
 no extra port, server or login. A TTY would change the bytes and break the JSON.
+
+## New models for Qwen Code
+
+Qwen Code asks a custom server for its models only during `/auth`. So `launch` starts
+`guest/qwen-models` before each Qwen, also over ACP and for a worker of `acpx`. It returns at once, and goes on in the background:
+it asks `GET .../models`, never a model, and adds what is new to the account's
+`settings.json`. A running Qwen in a terminal reloads that file by itself; an open ACP session does
+not, but the next one has the new list.
+
+- **Which servers:** those in `modelProviders` with OpenAI's protocol, a `baseUrl` and an `envKey`. Not
+  those that Qwen set up from its own list of providers (`providerMetadata`), because it updates
+  them itself, and not image, video or voice models. Also not a server with `customHeaders` in one of
+  its entries, because a new model would need them too, and not a key or address with a `$NAME` in it.
+- **Which entries:** what `hm` adds has `addedByHm` with the values it wrote. An entry is changed or
+  removed only while it still has exactly those, so an edited one belongs to the user. A model that
+  the account's settings use (`model`, `fastModel`, `modelFallbacks` and so on) stays even if the server has
+  dropped it: without the entry, Qwen would take one with the same name at another server. A model you
+  delete by hand comes back at the next start; an account with a file `.hm-keep-models` is left alone.
+- **Equal names on two servers:** `/model` saves the address with the name. A name without an address, as
+  after `--model`, means the first entry with it, in the order of the blocks in `modelProviders`. So a new
+  model is left out if its name already means a model in a later block, one with another protocol, or the
+  selected one at `security.auth.baseUrl` or `OPENAI_BASE_URL`. `qwen-models --now` says so. Two cases remain:
+  an entry you write by hand after `hm` added the same name for another server, and `--model` with a name
+  that is in no list. Choose the model in `/model` there.
+- **The key** is looked up like Qwen does: environment, the account's `.env`, `settings.json`. The
+  project's own `.env` is skipped, because its key can belong to another server. Redirects are
+  not followed, and a proxy is used only for https. No message or process argument has the key.
+- **The answer is not trusted:** at most 10 seconds, 1 MB and 1000 models, and only plain names. Qwen
+  replaces `$NAME` in its settings, so a model with such a name could read a key.
+- **The file** is replaced in one step, under a lock against other starts. Qwen does not know that lock,
+  so the file is compared once more just before; only a change within that last instant could be lost.
+  Mode, indent and line ends stay; a file that is all on one line gets more lines. Files that are
+  read-only or have comments or mistakes are not touched.
+- **It touches the file again** after 5 and 20 seconds: Qwen reads its settings about half a second before it
+  starts to watch them, and would miss an answer that comes in between.
+- **Python, not Node:** every project has `python3`.
+- **Rejected:** waiting for the server before Qwen starts, and `jq` with `curl`, which cannot do most of this.
 
 ## The command line
 

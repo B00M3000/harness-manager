@@ -32,6 +32,10 @@ changing how containers, logins or Docker work.
 | `guest/` | Mounted read-only at `/opt/hm` in every project |
 | `guest/boot.sh`, `setup.sh` | Runs as long as the container does; prepares a new container |
 | `guest/launch`, `guest/tools/*.json` | Starts a tool under an account; one file per tool |
+| `guest/qwen-models` | `launch` starts it before Qwen Code, to add new models of the account's servers |
+| `guest/acpx`, `claude-worker` | The `acpx` command: starts the real acpx with hm's tools and accounts as agents; the Claude Code of a Claude worker, in the mode that asks before changes |
+| `guest/acpx-completion.bash` | The Tab key for `acpx` in a project's shell |
+| `guest/skills/hm-agents/SKILL.md` | Tells the agents how to give each other work with `acpx` |
 | `guest/git-login` | Git's credential helper, SSH addresses over HTTPS, and the login step of `hm git` |
 | `guest/window`, `manager.py`, `tmux.conf` | The workspace and its chooser |
 | `guest/bar`, `usage.py` | What the two lines at the bottom show; collects usage |
@@ -44,6 +48,9 @@ changing how containers, logins or Docker work.
 | `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager`. Lets the Docker inside work; it is no protection |
 | `packaging/it.sh` | Tests on real Docker, in sections |
+| `packaging/acpx-test.sh` | Tests `guest/acpx` with the real acpx and a made-up agent; needs no Docker |
+| `packaging/acpx-directions.sh` | Runs in a project, for `it.sh`: every tool gives work to every other, each with its own key |
+| `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
 | `packaging/break-out.sh` | Optional: acts as a hostile agent and tries to get out of a project |
 | `packaging/install-test.sh` | Tests `install.sh` and `hm update` inside a clean container |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
@@ -113,6 +120,13 @@ Behaviour:
   own text may only follow a sentence of `hm`, when something unexpected failed.
 - Print only through `hmlib/ui.py`: `ui.out` and `ui.table` for results, and `ui.done`, `note`, `warn`
   and `step` for messages on stderr. Write a command as `Run: hm ...`, so that it gets its colour.
+- Never change the path `/opt/hm/launch` or the arguments in the agent entries of `guest/acpx`: acpx finds a
+  saved conversation by the exact command.
+- acpx is pinned in `guest/update-tools.sh`. Raise it only when `packaging/acpx-test.sh` and the CI jobs
+  `agents` and `agents_restart` pass with the new version.
+- A worker gets the container's variables, never the caller's: they hold the caller's keys.
+- A worker may change files only if the caller passes `--approve-all`. Never make that the default, and never
+  let a worker start workers.
 
 When you add something:
 
@@ -124,7 +138,7 @@ When you add something:
   `hm set` and `hm ls PROJECT` in `projects.py`.
 - **An option:** add it to the parser and to `OPTIONS` in `hmlib/complete.py`. A test compares them.
 - **A tool:** add `guest/tools/TOOL.json`, its download in `guest/update-tools.sh`, and its
-  name to `TOOLS` in `hmlib/config.py`.
+  name to `ALL_TOOLS` in `hmlib/config.py`; one with accounts also to `TOOLS`.
 - **A file:** put it in `hmlib/` or `guest/`. The `.deb` takes both folders whole. Scripts
   need their executable bit.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and `## Unreleased` in
@@ -146,6 +160,7 @@ shellcheck -S error $scripts
 packaging/docs-test.sh
 packaging/git-login-test.sh    # needs jq
 packaging/release-test.sh
+packaging/acpx-test.sh     # needs node 22.13 or newer and npm; a CI job of its own
 packaging/build-deb.sh     # needs dpkg-deb
 ```
 
@@ -163,7 +178,7 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `unit`, `test`, `bases`, `upgrade` and
+Pushes to `main` and pull requests run the CI jobs `unit`, `acpx`, `test`, `bases`, `upgrade` and
 `install` in `package.yml`. The break-out tests are a separate, optional workflow.
 
 **A new number in `VERSION` on `main` publishes a release**, whether you push it or

@@ -36,8 +36,8 @@ for f in *.md docs/*.md; do
     [ -e "$(dirname "$f")/${link%%#*}" ] || fail "$f links to $link, which does not exist"
   done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^(https?:|#)' || true)
 done
-# Every program is in the file map of AGENTS.md.
-for f in hm install.sh packaging/* hmlib/*.py guest/* completion/*; do
+# Every program and skill is in the file map of AGENTS.md.
+for f in hm install.sh packaging/* hmlib/*.py guest/* guest/skills/*/SKILL.md completion/*; do
   [ -f "$f" ] && [ "$f" != hmlib/__init__.py ] || continue
   grep -qE "^\|.*\`(${f%/*}/)?${f##*/}\`.*\|.*\|" AGENTS.md || fail "$f is not in the file map of AGENTS.md"
 done

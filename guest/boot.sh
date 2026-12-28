@@ -10,7 +10,7 @@ if [ -z "${BASH_VERSION:-}" ] || [ -o posix ]; then     # this is still "sh", wh
 fi
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-state=/var/lib/hm tools=/opt/hm-tools home=/home/dev cgroup=/sys/fs/cgroup run=/run
+state=/var/lib/hm tools=/opt/hm-tools home=/home/dev cgroup=/sys/fs/cgroup run=/run first=/proc/1
 dockerd='' portd='' timer='' saver=''
 
 say() { echo "hm: $*"; }                                       # seen with: docker logs
@@ -119,6 +119,10 @@ main() {
   trap stop TERM INT
   # Another ID for every start, so the window manager can tell which conversations were cut off.
   read -r id < /proc/sys/kernel/random/uuid && echo "$id" > "$run/hm-boot-id"
+
+  # Agents may not read this from Docker's init, which belongs to root. acpx gives it to the agents that it
+  # starts, in place of the variables of the one who called it.
+  cat "$first/environ" 2>/dev/null > "$run/hm-environ.new" && chmod 644 "$run/hm-environ.new" && mv "$run/hm-environ.new" "$run/hm-environ"
 
   [ -e "$state/ready" ] || say "waiting for setup.sh"
   until [ -e "$state/ready" ]; do nap 0.5; done

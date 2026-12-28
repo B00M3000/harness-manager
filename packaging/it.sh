@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests the packaged hm on real Docker. Use a throwaway machine: it changes Docker's
 # settings, and makes and removes projects. Build the package first.
-#   packaging/it.sh core|isolated|git
-#   packaging/it.sh window [BASE] | bases BASE... | upgrade [VERSION]
+#   packaging/it.sh core|isolated|git|agents [isolated]|agents_restart|qwen
+#   packaging/it.sh window [BASE] | bases BASE... | upgrade [VERSION [COMMIT]]
 # Every check is recorded and none stops the others. One failure fails the run.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -405,12 +405,7 @@ bases() {   # BASE...
   refuses "a base without Bash" "not ready|not finished" hm init "$t/base-alpine" --yes --no-docker --image alpine:3
 }
 
-window() {   # [BASE]
-  local id now a b rc=0
-  install_hm
-  zone() { sudo ln -sfn "/usr/share/zoneinfo/$1" /etc/localtime; }
-  clock() { local m; for m in 0 1 2; do date -d "+$m min" +%I:%M.%p; done | paste -sd '|'; }   # now, and in case it takes long
-  zone Asia/Kathmandu   # 5:45 hours from the time in the project
+make_term() {   # term.py and term
   cat > "$t/term.py" <<'TERM'
 """term.py COLUMNSxROWS COMMAND STEP...: uses a program on a terminal, then hangs up like a lost connection.
 Steps: wait=REGEX   send=TEXT, with escapes such as \r and \x1c   until=FILE, which goes on when the file exists"""
@@ -453,6 +448,15 @@ for step in sys.argv[3:]:
 print("ok")
 TERM
   term() { timeout 300 python3 "$t/term.py" "$@"; }
+}
+
+window() {   # [BASE]
+  local id now a b rc=0
+  install_hm
+  zone() { sudo ln -sfn "/usr/share/zoneinfo/$1" /etc/localtime; }
+  clock() { local m; for m in 0 1 2; do date -d "+$m min" +%I:%M.%p; done | paste -sd '|'; }   # now, and in case it takes long
+  zone Asia/Kathmandu   # 5:45 hours from the time in the project
+  make_term
   tm() { docker exec -u dev hm-win tmux -L hm "$@"; }
   windows() { tm list-windows -t =main: -F x | wc -l; }
   widths() { local w; w="$(tm list-clients -F '#{client_width}')"; echo $w; grep -x 120 <<<"$w" >/dev/null && grep -x 60 <<<"$w" >/dev/null; }
@@ -514,17 +518,105 @@ TERM
   same "and not started by itself" "" root_in win sh -c 'grep -lz "^HM_WINDOW=" /proc/[0-9]*/environ 2>/dev/null; true'
 }
 
-old_package() {   # VERSION: the released .deb, or one built from its tag when the release has no files (0.1.0)
+old_package() {   # VERSION COMMIT: the released .deb, or one built from the commit when there is none (0.1.0 has no files)
   local base="https://github.com/B00M3000/harness-manager/releases/download/v$1" d="$t/old"
   mkdir -p "$d/latest"
   if curl -fsSL --retry 5 -o "$d/latest/harness-manager.deb" "$base/harness-manager.deb" -o "$d/latest/SHA256SUMS" "$base/SHA256SUMS"; then echo "released package"
-  else mkdir "$d/src"; git archive "v$1" | tar -x -C "$d/src" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/latest/"; fi
+  else mkdir "$d/src"; git archive "$2" | tar -x -C "$d/src" && echo "$1" > "$d/src/VERSION" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/latest/"; fi
   (cd "$d/latest" && sha256sum --check SHA256SUMS)
 }
 
-upgrade() {   # [VERSION]: from a release of 0.1 or 0.2, with projects and logins in it
+# --- agents that work together. The model is made up, so none of this needs a login.
+
+agents_project() {   # NAME [INIT-OPTION...]
+  check "hm init $1" hm init "${@:2}" --yes --name "$1" --git-name T --git-email t@example.com
+  bring "$1"
+}
+bring() { local f; for f in packaging/acpx-model.py packaging/acpx-directions.sh tests/test_qwen_models.py; do docker cp -q "$f" "hm-$1:/tmp/"; done; }
+directions() {   # PROJECT MODE...: acpx-directions.sh in the project, with all that it says
+  local out rc=0; out="$(hm run "$1" -- /tmp/acpx-directions.sh "${@:2}" 2>&1 </dev/null)" || rc=$?
+  echo "$out"; return $rc
+}
+told() {   # NAME PROJECT MODE...: the same as a check. Its warnings are for people to read, so they are shown also when it passes
+  local name="$1" out rc=0; shift
+  out="$(directions "$@")" || rc=$?; grep -E '^(ok|NO|::warning)' <<<"$out"
+  if [ $rc = 0 ]; then record PASS "$name" "$(grep -c '^ok ' <<<"$out") ok, $(grep -c '^::warning' <<<"$out") warnings"; else record FAIL "$name" "$out"; fi
+}
+serve() {   # PROJECT: made-up accounts, and their model until unserve; sets $dir
+  dir="$(facts "$1" '{{.Config.WorkingDir}}')"
+  docker exec -d -u dev -w "$dir" "hm-$1" /tmp/acpx-directions.sh serve
+  retry 60 docker exec "hm-$1" sh -c 'test -e /tmp/acpx-model-serve.log && test -e "$1/.env"' _ "$dir"; sleep 1
+}
+unserve() { root_in "$1" pkill -f acpx-model.py; }
+
+agents() {   # [isolated]: every tool gives work to every other
+  local p=agents options=("$t/agents"); [ "${1:-}" != isolated ] || { p=iso; options=(--isolated); }
+  install_hm; make_term; agents_project "$p" "${options[@]}"
+  same "acpx has the pinned version" "$(sed -n 's/^ACPX_VERSION=\([^ ]*\).*/\1/p' guest/update-tools.sh)" hm run "$p" -- acpx --version
+  check "Claude and Qwen find the skill" hm run "$p" -- sh -ec 'for d in /etc/claude-code/.claude ~/.agents; do grep "^name: hm-agents$" $d/skills/hm-agents/SKILL.md; done'
+  same "the first process is Docker's init" docker-init hm run "$p" -- cat /proc/1/comm
+  check "acpx can read the container's variables" hm run "$p" -- grep -z '^HM_DEV_UID=' /run/hm-environ
+  same "and only root can change them" "0 644" root_in "$p" stat -c '%u %a' /run/hm-environ
+  told "nine directions, keys and permissions" "$p" nine
+  told "Antigravity's terminal sandbox" "$p" sandbox
+
+  echo "== every way in"
+  serve "$p"
+  hello="acpx --format quiet qwen-work exec hello"
+  same "hm run" "MODEL-SAYS ok" hm run "$p" -- $hello
+  check "a shell of hm enter, with Tab" term 100x30 "hm enter $p" 'wait=\$ ' 'send=acpx claude-w\t' 'wait=claude-work' 'send=\x03' "send=$hello\\r" 'wait=MODEL-SAYS ok'
+  check "a shell in hm window, with Tab" term 100x30 "hm window $p" 'wait=Start' 'send=s' 'wait=\$ ' 'send=acpx claude-w\t' 'wait=claude-work' 'send=\x03' "send=$hello\\r" 'wait=MODEL-SAYS ok'
+  local c
+  for c in claude qwen; do
+    check "hm acp: an editor's $c gives work" bash -c "python3 packaging/acpx-model.py client --cwd '$dir' 'SHELL $hello' -- hm acp $p $c | tr '\n' ' ' | tee /dev/stderr | grep 'MODEL-SAYS got: .*MODEL-SAYS ok'"
+  done
+  local zone=UTC0; [ "$p" = agents ] || zone=none   # an isolated project does not get this machine's
+  sudo ln -sfn /usr/share/zoneinfo/UTC /etc/localtime
+  check "the time zone in hm window: $zone" term 100x30 "hm window $p -n zone" 'wait=Start' 'send=s' 'wait=\$ ' 'send=echo zone=${TZ-none}.\r' "wait=zone=$zone\."
+  unserve "$p"
+}
+
+agents_restart() {   # conversations go on, also those of workers that were busy
+  install_hm; agents_project agents "$t/agents"
+  told "workers, idle and busy" agents busy
+  check "hm stop and start" again agents
+  told "all of them go on after a restart" agents again restarted
+  told "workers again" agents busy
+  check "hm stop names the workers" bash -c "hm stop agents 2>&1 </dev/null | tee /dev/stderr | grep 'qwen@work'"
+  docker rm -f hm-agents >/dev/null
+  check "the container is made again" hm run agents -- true
+  bring agents
+  told "all of them go on in the new container" agents again recreated
+}
+
+qwen() {   # new models of the account's own servers reach Qwen Code, however it is started
+  local p
+  install_hm; make_term
+  agents_project models "$t/models"
+  check "the real Qwen Code: a running one, a new session of an editor, equal names" \
+    hm run models -- env QWEN=launch QWEN_MODELS=/opt/hm/qwen-models python3 -W ignore /tmp/test_qwen_models.py
+  agents_project models-iso --isolated
+  for p in models models-iso; do
+    echo "== $p"
+    told "a worker of acpx" "$p" models
+    serve "$p"
+    settings=/home/dev/.accounts/qwen/work/settings.json
+    docker exec -u dev "hm-$p" cp "$settings" /tmp/before
+    fresh() { docker exec -u dev "hm-$p" sh -c "cp /tmp/before '$settings'; cp /tmp/before /home/dev/.accounts/qwen/default/settings.json"; }
+    new_model() { retry 20 docker exec "hm-$p" grep addedByHm "/home/dev/.accounts/qwen/$1/settings.json"; }
+    fresh; check "$p: hm run" hm run "$p" qwen@work -p hello;                                       check "$p: it gets the new model" new_model work
+    fresh; check "$p: hm window" term 100x30 "hm window $p qwen@work" 'wait=qwen';               check "$p: it gets the new model" new_model work
+    fresh; check "$p: hm acp" acp "$p" qwen@work;                                                   check "$p: it gets the new model" new_model work
+    fresh; check "$p: plain qwen in hm enter" term 100x30 "hm enter $p" 'wait=\$ ' 'send=qwen -p hello\r' 'wait=MODEL-SAYS'; check "$p: it gets the new model" new_model default
+    fresh; docker exec -u dev "hm-$p" touch /home/dev/.accounts/qwen/work/.hm-keep-models
+    check "$p: turned off for an account" bash -c "hm run $p qwen@work -p hello && sleep 3 && ! docker exec hm-$p grep addedByHm $settings"
+    unserve "$p"
+  done
+}
+
+upgrade() {   # [VERSION [COMMIT]]: from a release of 0.1 or 0.2, with projects and logins in it. COMMIT: before it is released
   local old="${1:-0.2.1}" url tok ip tool A="$HOME/.local/share/harness-manager/accounts"
-  check "get v$old" old_package "$old"
+  check "get v$old" old_package "$old" "${2:-v$old}"
   check "install v$old" sudo apt-get install -y -qq "$t/old/latest/harness-manager.deb"
   same "it is v$old" "$old" hm version
   check "its hm setup" hm setup
@@ -548,6 +640,9 @@ upgrade() {   # [VERSION]: from a release of 0.1 or 0.2, with projects and login
   docker exec -w /home/dev/.config hm-app bash -c "$(declare -f sums); sums" > "$t/config.before"
   check "the lists for comparing are complete" bash -c "grep claude/work/login '$t/accounts.before' && grep git/credentials '$t/config.before'"
   docker rm -f srv-gitea >/dev/null
+  local talk=''; if dpkg --compare-versions "$old" ge 0.2.5; then talk=1   # after the lists, as this changes files of the accounts
+    bring app; check "conversations with workers of acpx" docker exec -w "$HOME/it/app" hm-app /tmp/acpx-directions.sh busy
+    docker exec hm-app pkill -f acpx; fi
   start_tool() {   # keeps running until its stdin is closed
     rm -f "$t/in"; mkfifo "$t/in"; docker exec -i hm-app harness --acp claude@work < "$t/in" > "$t/acp" 2>&1 & tool=$!
     exec 9> "$t/in"; echo "$init_msg" >&9; retry 60 grep protocolVersion "$t/acp"
@@ -618,6 +713,7 @@ upgrade() {   # [VERSION]: from a release of 0.1 or 0.2, with projects and login
   same "work in the project folder is still there" work hm enter app -- cat uncommitted.txt
   same "every login is still there" "" bash -c "cd '$A' && sha256sum --quiet --check '$t/accounts.before'"
   check "Git logins are still there" hm enter app -- test -s /home/dev/.config/git/credentials
+  [ -z "$talk" ] || { bring app; told "the conversations with workers go on" app again moved; }
 }
 
 moved_projects() {
@@ -645,7 +741,7 @@ moved_projects() {
 }
 
 case "$section" in
-  core|isolated|window|upgrade|bases) "$section" "$@" ;;
+  core|isolated|window|agents|agents_restart|qwen|upgrade|bases) "$section" "$@" ;;
   git) git_logins ;;
   *) trap - EXIT; sed -n '4,5s/^# *//p' "$0" >&2; exit 1 ;;
 esac

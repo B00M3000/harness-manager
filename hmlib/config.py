@@ -12,7 +12,7 @@ from .errors import HmError
 
 SCHEMA = 1
 TOOLS = ("claude", "qwen", "agy")   # the ones with accounts; gh, gt and fj use the project's own Git login
-ALL_TOOLS = ("docker", "node", "claude", "qwen", "agy", "gh", "gt", "fj")   # what hm update tools installs for all projects
+ALL_TOOLS = ("docker", "node", "claude", "qwen", "agy", "acpx", "gh", "gt", "fj")   # what hm update tools installs for all projects
 PRESETS = {
     "node": "node:24-trixie",
     "python": "python:3.14-trixie",

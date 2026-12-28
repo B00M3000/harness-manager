@@ -12,6 +12,7 @@ shellcheck -S error $scripts
 packaging/docs-test.sh          # help, cheat sheet, links, file map
 packaging/git-login-test.sh     # needs jq
 packaging/release-test.sh       # releases, with a stand-in for GitHub
+packaging/acpx-test.sh          # needs node 22.13 or newer and npm; ACPX=FILE skips the download
 ```
 
 On Debian or Ubuntu, `packaging/build-deb.sh` builds the package and
@@ -23,6 +24,9 @@ git, jq, gpg, zsh or fish are skipped where those are missing. In CI, a missing 
 something works in one module and not together with the next. `tests/test_ui.py` and
 `tests/test_complete.py` use real terminals: they look at the output of several kinds of terminal,
 and press Tab in bash, zsh and fish.
+
+`tests/test_qwen_models.py` uses small servers of its own. `QWEN=FILE` also tests with the real Qwen Code; FILE is
+its `cli-entry.js`.
 
 `TOOLS=FOLDER packaging/git-login-test.sh` uses the real `fj` and `gt` in that folder.
 
@@ -49,7 +53,13 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, and `tests/test_look.py` with the tmux of the image: both lines, skins, menus, the mouse |
-| `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
+| `agents [isolated]` | With a made-up model: Claude, Qwen and Antigravity give work to each other through `acpx`, in nine directions; the right key and address for each account; what a worker may do with and without `--approve-all`; Antigravity's terminal sandbox; the same from `hm run`, `hm enter`, `hm window` and `hm acp`; Tab for `acpx` |
+| `agents_restart` | Conversations with workers, idle and busy, go on after `hm stop` and in a new container |
+| `qwen` | New models reach the real Qwen Code from `hm run`, `hm window`, `hm acp`, a plain `qwen` in `hm enter` and a worker of `acpx`, also in an isolated project; turned off for an account |
+| `upgrade [VERSION [COMMIT]]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
+
+**Antigravity is not pinned**, so a direction with it that fails is only a warning. Read the log of the
+`agents` jobs for `::warning::` before a release.
 
 Every check is recorded, none stops the others, and one failure fails the run. When you add one:
 
@@ -78,9 +88,10 @@ The token is read-only except in `release`.
 | Job | What |
 |---|---|
 | `unit` | The local checks; says whether `VERSION` is new; builds the `.deb` that the other jobs test and `release` publishes |
+| `acpx` | `acpx-test.sh`: names, settings, a repository's `.acpxrc.json`, keys, sandboxes and restarts, with the real acpx and a made-up agent |
 | `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
 | `bases` | Every base image, two per job |
-| `upgrade` | From 0.1.0, 0.2.1 and the newest 0.2, each with the steps that a user of it takes |
+| `upgrade` | From 0.1.0, 0.2.1, the newest 0.2, and 0.2.5 from its commit until that is released, each with the steps that a user of it takes |
 | `install` | `install-test.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13 |
 | `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
 
@@ -149,7 +160,7 @@ publishes the release if the tests pass, so say that in the pull request.
 
 ## Updating tools
 
-Harnesses, Git CLIs, Node and Docker are not pinned. `hm update tools` takes the newest, checks that it
+Harnesses, Git CLIs, Node and Docker are not pinned; `acpx` is, in `guest/update-tools.sh`. `hm update tools` takes the newest, checks that it
 starts, and keeps the previous version. So a new `hm` release is not needed for a new Claude Code,
 but a new tool version can also break something that worked at release time.
 

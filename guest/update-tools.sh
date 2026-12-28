@@ -6,6 +6,7 @@
 # there is not downloaded again, so TOOL@PREVIOUS-VERSION is a quick way back.
 set -euo pipefail
 root="${HM_TOOLS:-/opt/hm-tools}"
+ACPX_VERSION=0.27.4   # small versions change its command line, which guest/acpx and the skill hm-agents depend on
 die() { echo "$*" >&2; exit 1; }
 link() { readlink "$root/$1/$2" 2>/dev/null || true; }
 set_link() {   # TOOL NAME VERSION. A rename, so nobody ever sees a missing link.
@@ -89,7 +90,17 @@ fetch() {   # TOOL WANTED
       adapter="$(npm_version @agentclientprotocol/claude-agent-acp latest)"
       local plain="$version"; version="${version}_$adapter"; ! have_version claude || return 0
       get_npm "$new" "@anthropic-ai/claude-code@$plain" "@agentclientprotocol/claude-agent-acp@$adapter"
-      [ "$("$new/bin/claude" --version | number)" = "$plain" ] && acp_works "$new" ;;
+      # The adapter brings a Claude Code of its own, and guest/claude-worker starts that one.
+      d="$(cd "$new" && find lib/node_modules -path '*/claude-agent-sdk-linux-*/claude' -type f ! -path '*musl*' | sed -n 1p)"
+      [ -n "$d" ] || die "claude: the ACP adapter came without its Claude Code."
+      ln -s "../$d" "$new/bin/claude-of-acp"
+      [ "$("$new/bin/claude" --version | number)" = "$plain" ] && [ -x "$new/bin/claude-of-acp" ] && acp_works "$new" ;;
+    acpx)
+      version="$ACPX_VERSION"
+      [ -z "$want" ] || [ "$want" = "$version" ] || die "acpx: this version of hm works only with $version."
+      ! have_version acpx || return 0
+      get_npm "$new" --ignore-scripts "acpx@$version"
+      [ "$("$new/node" "$new/bin/acpx" --version | number)" = "$version" ] ;;
     qwen)
       version="$(npm_version @qwen-code/qwen-code "${want:-latest}")"; ! have_version qwen || return 0
       get_npm "$new" "@qwen-code/qwen-code@$version"

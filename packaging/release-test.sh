@@ -135,6 +135,9 @@ is VERSION "$(cat VERSION)" 0.1.0
 # The workflow publishes from main only, and only that job can write.
 yml="$src/.github/workflows/package.yml"
 is "jobs limited to main" "$(grep -c "^    if: .*github.ref == 'refs/heads/main' &&" "$yml")" 1; is "jobs that can write" "$(grep -c ': write' "$yml")" 1
+# It waits for every other job.
+is "jobs before release" "$(sed -n 's/^    needs: \[\(.*\)\]$/\1/p' "$yml" | tr -d ' ' | tr , '\n' | sort)" \
+  "$(sed -n '/^jobs:/,$s/^  \([a-z][a-z-]*\):$/\1/p' "$yml" | grep -vx release | sort)"
 
 # publish.sh --check
 fresh; is "new for a released number" "$(new)" new=false
