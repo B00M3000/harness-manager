@@ -5,7 +5,7 @@ for the current state.
 
 ## Verified
 
-**The design, by an experiment in CI** (`spike/spike.sh`, on Ubuntu 24.04 with Docker 28.0.4 and
+**The design, by an experiment in CI** (commit a7fd3a6, on Ubuntu 24.04 with Docker 28.0.4 and
 Ubuntu 26.04 with Docker 29.4.2). It did not use `hm` itself:
 
 - Docker inside a container that is not privileged, under `userns-remap`: build, Compose with a

@@ -356,6 +356,7 @@ class DevicesTest(unittest.TestCase):
             self.assertEqual(self.ws.inside("show-options", "-gv", option), value)
         for option, value in (("escape-time", "10"), ("set-clipboard", "on"), ("extended-keys", "on"), ("focus-events", "on")):
             self.assertEqual(self.ws.inside("show-options", "-sgv", option), value)
+        self.assertEqual(self.ws.inside("show-options", "-sv", "terminal-features[91]"), "*:clipboard")
         before = self.ws.inside("show-options", "-s")
         self.device()   # reads the file again
         self.assertEqual(self.ws.inside("show-options", "-s"), before)
