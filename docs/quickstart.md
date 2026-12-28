@@ -10,6 +10,9 @@ first.
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 ```
 
+0.3 is a trial version at first, and this command then still installs 0.2. The one for the trial is in
+[Coming from 0.2](migrating.md#1-install-the-trial-version-and-set-up), also if you never had 0.2.
+
 Do you use Docker here already, or `hm` 0.2? Nothing of that changes: `hm` adds a second Docker service
 of its own.
 

@@ -44,7 +44,8 @@ Until all is well: do not run `docker volume prune -a`, see below.
 
 ## 1. Install the trial version and set up
 
-0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04. Fedora follows before the normal 0.3.0. The normal installer and `hm update` do not offer it, so name its number:
+0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04. Fedora follows before the normal 0.3.0.
+The normal installer and `hm update` do not offer the trial, so name its number:
 
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash
     hm --version

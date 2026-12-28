@@ -28,8 +28,12 @@ hm init        # asks a few questions, then makes your first project
 **The Docker you already have stays as it is.** It does not restart, and its containers, images and
 volumes stay where they are. `hm setup --undo` turns the second service off again and keeps its data.
 
-It needs Docker 28 or newer, systemd, and about 15 GB of free disk space. It does not work together with
-firewalld, so not on a normal Fedora yet; that follows before the normal 0.3.0. Use a machine or VM that is mainly for this, with one `hm` user.
+It needs Ubuntu 24.04 or 26.04, Docker 28 or newer, and about 15 GB of free disk space. It does not work
+together with firewalld, so not on a normal Fedora yet. That follows before the normal 0.3.0. Use a machine
+or VM that is mainly for this, with one `hm` user.
+
+**0.3 is a trial version at first.** Until the normal 0.3.0, the command above installs 0.2. The one for the
+trial is under [Coming from 0.2](#coming-from-02), also if you never had 0.2.
 
 ### Update
 
@@ -268,7 +272,7 @@ What is different in new projects:
 
 - A project is one container that is kept, and the first start sets it up. There are no images to build.
 - `docker compose` services are on `localhost`, not `docker:PORT`.
-- Files that a container in the project writes as root are not yours. `hm enter app -- sudo chown -R dev: FILE`
+- Files that a container in the project writes as root are not yours. `hm run app -- sudo chown -R dev: FILE`
   changes that, or `user: "1000"` in the compose file avoids it.
 - One memory cap counts for the project and its Docker.
 - `hm down` asks before it stops a project, and keeps the container. Scripts need `--yes`.
