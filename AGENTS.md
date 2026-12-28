@@ -4,8 +4,8 @@
 Antigravity CLI) in one container per project. A tool can run under several named
 accounts. Each project can have its own rootless Docker daemon. Editors connect
 over ACP (Agent Client Protocol) through `docker exec`. Supported systems are
-Ubuntu and Fedora, no others. It ships as a `.deb`; on Fedora it runs from a clone.
-The repo is public.
+Ubuntu (24.04, 26.04) and Fedora (44, 45), no others; Debian may work but is not promised.
+It ships as a `.deb` and an `.rpm`, built from one list of files. The repo is public.
 
 Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
@@ -24,19 +24,19 @@ changing how containers, logins or Docker work.
 | `compose.yaml` | The project container |
 | `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
 | `compose.apparmor.yaml` | Adds the AppArmor profile to the sidecar, where the host needs it |
-| `install.sh` | One-line installer; downloads the latest release's `.deb` |
+| `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
 | `zed-settings.json` | Example ACP entries for the Zed editor |
 | `VERSION`, `CHANGELOG.md` | Release number and notes; `packaging/release.sh` updates both |
-| `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
-| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
+| `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git) |
+| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` by the `.deb` only |
 | `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
 | `packaging/git-login-test.sh` | Tests `git-login` with real git and a stand-in server; needs no Docker |
-| `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
+| `packaging/install-test.sh` | Tests `install.sh` and `hm update` in a clean container of a given image |
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
-| `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM and runs `fedora-test.sh` in it |
+| `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM, installs the `.rpm` and runs `fedora-test.sh` in it |
 | `packaging/fedora-test.sh` | Tests `hm` on Fedora with SELinux enforcing, and lists what SELinux denied |
 | `packaging/release.sh` | Bumps the version, commits, tags and pushes |
 | `.github/workflows/package.yml` | CI and release publishing |
@@ -64,6 +64,9 @@ Behaviour:
 - Keep `hm` commands, options, saved settings and stored logins compatible. A
   change that breaks one is a breaking release.
 - Do not restart containers automatically: that cuts off running agents.
+- Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.
+- Keep the plain line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in
+  0.2.2 refuses the file otherwise.
 
 When you add something:
 
@@ -74,7 +77,7 @@ When you add something:
   export it if Compose needs it, then add the option, question, summary line and
   help in `init.sh`. Values are single lines.
 - **A file needed at run time:** add it to the `install` lines in
-  `packaging/build-deb.sh`, or the `.deb` will not contain it.
+  `packaging/build-deb.sh`, or the packages will not contain it.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and
   `## Unreleased` in `CHANGELOG.md`, and `docs/quickstart.md` if the first steps
   change. Add a check to a test script. `packaging/docs-test.sh` must pass.
@@ -94,7 +97,7 @@ for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do ba
 shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/git-login-test.sh   # needs jq and python3
-packaging/build-deb.sh
+packaging/build-deb.sh        # needs dpkg-deb and rpmbuild
 ```
 
 With Docker, run the checkout directly:
@@ -106,16 +109,16 @@ mkdir -p /tmp/hm-try && ./hm up /tmp/hm-try --no-docker
 ./hm down hm-try
 ```
 
-The full tests need `hm` installed from the `.deb`, and they create and remove
+The full tests need `hm` installed from its package, and they create and remove
 containers. Use a throwaway machine or let CI run them. See
 `docs/development.md`. If you had no Docker, say so instead of calling a change
 tested.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `package`, `init` and `upgrade`. A `v*` tag
-also runs `release`, which publishes the `.deb`. To release: list changes under
-`## Unreleased`, push, wait for all three jobs to pass, then run
+Pushes to `main` and pull requests run the CI jobs `package`, `install`,
+`fedora`, `init` and `upgrade`. A `v*` tag also runs `release`, which publishes both
+packages. To release: list changes under `## Unreleased`, push, wait for all of them to pass, then run
 `packaging/release.sh patch|minor|major`. Release only when the maintainer asks.
 Some agent sessions cannot push tags; then the
 maintainer pushes the tag, or publishes the release on the GitHub website.

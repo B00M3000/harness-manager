@@ -10,34 +10,26 @@ inside, and connect editors over ACP.
 ## Setup
 
 Supported systems: **Ubuntu** 24.04 and 26.04, and **Fedora** 44 and 45, with SELinux on.
-Others are not supported. Run `hm` as your normal user, not with sudo.
-
-On Ubuntu:
+Nothing else is supported, including Fedora's Atomic editions. Debian may work with the
+`.deb`, but that is not promised. Run `hm` as your normal user, not with sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 hm init        # asks a few questions, then builds and starts the project
 ```
 
-The installer checks the download, installs the `.deb` and runs `hm setup`. To do
-it by hand, download the `.deb` from the releases page and `sudo apt install` it.
+The installer checks the download, installs the `.deb` on Ubuntu or the `.rpm` on Fedora,
+and runs `hm setup`. To do it by hand, download the package from the releases page, install
+it with `sudo apt install ./FILE` or `sudo dnf install ./FILE`, then run `hm setup`.
+To go back to an older version, put `HM_INSTALL_VERSION=1.2.3` before `bash` in the command
+above. The `.rpm` exists from 0.2.4 on.
 
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
 to the `docker` group. That group is equivalent to root access on the machine.
 
-On Fedora there is no package yet. Use a clone:
-
-```bash
-sudo dnf install git
-git clone https://github.com/B00M3000/harness-manager && cd harness-manager
-sudo ln -sf "$PWD/hm" /usr/local/bin/hm
-hm setup
-hm init ~/ws/myproject   # any folder but this clone
-```
-
-To upgrade it, run `git pull` in that folder. Leave SELinux on. Docker from
-get.docker.com does not use it for containers, and `hm` does not change that. Fedora's
-own `moby-engine` does (install `docker-compose` with it). Then an agent cannot read a
+On Fedora, leave SELinux on. Docker from get.docker.com does not use it for containers,
+and `hm` does not change that. Fedora's own Docker does: before you install `hm`, run
+`sudo dnf install moby-engine docker-compose docker-buildx`. Then an agent cannot read a
 file that you *moved* into the project, only copied ones. To correct that, run
 `chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`.
 
@@ -160,5 +152,5 @@ Versions follow [semantic versioning](https://semver.org).
 2. List the changes under `## Unreleased` in `CHANGELOG.md`, commit and push.
 3. Run `packaging/release.sh patch`, `minor` or `major`.
 
-GitHub Actions builds the image, tests it, and publishes the `.deb`. To build the
-package locally, run `packaging/build-deb.sh`.
+GitHub Actions builds the image, tests it, and publishes the `.deb` and the `.rpm`. To build
+both locally, run `packaging/build-deb.sh`.

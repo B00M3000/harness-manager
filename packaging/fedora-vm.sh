@@ -37,9 +37,10 @@ S
 printf 'instance-id: hm\nlocal-hostname: hm-test\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
 qemu-img create -q -f qcow2 -b "$work/$file" -F qcow2 "$work/disk.qcow2" 60G
+# cache=unsafe: do not wait for the disk, as the machine is thrown away.
 # 3456 and 3457 show from outside what a port of a project looks like.
 qemu-system-x86_64 -enable-kvm -cpu host -smp "$(nproc)" -m 11G -display none -serial "file:$work/console" \
-  -drive "file=$work/disk.qcow2,if=virtio,discard=unmap" -drive "file=$work/seed.img,if=virtio,format=raw" \
+  -drive "file=$work/disk.qcow2,if=virtio,discard=unmap,cache=unsafe" -drive "file=$work/seed.img,if=virtio,format=raw" \
   -nic user,model=virtio,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:3456-:3456,hostfwd=tcp:127.0.0.1:3457-:3457 &
 vm=$!; trap 'kill $vm 2>/dev/null || true' EXIT
 vm() { ssh -q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \

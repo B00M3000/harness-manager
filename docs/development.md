@@ -9,8 +9,9 @@ for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do ba
 shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
-packaging/build-deb.sh
+packaging/build-deb.sh   # needs dpkg-deb and rpmbuild: the package rpm on Ubuntu, rpm-build and dpkg on Fedora
 dpkg-deb -c dist/latest/harness-manager.deb
+rpm -qlp dist/latest/harness-manager.rpm
 ```
 
 `-s bash` is needed because `init.sh` has no `#!` line. Without `-S error`,
@@ -28,20 +29,26 @@ To run the CI tests, use a throwaway machine with Docker:
 ```bash
 packaging/build-deb.sh
 sudo apt-get install -y ./dist/*.deb
-docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash /repo/packaging/install-test.sh
+packaging/install-test.sh ubuntu:24.04   # or fedora:45; in a container, with made-up releases
 packaging/smoke-test.sh
 packaging/init-test.sh
 packaging/upgrade-test.sh 0.1.0   # installs that version first; needs the git tags
 ```
 
-On Fedora, `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own
-kernel and SELinux enforcing, and runs `packaging/fedora-test.sh` in it. It needs KVM. It
-is not part of the regular CI yet. A container would not do: it uses the kernel and SELinux of its host.
+For Fedora, `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own
+kernel and SELinux enforcing, installs the `.rpm` with `install.sh`, and runs `packaging/fedora-test.sh`
+in it. It needs KVM. A container would not do: it uses the kernel and SELinux of its host.
 
 ```bash
-packaging/fedora-vm.sh 45-1.4 moby setup build project enter tools acp inner port git_login downup kept moved reboot kept
-packaging/fedora-vm.sh 45-1.4 ce-selinux setup init   # or smoke
+packaging/fedora-vm.sh 45-1.4 moby install build project enter tools acp inner port git_login downup update moved reboot kept
+packaging/fedora-vm.sh 45-1.4 ce-selinux install init   # or smoke
 ```
+
+The numbers such as `45-1.4` are a release and its compose, from the file names in
+`fedora/linux/releases/45/Cloud/x86_64/images` on dl.fedoraproject.org. Fedora supports a
+release for about 13 months and later moves it to an archive, so the job then fails to
+download it. Change the numbers in `package.yml` for each new release, and the supported
+ones in the README, quick start, cheat sheet and `AGENTS.md`.
 
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
 named `tty1`, `gh1`, `gitea1`, `gitea2`, `forgejo1`, `forgejo2` and `base-*`. It removes containers but
@@ -50,15 +57,17 @@ if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 
 ## CI
 
-`.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. The token is read-only except in
+`.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. All jobs run at the same time. The token is read-only except in
 `release`.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; docs match the code; `git-login` against a stand-in server; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; both packages build and the `.deb` installs; docs match the code; `git-login` against a stand-in server; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `install` | same | In clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: `install.sh`, with a damaged download, a missing checksum, a package that cannot be installed, and a second run; Tab completion is found; `hm` without a new login; `hm update`, with the same failures and a new version that refuses; back to an older version; and from the published 0.2.2 (`.deb` only) |
+| `fedora` | same | The `.rpm` in a virtual machine with SELinux enforcing: Fedora 44 with its own `moby-engine`, Fedora 45 with Docker from get.docker.com. Image build, `hm init` with options, `hm enter`, tools, ACP, Docker inside, ports and the firewall, `hm down` and `hm up`, `hm update` and back next to a running project, a reboot |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container |
-| `release` | `v*` tags, after `package` | Creates or fills in the GitHub release, then installs from it |
+| `release` | `v*` tags, after `package`, `install` and `fedora` | Creates or fills in the GitHub release, then installs from it |
 
 `release` does not wait for `init` and `upgrade`, so that slow tests do not hold it up.
 Check that both passed on `main` before you tag.
@@ -76,12 +85,16 @@ options, saved settings, or stored logins that existing users would have to fix.
 
 1. List the changes under `## Unreleased` in `CHANGELOG.md`; they become the release
    notes. Commit and push to `main`.
-2. Wait for `package`, `init` and `upgrade` to pass.
+2. Wait for all jobs to pass.
 3. On a clean `main` that matches GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
    `CHANGELOG.md`, commits, tags, and pushes both together.
 4. Check that the `release` job passed and that the release has
-   `harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`.
+   `harness-manager_VERSION_all.deb`, `harness-manager-VERSION-1.noarch.rpm`,
+   `harness-manager.deb`, `harness-manager.rpm` and `SHA256SUMS`.
+
+To check all of a release's files at once: `sed 's/^# //' SHA256SUMS | sha256sum --check`.
+Only `harness-manager.deb` has a plain line, because `hm update` in 0.2.2 accepts no other.
 
 `release.sh current` releases the number already in `VERSION`, but still needs notes
 under `## Unreleased`. If a release commit is on `main` without its tag, tag that

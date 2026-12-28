@@ -69,6 +69,7 @@ push, with `https://` and with SSH addresses.
 
 | I want to | Command |
 |---|---|
+| Install `hm` on Ubuntu (24.04, 26.04) or Fedora (44, 45) | The [install command](quickstart.md); no other system is supported |
 | Install or repair Docker access | `hm setup` |
 | Connect an editor over ACP | `hm acp app claude`; see [zed-settings.json](../zed-settings.json) |
 

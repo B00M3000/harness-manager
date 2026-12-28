@@ -41,15 +41,20 @@ Added in 0.2.3:
 - With a stand-in server: an `fj` login for https is never sent over http, a server cannot
   claim another's SSH addresses, and removed address settings stay removed
 
-Added in 0.2.4, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and
-firewalld on, from a clone of the repository. Run by hand, not by the regular CI:
+Added in 0.2.4, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
 
-- `hm setup` with Docker from get.docker.com, that same Docker with its SELinux support on,
-  and Fedora's `moby-engine`; and `hm` from a session without the `docker` group
-- Image build, tool versions, ACP `initialize`, Docker inside a project, `hm enter`, ports, a
-  login to Gitea, `hm down` and `hm up`, and a reboot of the machine
-- `init-test.sh` on both, and `smoke-test.sh` on 45. SELinux denied nothing, except
-  reading a file that was moved into the project, which is described in the README
+- In the regular CI, on 44 with Fedora's `moby-engine` and on 45 with Docker from get.docker.com:
+  installing the `.rpm` with `install.sh`; Tab completion; `hm setup`; image build; tool versions;
+  ACP `initialize`; Docker inside a project; `hm enter`; ports; `hm down` and `hm up`; `hm update`
+  and going back next to a running project; a reboot
+- By hand: the two the other way around, get.docker.com's Docker with its SELinux support on, a login
+  to Gitea, `init-test.sh` and `smoke-test.sh`
+- SELinux denied nothing, except reading a file that was moved into the project, which is
+  described in the README
+
+Added in 0.2.4, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
+checksum, a package that cannot be installed, going back to an older version, and (not on
+Fedora) an update from the published 0.2.2.
 
 ## Not verified
 
@@ -58,8 +63,9 @@ firewalld on, from a clone of the repository. Run by hand, not by the regular CI
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
   can reach port 26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor
-- Systems other than Ubuntu and Fedora. They are not supported
-- Fedora Workstation and Atomic: the tests use the Cloud image
+- Systems other than Ubuntu (24.04, 26.04) and Fedora (44, 45). They are not supported.
+  Debian 13 is tested for `install.sh` and `hm update` only, and not promised
+- Fedora Workstation and Server: the tests use the Cloud image. Atomic is not supported
 - arm64
 - The sidecar writing to the project with a UID other than the CI runner's
 

@@ -27,8 +27,11 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   terminal after the upgrade.
 - Clear messages instead of Docker's own when a project is stopped or does not exist.
   `hm up` and `hm down` no longer print container names.
-- The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and the README says so.
-  `hm` is now tested on Fedora with SELinux on. There is no package for it yet, so it runs from a clone.
+- Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
+  `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
+  it from a clone, run the install command, then remove your link as it says.
+- The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
+  work with the `.deb`, but that is not promised.
 
 ## 0.2.2 - 2026-12-28
 
