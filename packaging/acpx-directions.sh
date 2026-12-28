@@ -2,7 +2,8 @@
 # Runs inside a project's container, beside acpx-model.py. The real tools give each other work through acpx,
 # with a made-up model instead of logins. It writes made-up accounts, so never run it where real ones are.
 #   acpx-directions.sh nine        every tool gives work to every tool, each with its own key and address,
-#                                  and what a worker may do with and without --approve-all
+#                                  what a worker may do with and without --approve-all, and
+#                                  new models for a Qwen worker
 #   acpx-directions.sh busy        leaves workers behind: idle ones, and one with a running and a waiting job
 #   acpx-directions.sh again WORD  goes on with those conversations, for after a restart
 # Antigravity is not pinned, so a problem with it is a warning.
@@ -23,6 +24,15 @@ EOF
  "security": {"auth": {"selectedType": "openai"}}, "privacy": {"usageStatisticsEnabled": false}, "\$version": 4}
 EOF
 done
+# This one has a list of models, so each time it starts, also as a worker, it asks its server for new ones.
+qwen_work() {
+  cat > "$HOME/.accounts/qwen/work/settings.json" <<EOF
+{"env": {"OPENAI_API_KEY": "key-qwen-work"}, "model": {"name": "made-up"}, "modelProviders": {"openai": [
+  {"id": "made-up", "name": "made-up", "baseUrl": "http://127.0.0.1:$port/qwen-work/v1", "envKey": "OPENAI_API_KEY"}]},
+ "security": {"auth": {"selectedType": "openai"}}, "privacy": {"usageStatisticsEnabled": false}, "\$version": 4}
+EOF
+}
+qwen_work
 # Antigravity takes its key and address only from the environment. So the coordinator gets them there, and the
 # worker from an entry in acpx's settings, as a user can write it.
 export GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:$port/agy-default" GEMINI_API_KEY=key-agy-default
@@ -84,6 +94,20 @@ permissions() {   # TOOL
   if [[ "$said" = *MODEL-SAYS* ]] && [[ "$w" = agy || "$said" = *'made-up commit'* ]]; then echo "ok $w --approve-reads: a review"
   else echo "NO $w --approve-reads: a review: $said"; fi
 }
+new_models() {   # the worker's own key and address, also when the caller has others, and no extra output.
+                 # What the tool itself prints is hidden here; qwen-models-test.py looks at that.
+  local said
+  qwen_work
+  said="$(OPENAI_API_KEY=key-of-caller OPENAI_BASE_URL="http://127.0.0.1:$port/app/v1" \
+    timeout 100 acpx --format quiet qwen-work exec 'any new models' 2> "$out/errors")" || true
+  if [ "$said" = 'MODEL-SAYS ok' ] && [ ! -s "$out/errors" ]; then echo "ok qwen: only the answer is printed"
+  else problem qwen "it printed more than the answer: $said $(cat "$out/errors")"; fi
+  for _ in {1..50}; do ! grep -q addedByHm "$HOME/.accounts/qwen/work/settings.json" || break; sleep 0.2; done
+  if ! grep -q addedByHm "$HOME/.accounts/qwen/work/settings.json"; then problem qwen "the worker got no new models"
+  elif grep -q '^{"path": "/qwen-work/v1/models", "key": "key-qwen-work"' "$log"; then echo "ok qwen: the worker got the new model of its own server"
+  else problem qwen "nobody asked the worker's own server"; fi
+  ! grep -q key-of-caller "$log" || problem qwen "the caller's key reached the worker"
+}
 
 case "$1" in
   nine)
@@ -99,7 +123,9 @@ case "$1" in
     pids=()
     for w in claude qwen agy; do permissions "$w" > "$out/may-$w" 2>&1 & pids+=($!); done
     wait "${pids[@]}"
-    for w in claude qwen agy; do cat "$out/may-$w"; ! grep -q '^NO ' "$out/may-$w" || problem "$w" "see above"; done ;;
+    for w in claude qwen agy; do cat "$out/may-$w"; ! grep -q '^NO ' "$out/may-$w" || problem "$w" "see above"; done
+    echo "== new models for a Qwen worker"
+    new_models ;;
   busy)
     acpx qwen-work sessions ensure --name busy >/dev/null
     acpx --approve-all qwen-work -s busy --no-wait 'SHELL sleep 20' >/dev/null

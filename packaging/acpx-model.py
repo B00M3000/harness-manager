@@ -62,7 +62,11 @@ class Model(BaseHTTPRequestHandler):
         self.answer("text/event-stream", "".join(
             (f"event: {i['type']}\n" if "type" in i else "") + f"data: {json.dumps(i)}\n\n" for i in items).encode())
 
-    def do_GET(self):
+    def do_GET(self):   # only Qwen's servers list their models
+        if re.fullmatch(r"/qwen-\w+/v1/models", self.path):
+            key = (self.headers.get("authorization") or "").replace("Bearer ", "")
+            self.log.write(json.dumps({"path": self.path, "key": key}) + "\n")
+            return self.json({"object": "list", "data": [{"id": "made-up"}, {"id": "new-model", "max_model_len": 64000}]})
         self.json({"error": {"message": "not here"}}, 404)
 
     def do_POST(self):
