@@ -15,7 +15,7 @@ in_c harness claude@one --version
 in_c harness claude@two --version
 in_c harness qwen --version
 in_c harness agy --version
-for t in gh gt fj; do in_c "$t" --version | head -1; done
+in_c gh --version | head -1; in_c gt --version; in_c fj version
 hm accounts smoke | grep -qx 'claude@two'
 
 echo "== ACP"
