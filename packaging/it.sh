@@ -361,7 +361,7 @@ L
 }
 
 survives_a_copy() {   # PROJECT: a program in a window copies with OSC 52. Some versions of tmux crash on it
-  hm run "$1" -- sh -ec 'tmux -L copy -f /opt/hm/tmux.conf new-session -d -x 80 -y 24 "printf \"\\033]52;c;aGVsbG8=\\007\"; sleep 60"
+  hm run "$1" -- env HM_GUEST=/opt/hm sh -ec 'tmux -L copy -f /opt/hm/tmux.conf new-session -d -x 80 -y 24 "printf \"\\033]52;c;aGVsbG8=\\007\"; sleep 60"
     sleep 2; tmux -L copy list-windows; [ "$(tmux -L copy show-buffer)" = hello ]; tmux -L copy kill-server'
 }
 
@@ -401,6 +401,9 @@ security() {   # fails on purpose, so that nothing can be released without these
 window() {   # [BASE]
   local id now a b rc=0
   install_hm
+  zone() { sudo ln -sfn "/usr/share/zoneinfo/$1" /etc/localtime; }
+  clock() { local m; for m in 0 1 2; do date -d "+$m min" +%I:%M.%p; done | paste -sd '|'; }   # now, and in case it takes long
+  zone Asia/Kathmandu   # 5:45 hours from the time in the project
   cat > "$t/term.py" <<'TERM'
 """term.py COLUMNSxROWS COMMAND STEP...: uses a program on a terminal, then hangs up like a lost connection.
 Steps: wait=REGEX   send=TEXT, with escapes such as \r and \x1c   until=FILE, which goes on when the file exists"""
@@ -447,7 +450,7 @@ TERM
   windows() { tm list-windows -t =main: -F x | wc -l; }
   widths() { local w; w="$(tm list-clients -F '#{client_width}')"; echo $w; grep -x 120 <<<"$w" >/dev/null && grep -x 60 <<<"$w" >/dev/null; }
 
-  check "hm init" hm init "$t/win" --yes --name win --image "${1:-node}"
+  check "hm init" hm init "$t/win" --yes --name win --image "${1:-node}" --memory 2g
   hm run win -- tmux -V
   refuses "hm window needs a terminal" terminal hm window win
   check "tmux survives a copy" survives_a_copy win
@@ -462,12 +465,24 @@ TERM
   touch "$t/go"; wait "$a" || rc=1; wait "$b" || rc=1
   check "both of them showed the windows" sh -c "cat '$t/a' '$t/b'; exit $rc"
 
-  echo "== the mouse, with the tmux of this image"
-  # tests/test_window.py, run inside: click, wheel and selection, directly and in another tmux.
-  if hm run win -- python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
-    mkdir "$t/win/check"; cp -r hm VERSION hmlib guest tests "$t/win/check/"
-    check "click, wheel and selection" hm run win -- sh -c 'cd check && env -u HM_WINDOW python3 -B -m unittest tests.test_window.DevicesTest.test_mouse tests.test_window.DevicesTest.test_mouse_inside_the_owners_own_tmux'
-  else note "the mouse" "not tested here, as the tests need Python 3.12"; fi
+  echo "== the look and the mouse, with the tmux of this image"
+  # Run inside: both lines, prefix, Git, skins, icons, menus, click, wheel and selection, also in another tmux.
+  mkdir "$t/win/check"; cp -r guest tests "$t/win/check/"
+  check "tests/test_look.py" hm run win -- sh -c 'cd check && python3 -B -m unittest -v tests.test_look 2>&1'
+  rm -rf "$t/win/check"
+  same "the project has its cap" 2147483648 facts win '{{.HostConfig.Memory}}'
+  hm run win -- git init -q -b look-at-me .
+  check "project, branch, CPU, memory of the cap, and the time of this machine" \
+    term 150x40 "hm window win" 'wait=win .*look-at-me .* [0-9]+% .* [0-9]+% of 2G .*('"$(clock)"')'
+  hm run win -- sh -c 'for i in $(seq "$(nproc)"); do timeout 60 sh -c "while :; do :; done" & done; wait' </dev/null & a=$!
+  check "CPU goes up with the work in the project" term 150x40 "hm window win" 'wait= (8[0-9]|9[0-9]|100)% .* of 2G'
+  wait "$a"
+  zone America/St_Johns
+  check "another time zone needs no restart" term 150x40 "hm window win" "wait=$(clock)"
+  zone UTC
+  check "the skin menu" term 100x30 "hm window win" 'wait=menu' 'send=\x1ct' 'wait=Paper' send=4 'wait=.'
+  check "icons off" term 100x30 "hm window win" 'wait=menu' 'send=\x1ci' 'wait=Icons are off' 'wait=CPU +[0-9]+%'
+  same "both are saved" "paper off" docker exec -u dev hm-win sh -c 'echo $(cat ~/.hm/skin ~/.hm/icons)'
 
   echo "== a tool in a window"
   check "hm window with a tool and a name" term 100x30 "hm window win claude -n agent" wait=agent
@@ -482,12 +497,13 @@ TERM
       | docker exec -i -u dev -e HM_WINDOW="$id" -e CLAUDE_CONFIG_DIR=/home/dev/.accounts/claude/default hm-win /opt/hm/usage.py claude
   }
   check "Claude's numbers are saved" usage
-  check "the usage bar shows them" term 120x40 "hm window win -n agent" 'wait=ctx 42%' 'wait=5h 23%'
+  check "the usage bar shows them" term 120x40 "hm window win -n agent" 'wait=context.* 42%' 'wait=5h.* 23%'
   check "text in them runs nothing" docker exec hm-win test ! -e /tmp/pwned
 
   echo "== after a restart"
   check "stop and start" again win
   check "the cut-off conversation is offered" term 100x30 "hm window win" 'wait=Cut off by a restart' 'wait=claude'
+  same "the skin and the icons are as before" "bg=#1f5b57,fg=#ffffff,bold off" sh -c "docker exec -u dev hm-win tmux -L hm show-options -gv @hm_badge \\; show-options -gv @hm_icons | paste -sd ' '"
   same "and not started by itself" "" root_in win sh -c 'grep -lz "^HM_WINDOW=" /proc/[0-9]*/environ 2>/dev/null; true'
 }
 

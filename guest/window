@@ -5,7 +5,7 @@
 #        window --leave DEVICE   takes away what a device left behind when its connection broke; -x does so for older ones
 set -eu
 HM_GUEST=$(dirname "$(readlink -f "$0")")
-export HM_GUEST
+export HM_GUEST $("$HM_GUEST/skin" --env)   # and the saved look: HM_SKIN, HM_ICONS
 unset TMUX TMUX_PANE
 command -v tmux >/dev/null || { echo "tmux is not installed in this project. Run: sudo apt-get install tmux (Fedora: sudo dnf install tmux)" >&2; exit 1; }
 t() { tmux -u -L hm -f "$HM_GUEST/tmux.conf" "$@"; }
@@ -23,7 +23,11 @@ what=${1:-}
 # No device attaches to "main" itself, so it keeps the windows when every device is gone.
 fresh=
 if t has-session -t =main 2>/dev/null; then
-  t source-file "$HM_GUEST/tmux.conf"   # hm may have been updated since it started
+  # hm, its look or the time zone (TZ, from hm window) may have changed since it started
+  t set-environment -g HM_SKIN "$HM_SKIN" \; set-environment -g HM_ICONS "$HM_ICONS" \; ${TZ:+set-environment -g TZ "$TZ" \;} \
+    source-file "$HM_GUEST/tmux.conf"
+  # A workspace from before the skins counts its windows from 0. Each device has its own numbers.
+  for session in $(t list-sessions -F '#{session_id}'); do t move-window -r -t "$session:" || :; done   # it may just have left
 elif why=$(t new-session -d -s main -c "$PWD" "$HM_GUEST/manager.py" ${what:+"$what"} 2>&1); then
   fresh=1
   [ -z "$name" ] || t rename-window -t =main: "$name"

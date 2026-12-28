@@ -48,7 +48,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `isolated` | No host mount but the guest folder; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
-| `window` | The chooser, two devices, a lost connection, the mouse with the tmux of the image, cut-off conversations, the usage bar |
+| `window` | The chooser, two devices, a lost connection, cut-off conversations, and `tests/test_look.py` with the tmux of the image: both lines, skins, menus, the mouse |
 | `security` | Nothing yet: it fails on purpose, so that nothing is released before it has break-out tests. The maintainer decides about those |
 | `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
 

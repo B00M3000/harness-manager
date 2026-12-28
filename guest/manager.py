@@ -54,7 +54,7 @@ PANE = os.environ.get("TMUX_PANE", "")
 
 
 def set_pane(name, window=""):
-    """tmux.conf shows @hm_name in the window list; usage-bar gets @hm_id."""
+    """tmux.conf shows @hm_name in the window list; bar reads @hm_id."""
     tmux("set-option", "-p", "-t", PANE, "@hm_name", name, ";", "set-option", "-p", "-t", PANE, "@hm_id", window)
 
 

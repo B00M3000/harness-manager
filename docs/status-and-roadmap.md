@@ -28,8 +28,9 @@ never started. No test replaces it yet, see below.
 - Git logins with real Gitea and Forgejo servers, for https and SSH addresses, also when `gt` or `fj`
   made the login. On GitHub only the login of `gh` and a clone
 - `hm window` with the tmux of `node` and of Debian 12: chooser, splits, two devices, a lost
-  connection, a restart, the usage bar with made-up numbers. The mouse (click, wheel, copying) with
-  the tmux of `node`, also inside another tmux
+  connection, a restart, the usage line with made-up numbers. Its look with both: Git, CPU and memory
+  under a real cap, the clock in the time zone of the machine, skins, icons on and off, menus, and the
+  mouse (click, wheel, copying), also inside another tmux
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
@@ -43,7 +44,9 @@ never started. No test replaces it yet, see below.
   tools. `packaging/it.sh security` has no such tests yet and fails on purpose, which blocks a release
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
-- `hm window` from a phone, or over a bad connection
+- `hm window` from a phone, or over a bad connection. `escape-time` is 0, the maintainer's setting: there,
+  tmux 3.3a to 3.5a can take an arrow key for Esc. If that happens, 20 to 50 ms helps
+- The icons of `hm window` in a real terminal with a Nerd Font
 - A reboot of the machine. CI restarts Docker and the project only
 - `hm setup` on Debian 13 with a running Docker. CI tests only the install there
 - Fedora as the host, with SELinux. It is planned as the second supported system next to Ubuntu;

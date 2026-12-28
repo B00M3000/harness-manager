@@ -96,9 +96,16 @@ Press `Ctrl-\`, let go, then:
 | `m` | the chooser, on top of what you see |
 | `d` | leave; everything keeps running |
 | `x` | disconnect your other devices |
+| `t`, `i` | another skin; icons on or off |
+| `?` | all keys |
 
-The mouse works too, also on the window list at the bottom: click, scroll, drag a border, and drag
-over text to copy it. Hold `Shift` (`Option` in iTerm2) for your terminal's own selection. If you
+The first line at the bottom shows the project, its Git branch (`●`: changes that are not committed), the
+windows, CPU, memory and the time.
+**Boxes or question marks in it?** The icons need a [Nerd Font](https://www.nerdfonts.com), set in the
+terminal you sit at. Or press `Ctrl-\`, then `i`, to turn them off.
+
+The mouse works too, also on the window list and on `menu` at the bottom: click, scroll, drag a border,
+and drag over text to copy it. Hold `Shift` (`Option` in iTerm2) for your terminal's own selection. If you
 start `hm window` inside your own tmux, copied text only reaches your clipboard with
 `set -s set-clipboard on` in that machine's `~/.tmux.conf`; `hm` does not edit it.
 
@@ -106,7 +113,7 @@ After a restart of the project
 or the machine, the chooser lists the conversations that were cut off. Enter continues one.
 Nothing starts by itself.
 
-**Usage bar:** the bottom line shows the account, the model, how full the context is, and
+**Usage:** the last line shows the account, the model, how full the context is, and
 the 5-hour and weekly limits with their reset times. After that come the other accounts of
 this project, with the age of their numbers. It shows only what a tool reports: most
 for Claude, less for Qwen and Antigravity. Accounts that pay per use show the estimated cost.

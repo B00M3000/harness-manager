@@ -1,16 +1,9 @@
 """hm window: the host side with a fake Docker, and guest/window with real tmux and several devices."""
-import base64
-import fcntl
-import json
 import os
-import pty
 import re
-import select
 import shutil
 import signal
-import struct
 import subprocess
-import termios
 import time
 import unittest
 from unittest import mock
@@ -18,7 +11,8 @@ from unittest import mock
 from hmlib import config, docker, window
 from hmlib.errors import HmError
 from tests.fake import HmTest
-from tests.test_manager import GUEST, TMUX, Device, Workspace, wait
+from tests.test_look import Terminal
+from tests.test_manager import TMUX, Device, Workspace, wait
 
 
 class HostTest(HmTest):
@@ -51,6 +45,23 @@ class HostTest(HmTest):
         self.assertEqual(options[:6], ["exec", "-i", "-t", "--detach-keys", "ctrl-^,ctrl-^", "-u"])
         self.assertIn("TERM=xterm-256color", options)   # the project does not know xterm-kitty
         self.assertEqual(len(self.docker.find("exec")), 1)   # a clean end needs no clean-up
+
+    def test_the_time_zone_of_this_machine(self):
+        """The project may have no list of zones, so it gets the rule, and only if it is one."""
+        zones = self.home / "zones"
+        (zones / "Area").mkdir(parents=True)
+        (zones / "Area/City").write_bytes(b"TZif2\0\n\0\xff\nEST5EDT,M3.2.0,M11.1.0\n")
+        (zones / "Area/Odd").write_bytes(b"TZif2\0\n<+0330>-3:30\n")
+        (zones / "Area/Bad").write_bytes(b"TZif2\0\nEST5 $(id)\n")
+        (zones / "Area/None").write_bytes(b"TZif2\0\n\n")
+        with mock.patch.object(window, "ZONES", zones), mock.patch.object(window, "LOCALTIME", zones / "Area/City"):
+            for name, rule in ((None, "EST5EDT,M3.2.0,M11.1.0"), ("Area/Odd", "<+0330>-3:30"), (":Area/Odd", "<+0330>-3:30"), ("CET-1", "CET-1"),
+                               ("Area/Bad", None), ("Area/None", None), ("Area/Nowhere", None), ("Area", None), ("x;id", None)):
+                self.assertEqual(window.time_zone({"TZ": name} if name else {}), {"TZ": rule} if rule else {}, name)
+            with mock.patch.dict(os.environ):
+                os.environ.pop("TZ", None)
+                window.window(["app"])
+        self.assertIn("TZ=EST5EDT,M3.2.0,M11.1.0", self.exec()[0])
 
     def test_project_folder_tool_and_name(self):
         os.makedirs(f"{self.dir}/src")
@@ -123,52 +134,6 @@ class HostTest(HmTest):
         self.assertEqual([n.split("-")[0] for n in self.notes()], [f"app.{os.getpid()}"])
 
 
-class FormatTest(unittest.TestCase):
-    def test_every_name_from_outside_is_quoted(self):
-        """In a tmux format, "#(" in a name runs a command."""
-        text = "\n".join(line for line in (GUEST / "tmux.conf").read_text().splitlines() if not line.startswith("#"))
-        used = re.findall(r"#\{((?:[^{}#]*[:;=/])?)(@?[a-z_]+)\}", text)
-        self.assertIn(("q:", "@hm_id"), used)
-        harmless = {"client_width", "client_prefix", "automatic-rename", "@hm_label"}   # @hm_label quotes what is in it
-        for how, name in used:
-            self.assertTrue(name in harmless or how.startswith(("q:", "q/h")), f"{how}{name} is not quoted")
-        commands = re.findall(r"#\(([^)]*)\)", text)
-        self.assertEqual(commands, ["${HM_GUEST}/usage-bar #{client_width} #{q:@hm_id}"])
-
-
-class Terminal:
-    """A plain terminal, for what the second tmux of Device hides: the bytes that reach it."""
-
-    def __init__(self, ws, *command, columns=80, rows=24):
-        self.raw = b""
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            try:
-                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-                os.chdir(ws.code)
-                os.execve(command[0], command, ws.env)
-            finally:
-                os._exit(127)
-
-    def read(self):
-        try:
-            while select.select([self.fd], [], [], 0)[0]:
-                self.raw += os.read(self.fd, 65536)
-        except OSError:   # it ended
-            pass
-        return self.raw
-
-    def see(self, pattern):
-        return wait(lambda: re.search(pattern, self.read()), lambda: f"{pattern} in {self.raw[-2000:]}")
-
-    def send(self, data):
-        os.write(self.fd, data)
-
-    def close(self):
-        os.close(self.fd)
-        os.waitpid(self.pid, 0)
-
-
 @unittest.skipUnless(TMUX, "tmux is not installed")
 class DevicesTest(unittest.TestCase):
     def setUp(self):
@@ -186,20 +151,20 @@ class DevicesTest(unittest.TestCase):
     def windows(self):
         return self.ws.inside("list-windows", "-t", "=main:", "-F", "#{window_name}").splitlines()
 
-    def size(self, index=0):
+    def size(self, index=1):
         return self.ws.inside("display-message", "-p", "-t", f"=main:{index}", "#{window_width}x#{window_height}")
 
     def test_two_devices_of_different_sizes(self):
         laptop, phone = self.device(columns=120, rows=40), self.device(columns=40, rows=20)
         wait(lambda: self.size() == "40x18", "both on one window: the small one decides")   # two rows are the bar
         laptop.press("C-\\", "c")
-        laptop.see("1 choose")
-        wait(lambda: self.size(1) == "120x38", "the laptop's own window in full size")
-        self.assertEqual(self.size(0), "40x18")
-        phone.press("C-\\", "1")
-        wait(lambda: self.size(1) == "40x18", "both on the second window")
+        laptop.see("2 choose")
+        wait(lambda: self.size(2) == "120x38", "the laptop's own window in full size")
+        self.assertEqual(self.size(1), "40x18")
+        phone.press("C-\\", "2")
+        wait(lambda: self.size(2) == "40x18", "both on the second window")
         phone.drop()
-        wait(lambda: self.size(1) == "120x38", "full size again")
+        wait(lambda: self.size(2) == "120x38", "full size again")
 
     def test_a_dropped_device_ends_nothing(self):
         self.ws.account("claude@work")
@@ -226,18 +191,17 @@ class DevicesTest(unittest.TestCase):
         wait(lambda: self.size() == "100x28", "full size")
 
     def test_a_forgotten_phone_does_not_keep_the_windows_small(self):
-        self.ws.outside("set-environment", "-g", "HM_IDLE", "3 2")   # instead of 5 minutes and 1 minute
+        self.ws.outside("set-environment", "-g", "HM_IDLE", "7 6")   # instead of 5 minutes and 1 minute. The bar looks every 4 seconds
         laptop, phone = self.device(columns=120, rows=40), self.device(columns=40, rows=20)
-        self.ws.inside("set-option", "-g", "status-interval", "1")
         self.assertEqual(self.size(), "40x18")
 
         def typing(size):
             laptop.press("Down")
             return self.size() == size
-        wait(lambda: typing("120x38"), "the laptop's size")
+        wait(lambda: typing("120x38"), "the laptop's size", 20)
         self.assertEqual(len(self.sessions()), 3)   # the phone is still there
         phone.press("Down")
-        wait(lambda: typing("40x18"), "the phone to count again")
+        wait(lambda: typing("40x18"), "the phone to count again", 20)
 
     def test_old_views_are_removed_at_the_start(self):
         a, b = self.device(columns=40, rows=12), self.device()
@@ -266,47 +230,6 @@ class DevicesTest(unittest.TestCase):
         wait(lambda: count(self.ws.outside, d.name) == 2, "a window in the owner's tmux")
         self.assertEqual(count(self.ws.inside, "=main:"), 2)
 
-    def use_the_mouse(self, terminal):
-        """On two panes side by side, with lines of text in the left one."""
-        def mouse(*events):
-            for event in events:   # BUTTON;COLUMN;ROW, then M for pressed and m for released
-                terminal.send(b"\x1b[<" + event)
-                time.sleep(.1)
-        ask = lambda what: self.ws.inside("display-message", "-p", "-t", "=main:", what)
-        terminal.see(rb"Start")
-        terminal.send(b"s")
-        wait(lambda: ask("#{@hm_name}") == "shell", "a shell")
-        terminal.send(b"seq -f selectme%04g 300\r")
-        terminal.see(rb"selectme0300")
-        terminal.send(b"\x1c|")
-        wait(lambda: ask("#{pane_index}") == "1", "a split")
-        mouse(b"0;10;10M", b"0;10;10m")
-        wait(lambda: ask("#{pane_index}") == "0", "the left pane after a click")
-        mouse(b"0;80;10M", b"0;80;10m")
-        wait(lambda: ask("#{pane_index}") == "1", "the right pane after a click")
-        mouse(b"64;10;10M", b"64;10;10M")
-        left = lambda what: self.ws.inside("display-message", "-p", "-t", "=main:0.0", what)
-        wait(lambda: int(left("#{scroll_position}") or 0) > 0, "the left pane to scroll back")
-        terminal.read()
-        terminal.raw = b""
-        mouse(b"0;3;12M", b"32;6;12M", b"32;9;12M", b"0;9;12m")
-        copied = terminal.see(rb"\x1b\]52;[a-z]*;([A-Za-z0-9+/=]+)")[1]
-        self.assertRegex(base64.b64decode(copied), rb"^lectme")
-
-    def test_mouse(self):
-        laptop = Terminal(self.ws, str(self.ws.guest / "window"), "-d", "laptop", columns=100, rows=30)
-        self.addCleanup(laptop.close)
-        self.use_the_mouse(laptop)
-
-    def test_mouse_inside_the_owners_own_tmux(self):
-        """Also when the mouse is off there. For copying, that tmux needs set-clipboard on."""
-        d = self.device(columns=100, rows=30)
-        self.ws.outside("set-option", "-g", "mouse", "off")
-        self.ws.outside("set-option", "-s", "set-clipboard", "on")
-        owner = Terminal(self.ws, TMUX, "-L", "outside", "attach-session", "-t", d.name, columns=100, rows=30)
-        self.addCleanup(owner.close)
-        self.use_the_mouse(owner)
-
     def test_disconnect_other_devices(self):
         a, b = self.device(), self.device()
         b.press("C-\\", "x")
@@ -317,15 +240,15 @@ class DevicesTest(unittest.TestCase):
         self.ws.account("claude@work")
         (self.ws.code / "sub").mkdir()
         a = Device(self.ws, "-n", "main agent", "claude@work")   # the first window is the tool itself
-        a.see("RUNNING claude@work", "0 main agent")
+        a.see("RUNNING claude@work", "1 main agent")
         self.assertEqual(self.windows(), ["main agent"])
         b = Device(self.ws, "-c", str(self.ws.code / "sub"), "claude")
-        b.see("1 claude@work", "RUNNING")
+        b.see("2 claude@work", "RUNNING")
         self.assertEqual([row[1] for row in self.ws.launched()], [str(self.ws.code), str(self.ws.code / "sub")])
         c = Device(self.ws, "-n", "main agent", "claude@work")   # goes to the open one
         c.see("RUNNING")
         where = self.ws.inside("list-clients", "-F", "#{session_name} #{window_index}").splitlines()
-        self.assertEqual(sorted(where), sorted([f"{a.name} 0", f"{b.name} 1", f"{c.name} 0"]))
+        self.assertEqual(sorted(where), sorted([f"{a.name} 1", f"{b.name} 2", f"{c.name} 1"]))
         self.assertEqual(len(self.ws.launched()), 2)
 
     def test_a_mistyped_account_is_not_made(self):
@@ -352,29 +275,33 @@ class DevicesTest(unittest.TestCase):
 
     def test_settings(self):
         self.device()
-        for option, value in (("window-size", "smallest"), ("mouse", "on"), ("history-limit", "50000"), ("destroy-unattached", "off")):
+        for option, value in (("window-size", "smallest"), ("mouse", "on"), ("history-limit", "50000"), ("destroy-unattached", "off"),
+                              ("base-index", "1"), ("default-terminal", "tmux-256color")):
             self.assertEqual(self.ws.inside("show-options", "-gv", option), value)
-        for option, value in (("escape-time", "10"), ("set-clipboard", "on"), ("extended-keys", "on"), ("focus-events", "on")):
+        for option, value in (("escape-time", "0"), ("set-clipboard", "on"), ("extended-keys", "on"), ("focus-events", "on")):
             self.assertEqual(self.ws.inside("show-options", "-sgv", option), value)
         self.assertEqual(self.ws.inside("show-options", "-sv", "terminal-features[91]"), "*:clipboard")
-        before = self.ws.inside("show-options", "-s")
-        self.device()   # reads the file again
-        self.assertEqual(self.ws.inside("show-options", "-s"), before)
+        self.assertEqual(self.ws.inside("show-options", "-sv", "terminal-features[92]"), "xterm-256color:RGB")
+        self.assertEqual(self.ws.inside("show-options", "-gwv", "pane-base-index"), "1")
+        everything = lambda: [self.ws.inside(*c) for c in (("show-options", "-s"), ("show-options", "-g"), ("show-options", "-gw"), ("show-hooks", "-g"), ("list-keys",))]
+        before = everything()
+        self.device()   # reads the files again
+        self.assertEqual(everything(), before)
 
     def test_the_window_list_can_be_clicked(self):
         d = self.device()
         d.press("C-\\", "c")
-        screen = d.see("0 choose", "1 choose").splitlines()
-        row = max(i for i, line in enumerate(screen, 1) if "0 choose" in line)   # not the list in the chooser
-        column = screen[row - 1].index("0 choose") + 1
+        screen = d.see("1 choose", "2 choose").splitlines()
+        row = max(i for i, line in enumerate(screen, 1) if "1 choose" in line)   # not the list in the chooser
+        column = screen[row - 1].index("1 choose") + 1
         for end in "Mm":   # press and release of the left button
             self.ws.outside("send-keys", "-t", d.name, "-l", f"\x1b[<0;{column};{row}{end}")
-        wait(lambda: self.ws.inside("list-clients", "-F", "#{window_index}") == "0", "the first window")
+        wait(lambda: self.ws.inside("list-clients", "-F", "#{window_index}") == "1", "the first window")
 
     def test_menu_of_a_window(self):
         d = self.device()
         d.press("C-\\", "c")
-        d.see("0 choose", "1 choose")
+        d.see("1 choose", "2 choose")
         where = lambda: self.ws.inside("list-clients", "-F", "#{window_index}")
 
         def right_click(name):
@@ -382,14 +309,14 @@ class DevicesTest(unittest.TestCase):
             row = max(i for i, line in enumerate(screen, 1) if name in line)
             for end in "Mm":
                 self.ws.outside("send-keys", "-t", d.name, "-l", f"\x1b[<2;{screen[row - 1].index(name) + 1};{row}{end}")
-        right_click("0 choose")
+        right_click("1 choose")
         d.see("New window", "Rename", "Close")
-        self.assertEqual(where(), "0")
+        self.assertEqual(where(), "1")
         d.press("n")
         d.see("New name:")
         d.type("it's \"x\" ; $(id)")
-        d.see('0 it\'s "x" ; $(id)')
-        right_click("0 it")
+        d.see('1 it\'s "x" ; $(id)')
+        right_click("1 it")
         d.see("Close")
         d.press("x")
         d.see("Close this window")
@@ -404,17 +331,6 @@ class DevicesTest(unittest.TestCase):
         for bad in ("respawn-window", "kill-window -a"):
             self.assertNotIn(bad, keys)
         self.assertFalse([k for k in keys.splitlines() if "display-menu" in k and re.search(r"root\s+(M-)?MouseDown3", k)])
-
-    def test_the_bar_shows_usage(self):
-        now = int(time.time())
-        folder = self.ws.accounts / "claude/work"
-        folder.mkdir(parents=True)
-        folder.joinpath(".hm-usage.json").write_text(json.dumps({"limits": {"5h": {"used": 81, "resets": now + 7500}}, "seen": now}))
-        self.ws.record("w1", usage={"model": "Opus 5.5", "context": 43})
-        d = self.device(columns=100)
-        self.ws.inside("set-option", "-p", "-t", "=main:", "@hm_id", "w1")
-        line = d.see("claude@work  Opus 5.5  ctx 43%  5h 81% (2h0").splitlines()[-1]
-        self.assertTrue(line.startswith("claude@work"))
 
     def test_without_tmux_it_says_what_to_do(self):
         tools = self.ws.root / "bin"

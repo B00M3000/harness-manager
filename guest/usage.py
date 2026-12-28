@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -Es
 """The status line command of Claude, Qwen and Antigravity: usage.py [TOOL]. With "session" after it: Claude's SessionStart hook.
-The tool runs it with its numbers as JSON on stdin. It saves them for usage-bar, the line at the
+The tool runs it with its numbers as JSON on stdin. It saves them for bar, the lines at the
 bottom of hm window, and then runs the status line command of the owner, if there is one."""
 import json
 import math
@@ -18,7 +18,7 @@ FOLDER = {"claude": "CLAUDE_CONFIG_DIR", "qwen": "QWEN_HOME", "agy": "HOME"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")   # an account, a session ID, a window ID
 
 
-# --- shared with usage-bar and manager.py
+# --- shared with bar and manager.py
 
 def safe(text, limit=40):
     """Only harmless characters. In a tmux format "#(" runs a command, and an escape
