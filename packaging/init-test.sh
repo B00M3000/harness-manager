@@ -18,7 +18,7 @@ echo "== interactive, without a repository"
 printf '\n%s\n\n\n\nTest Person\ntest@example.com\nn\n2g\n3456\ny\n' "$t/tty1" > "$t/answers"
 script -qec "hm init" /dev/null < "$t/answers" | tail -25
 [ "$(docker exec hm-tty1 git config --global user.email)" = test@example.com ] || fail "commit email"
-docker port hm-tty1 | grep -q '127.0.0.1:3456' || fail "port"
+grep -q '127.0.0.1:3456' <<<"$(docker port hm-tty1)" || fail "port"
 [ -z "$(docker ps -q --filter name=hm-tty1-docker)" ] || fail "Docker daemon started"
 mem() { docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' "hm-$1"; }
 [ "$(mem tty1)" = "2147483648 2147483648" ] || fail "2g memory cap: $(mem tty1)"
@@ -35,7 +35,7 @@ hm down tty1 >/dev/null 2>&1
 (cd "$t/tty1" && hm enter -- sh -c 'exit 7' </dev/null) && fail "enter: exit code"
 (cd / && hm enter </dev/null 2>/dev/null) && fail "enter: outside a project"
 printf 'echo in-$HM_PROJECT; exit\n' > "$t/keys"
-script -qec "hm enter tty1" /dev/null < "$t/keys" | grep -q 'in-tty1' || fail "enter: interactive"
+shown="$(script -qec "hm enter tty1" /dev/null < "$t/keys")" && grep -q 'in-tty1' <<<"$shown" || fail "enter: interactive"
 
 if [ -n "${GITHUB_REPO:-}" ]; then
   echo "== GitHub, private clone"
