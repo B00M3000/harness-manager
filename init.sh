@@ -27,7 +27,7 @@ H
 }
 preset_image() {
   case "$1" in
-    node) echo node:24-bookworm ;;
+    node) echo node:24-trixie ;;
     python) echo python:3.14-trixie ;;
     go) echo golang:1-trixie ;;
     rust) echo rust:1-trixie ;;

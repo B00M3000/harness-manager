@@ -1,8 +1,9 @@
 # BASE_IMAGE is what your project needs: any Debian or Ubuntu based image.
 # The harnesses come from the "tools" stage, with their own Node, so they do not
 # replace whatever Node or Python the base image has.
-ARG BASE_IMAGE=node:24-bookworm
+ARG BASE_IMAGE=node:24-trixie
 
+# Older than the bases on purpose: anything compiled here also runs on newer systems.
 FROM node:24-bookworm AS tools
 ARG CLAUDE_VERSION=2.1.358
 ARG CLAUDE_ACP_VERSION=0.120.1

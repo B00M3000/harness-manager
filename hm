@@ -21,7 +21,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/harness-manager"
 version="$(cat "$here/VERSION")"
-default_base=node:24-bookworm
+default_base=node:24-trixie
 usage() { sed -n '2,20s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
 die() { echo "$*" >&2; exit 1; }
 not_root() { [ "$(id -u)" -ne 0 ] || die "Run hm as your normal user, not with sudo."; }

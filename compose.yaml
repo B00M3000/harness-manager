@@ -7,7 +7,7 @@ services:
     build:
       context: .
       args:
-        BASE_IMAGE: ${HM_BASE_IMAGE:-node:24-bookworm}
+        BASE_IMAGE: ${HM_BASE_IMAGE:-node:24-trixie}
         EXTRA_PACKAGES: ${HM_PACKAGES:-}
         UID: ${HM_UID:-1000}
         GID: ${HM_GID:-1000}

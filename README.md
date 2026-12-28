@@ -44,7 +44,8 @@ HM_GIT_TOKEN=... hm init ~/code/app --yes \
   Debian or Ubuntu based image. The harnesses bring their own Node, so they do
   not replace the one in your image. Projects with the same choices share an image.
 - **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. Logins
-  are stored per project, and `git push` works from every harness. Add or change
+  are stored per project, and `git push` works from every harness. `fj` needs
+  Debian 13, Ubuntu 24.04 or newer in your own base image. Add or change
   one later with `hm auth PROJECT github`, or `hm auth PROJECT forgejo URL`.
 - **Tokens:** agents can use whatever login you give the project, so prefer a
   token limited to that repository.
