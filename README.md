@@ -1,4 +1,4 @@
-# agent-vm
+# harness-manager
 
 One container per project with Claude Code, Qwen Code and Antigravity CLI
 installed. Run the same tool twice on different accounts, build Docker images
@@ -9,21 +9,21 @@ inside, and connect editors over ACP.
 Needs Docker with Compose on Linux. Run as a normal user who can use Docker.
 
 ```bash
-sudo ln -sf "$PWD/agent" /usr/local/bin/agent
-agent build
-agent up ~/code/myproject
+sudo ln -sf "$PWD/hm" /usr/local/bin/hm
+hm build
+hm up ~/code/myproject
 ```
 
 ## Use
 
 ```bash
-agent run myproject claude@personal
-agent run myproject claude@work
-agent run myproject qwen
-agent run myproject agy
-agent accounts myproject     # accounts used so far
-agent shell myproject        # plain shell
-agent down myproject         # remove containers; code, logins and images stay
+hm run myproject claude@personal
+hm run myproject claude@work
+hm run myproject qwen
+hm run myproject agy
+hm accounts myproject     # accounts used so far
+hm shell myproject        # plain shell
+hm down myproject         # remove containers; code, logins and images stay
 ```
 
 The name after `@` is up to you. Each account keeps its own login, settings and
@@ -34,10 +34,10 @@ overwrite each other's edits.
 
 ## Docker inside
 
-`agent up` also starts a private rootless Docker daemon for the project. The
+`hm up` also starts a private rootless Docker daemon for the project. The
 VM's own Docker socket is never mounted. Ports published by an agent are
 reachable from the project container at `docker:PORT`. Skip the daemon with
-`agent up DIR --no-docker`.
+`hm up DIR --no-docker`.
 
 ## Editors
 
@@ -47,12 +47,12 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 
 | Variable | Default | Effect |
 |---|---|---|
-| `AGENT_MEM` | `8g` | Memory cap for the agent container |
+| `HM_MEM` | `8g` | Memory cap for the agent container |
 | `DOCKER_MEM` | `8g` | Memory cap for the Docker daemon and its containers |
 
 ## Limits
 
-- All projects share the `agent-accounts` volume, so code in one container can
+- All projects share the `hm-accounts` volume, so code in one container can
   read every saved login. Do not use this for code you do not trust.
 - The Docker sidecar needs `privileged: true`, although its daemon is not root.
 - The sidecar runs as UID 1000. With another UID, inner containers may not be
@@ -61,5 +61,5 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 
 ## Update
 
-Change the versions in `Dockerfile`, run `agent build`, then `agent up` again.
+Change the versions in `Dockerfile`, run `hm build`, then `hm up` again.
 Antigravity has no pinned version; each day's first build takes the latest.

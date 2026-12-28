@@ -1,21 +1,21 @@
-# Started by ./agent, which sets PROJECT_NAME and PROJECT_DIR.
-name: agent-${PROJECT_NAME:?run this through ./agent}
+# Started by ./hm, which sets PROJECT_NAME and PROJECT_DIR.
+name: hm-${PROJECT_NAME:?run this through ./hm}
 
 services:
   agent:
-    image: agent-harness:latest
+    image: harness-manager:latest
     build:
       context: .
       args:
-        UID: ${AGENT_UID:-1000}
-        GID: ${AGENT_GID:-1000}
+        UID: ${HM_UID:-1000}
+        GID: ${HM_GID:-1000}
         AGY_REFRESH: ${AGY_REFRESH:-none}
-    container_name: agent-${PROJECT_NAME}
+    container_name: hm-${PROJECT_NAME}
     init: true
     restart: unless-stopped
     working_dir: ${PROJECT_DIR:?}
-    mem_limit: ${AGENT_MEM:-8g}
-    memswap_limit: ${AGENT_MEM:-8g}
+    mem_limit: ${HM_MEM:-8g}
+    memswap_limit: ${HM_MEM:-8g}
     pids_limit: 2048
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -30,4 +30,4 @@ services:
       - accounts:/home/node/.accounts
 
 volumes:
-  accounts: { name: agent-accounts, external: true }
+  accounts: { name: hm-accounts, external: true }

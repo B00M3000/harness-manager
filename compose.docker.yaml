@@ -1,4 +1,4 @@
-# Private Docker daemon for one project. "agent up" adds this file unless you
+# Private Docker daemon for one project. "hm up" adds this file unless you
 # pass --no-docker. The daemon runs as UID 1000, not root. It never touches the
 # VM's own Docker socket.
 services:
@@ -14,7 +14,7 @@ services:
 
   docker:
     image: docker:29-dind-rootless
-    container_name: agent-${PROJECT_NAME}-docker
+    container_name: hm-${PROJECT_NAME}-docker
     hostname: docker
     # Docker requires this for the rootless image: it lifts seccomp, AppArmor and
     # mount masks. The daemon process itself is still an ordinary user.
