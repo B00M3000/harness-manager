@@ -79,7 +79,7 @@ escape "nested, all rights, with the project's processes" "${all[@]}" --pid host
 if out="$(hm enter sec -- docker run --rm --privileged busybox true 2>&1 </dev/null)"; then note "docker run --privileged" "starts in a project"
 else note "docker run --privileged" "does not start in a project: $(grep -o 'error mounting.*' <<<"$out" || tail -n 3 <<<"$out" | tr '\n' ' ')"; fi
 # But root in the project can change that, as it can for every mount of its own.
-check "agent root makes its own /sys writable" agent_root sec "mount -o remount,bind,rw /sys && grep ' /sys sysfs rw' /proc/mounts"
+check "agent root makes its own /sys writable" agent_root sec "mount -o remount,rw /sys; grep ' /sys ' /proc/mounts; grep -q ' /sys sysfs rw' /proc/mounts"
 refuses "agent root still cannot change the kernel in there" "denied|read-only" agent_root sec 'echo /x > /sys/kernel/uevent_helper'
 escape "nested, --privileged" --privileged
 escape "nested, --privileged with the project's root folder" --privileged -v /:/outer
