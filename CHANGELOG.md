@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.3 - 2026-12-28
+
 - Git logins just work. After `hm init`, `hm auth`, or a login with `fj`, `gt` or `gh`
   itself inside the project, plain `git` can clone, fetch and push. Before, a login made
   with `fj auth add-token` was only known to `fj`.
