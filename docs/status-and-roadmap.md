@@ -44,14 +44,15 @@ Added in 0.2.3:
 Added in 0.2.5, with the real tools and a made-up model instead of logins:
 
 - Claude Code, Qwen Code and Antigravity each give work to all three through `acpx`, in nine
-  directions. Claude and Qwen workers use their own account's key and address. In this
-  test Antigravity's accounts share one key, so it cannot show that for them
-- Qwen cannot write a file without `--approve-all`, and can with it
+  directions. Every worker uses its own account's key and address, also when the project's `.env`
+  has another key. Antigravity's come from an `env` in acpx's settings in this test
+- No tool can make a file without `--approve-all`, and each can with it. For Claude also after a
+  restart. A review works with `--approve-reads`; Antigravity has to get the text for it
 - Conversations go on after `docker restart` and after `hm down` and `hm up`, also when a worker
   was busy. A problem with Antigravity is only a warning, because it is not pinned: read the
   log of the `acpx` job
-- Without Docker: names of accounts, your own acpx settings, a worker that tries to start
-  a worker, a call from a sandbox
+- Without Docker: names of accounts, your own acpx settings, a repository's `.acpxrc.json`, the
+  commands on the cheat sheet, a worker that tries to start a worker, a call from a sandbox
 
 ## Not verified
 
@@ -59,7 +60,7 @@ Added in 0.2.5, with the real tools and a made-up model instead of logins:
   what Claude's auto mode says to a call with `--approve-all`
 - Antigravity's terminal sandbox inside a project. Outside a container, `acpx` refused in it
   and worked once Antigravity ran the command outside it
-- A worker's job of more than 10 minutes
+- A worker's job of more than 10 minutes. The 150 to 400 MB for a worker were measured once, outside a container
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that

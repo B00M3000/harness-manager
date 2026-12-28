@@ -23,7 +23,9 @@ RUN mkdir -p /opt/hm/bin /opt/hm/node/bin /opt/hm/libexec \
  && ln -s ../node/bin/claude /opt/hm/bin/claude \
  && for t in claude-agent-acp qwen; do \
       printf '#!/bin/sh\nexec /opt/hm/node/bin/node /opt/hm/node/bin/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
-    done
+    done \
+ && cli="$(find /opt/hm/node/lib/node_modules -path '*/claude-agent-sdk-linux-*/claude' -type f | grep -v musl | head -n 1)" \
+ && test -x "$cli" && ln -s "$cli" /opt/hm/libexec/claude-of-acp
 
 # For agents that give each other work. Pinned: small versions change its command line.
 ARG ACPX_VERSION=0.27.4
@@ -60,6 +62,7 @@ RUN echo "agy refresh: ${AGY_REFRESH}" \
 COPY --from=docker:29-cli /usr/local/bin/docker /opt/hm/bin/docker
 COPY --chmod=755 harness /opt/hm/bin/harness
 COPY --chmod=755 git-login /opt/hm/libexec/git-login
+COPY --chmod=755 claude-worker /opt/hm/libexec/claude-worker
 COPY --chmod=755 acpx /opt/hm/bin/acpx
 COPY --chmod=644 acpx-completion.bash /opt/hm/acpx-completion.bash
 COPY skills /opt/hm/skills

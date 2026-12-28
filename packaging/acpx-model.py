@@ -35,6 +35,8 @@ def decide(prompt, result, tools):
         return "run_shell_command", {"command": shell[-1], "description": "d", "is_background": False}
     if shell and "run_command" in tools:
         return "run_command", {"CommandLine": shell[-1], "WaitMsBeforeAsync": 40000, "toolSummary": "x"}
+    if write and "Write" in tools:
+        return "Write", {"file_path": write[-1], "content": "written"}
     if write and "write_file" in tools:
         return "write_file", {"file_path": write[-1], "content": "written"}
     return "MODEL-SAYS ok"

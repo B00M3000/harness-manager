@@ -15,7 +15,8 @@ case "$tool" in claude|qwen|agy) ;; *) echo "unknown harness '$tool'" >&2; exit 
 dir="/home/dev/.accounts/$tool/$account"
 mkdir -p "$dir"; chmod 700 "$dir"
 case "$tool" in
-  claude) export CLAUDE_CONFIG_DIR="$dir"; cmd=(claude); [ -z "$acp" ] || cmd=(claude-agent-acp) ;;
+  claude) export CLAUDE_CONFIG_DIR="$dir"; cmd=(claude); [ -z "$acp" ] || cmd=(claude-agent-acp)
+    [ -z "$acp" ] || [ -z "${HM_WORKER:-}" ] || export CLAUDE_CODE_EXECUTABLE=/opt/hm/libexec/claude-worker ;;
   qwen)   export QWEN_HOME="$dir";         cmd=(qwen);   [ -z "$acp" ] || cmd=(qwen --acp) ;;
   agy)    export HOME="$dir";              cmd=(agy);    [ -z "$acp" ] || cmd=(agy acp)
     # It looks for skills in its own HOME.

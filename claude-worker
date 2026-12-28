@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Runs inside the container, as the Claude Code of a Claude worker. In these modes it would change files without
+# asking acpx, so --approve-all would mean nothing. This starts it in the mode that asks.
+args=()
+for a in "$@"; do
+  case "$a" in --permission-mode=auto|--permission-mode=acceptEdits|--permission-mode=bypassPermissions) a=--permission-mode=default ;; esac
+  args+=("$a")
+done
+exec /opt/hm/libexec/claude-of-acp "${args[@]}"

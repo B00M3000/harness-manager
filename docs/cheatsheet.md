@@ -27,7 +27,8 @@ shell in the project with `hm enter app`. `NAME` is what you call the conversati
 | Ask, and ask again | `acpx --approve-reads claude-work -s NAME "Review the last commit"` |
 | Let it change files | `acpx --approve-all claude-work -s NAME "Fix it"` |
 | Give it a long job, and get your prompt back | `acpx --approve-all claude-work -s NAME --no-wait -f job.md` |
-| Follow it live | `acpx claude-work sessions watch -s NAME` |
+| Follow it live. Ctrl+C ends that, not the job | `acpx claude-work sessions watch -s NAME` |
+| See your conversations with a worker | `acpx claude-work sessions list` |
 | Read the conversation | `acpx claude-work sessions history NAME` |
 | Stop a job | `acpx claude-work -s NAME cancel` |
 | End the conversation | `acpx claude-work sessions close NAME` |
@@ -35,6 +36,12 @@ shell in the project with `hm enter app`. `NAME` is what you call the conversati
 
 The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-work` or
 `claude@work` for another one. Always call `acpx` from the same folder.
+
+With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
+`git show | acpx --approve-reads agy -s NAME -f -`.
+
+"Authentication required" means that nobody has logged in to that account yet: run
+`hm run app claude@work` once and log in. Ignore the hint about `auth`.
 
 ## Projects
 

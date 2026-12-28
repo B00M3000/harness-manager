@@ -5,8 +5,8 @@
 No Docker needed:
 
 ```bash
-for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
+for f in hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh; do bash -n "$f"; done
+shellcheck -s bash -S error hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3; ACPX=FILE skips the download
@@ -53,7 +53,7 @@ It stops if real ones are there.
 |---|---|---|
 | `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; docs match the code; `git-login` against a stand-in server; `acpx` with a made-up agent; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
-| `acpx` | same | The three tools give work to each other in all nine directions, with a made-up model; the right key for each account; a write with and without `--approve-all`; conversations after a restart and in a new container |
+| `acpx` | same | The three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container |
 | `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container |
 | `release` | `v*` tags, after `package` | Creates or fills in the GitHub release, then installs from it |
 

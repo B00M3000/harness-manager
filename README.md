@@ -116,13 +116,17 @@ worker, so it can ask follow-up questions, and conversations survive `hm down` a
 A name without an account means the `default` one, whoever asks.
 
 - A worker may change files only if the agent that starts it allows that with
-  `--approve-all`. You see it in the command. Without it, a worker is refused what it asks
-  for; Claude in auto mode decides some steps itself and does not ask.
+  `--approve-all`. You see it in the command. Without it, a worker asks before it changes
+  something, and is refused. Commands that an account's own settings always allow stay
+  allowed.
 - A worker cannot start workers of its own.
-- Each worker uses its own account's login and limits, and 150 to 400 MB of memory. It
+- Each worker uses its own account's login and limits, and 150 to 400 MB of memory. Keys and
+  other variables of the agent that asks, or of your shell, do not reach it. It
   ends 5 minutes after its last job and comes back with its memory of the conversation.
 - `acpx` cannot run inside a terminal sandbox. If Antigravity's is on, it has to ask you to run
   the command outside it.
+- If the repository has an `.acpxrc.json` that starts programs, replaces hm's agents or allows
+  everything, `acpx` refuses to work until that is gone.
 
 The [cheat sheet](docs/cheatsheet.md) has the commands, to follow a worker or use `acpx` yourself.
 

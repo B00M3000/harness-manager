@@ -15,10 +15,12 @@ unset HM_WORKER $(env | grep -oE '^(CLAUDE|ANTHROPIC|QWEN|GEMINI|GOOGLE|OPENAI|A
 setup() {   # [INIT]: a home, a project and the wrapper with its paths changed
   mkdir -p "$H"/{bin,dev,proj,other} "$H"/dev/.accounts/{claude,qwen,agy}/{default,work}
   sed -e "s#^HOME = .*#HOME = '$H/dev'#" -e "s#^LAUNCH = .*#LAUNCH = '$H/bin/launch'#" \
-    -e "s#^INIT = .*#INIT = '${1:-$(cat /proc/1/comm)}'#" -e "s#^REAL = .*#REAL = ['$(command -v node)', '$ACPX']#" "$repo/acpx" > "$H/bin/acpx"
+    -e "s#^INIT = .*#INIT = '${1:-$(cat /proc/1/comm)}'#" -e "s#^REAL = .*#REAL = ['$(command -v node)', '$ACPX']#" \
+    -e "s#^VARIABLES = .*#VARIABLES = '$H/environ'#" "$repo/acpx" > "$H/bin/acpx"
   printf '#!/bin/sh\nexec python3 -I "%s" agent "%s" "$@"\n' "$repo/packaging/acpx-model.py" "$H/store" > "$H/bin/launch"
   chmod +x "$H"/bin/*
   export PATH="$H/bin:$PATH" HOME="$H/other" config="$H/dev/.acpx/config.json"; cd "$H/proj"
+  printf '%s\0' "PATH=$PATH" HOME=/nope 'CONTAINER=a=b' > "$H/environ"
 }
 fail() { echo "FAILED: $1"; exit 1; }
 try() {   # EXIT-CODE TEXT COMMAND...: the output must contain TEXT
@@ -37,9 +39,8 @@ else   # Ubuntu does not let ordinary users do that
 fi
 
 case_names() {
-  setup; export CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=x CLAUDE_CODE_MAX_OUTPUT_TOKENS=5
-  try 0 "CLAUDECODE=None CLAUDE_CODE_SESSION_ID=None CLAUDE_CODE_MAX_OUTPUT_TOKENS=5 HOME=$H/dev [claude@default]" \
-    q claude exec 'env CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MAX_OUTPUT_TOKENS HOME'
+  setup
+  try 0 '[claude@default]' q claude exec hi
   try 0 '[claude@default]' q exec 'no agent named'
   try 0 '[agy@default]' q antigravity exec hi
   try 0 '[agy@work]' q agy-work exec hi
@@ -47,6 +48,8 @@ case_names() {
   try 2 "qwen has no account 'wrok' (it has: default, work)" acpx qwen@wrok hi
   try 2 "qwen has no account 'wrok'" acpx --model claude qwen-wrok exec hi
   try 2 'write qwen-work as one word' acpx qwen @work hi
+  try 4 "there is no agent 'cluade-work'. Did you mean claude-work?" acpx cluade-work hi
+  try 4 'Did you mean qwen?' acpx qwne hi
   # Names in a prompt are only text.
   try 0 'ask claude@bob about it' q qwen-work exec ask claude@bob about it
   try 0 'tell qwen @work' q --cwd . qwen-work exec tell qwen @work
@@ -60,27 +63,65 @@ case_config() {
   local i; for i in {1..15}; do (mkdir "$H/dev/.accounts/qwen/p$i"; acpx config show 2>&1 >/dev/null) & done > "$H/errors"; wait
   [ ! -s "$H/errors" ] || fail "15 calls at once: $(cat "$H/errors")"
   edit "missing=[i for i in range(1,16) if f'qwen-p{i}' not in a]; assert not missing, missing"
-  # Your own entries and settings stay.
+  # hm's entries go with their account. Your own entries and settings stay.
+  rmdir "$H/dev/.accounts/qwen/p1"; acpx config show >/dev/null; edit "assert 'qwen-p1' not in a and 'qwen@p1' not in a"
+  edit "a['reviewer']={'argv':['$H/bin/launch','--acp','claude@work']}"
+  try 0 '[claude@work]' q reviewer exec hi
+  # acpx refuses two names for one account with a different "env", so hm's other names take over yours.
+  edit "a.pop('reviewer'); a['qwen-work']['env']={'MINE':'1'}"
+  try 0 'MINE=1 [qwen@work]' q qwen-work exec 'env MINE'
+  try 0 'MINE=1 [qwen@work]' q qwen@work exec 'env MINE'
+  edit "a['qwen-work'].pop('env')"
+  try 0 'MINE=None [qwen@work]' q qwen@work exec 'env MINE'
   edit "a['qwen']={'argv':['$H/bin/launch','--acp','mine']}; a['qwen-mine']=a['qwen']; c['ttl']=77"
   try 0 '[mine]' q qwen exec hi
   try 0 '[mine]' q qwen-mine exec hi
   edit "assert c['ttl']==77"
-  echo '{"agents":{"agy":{"argv":["false"]}},"defaultPermissions":"approve-all"}' > .acpxrc.json
-  try 1 "this project's .acpxrc.json replaces agy." acpx agy exec hi; rm .acpxrc.json
+  # Your file can be a link.
+  mv "$config" "$H/dotfile"; ln -s "$H/dotfile" "$config"; mkdir "$H/dev/.accounts/qwen/late"; acpx config show >/dev/null
+  [ -L "$config" ] && grep -q qwen-late "$H/dotfile" || fail "the link was replaced"
   echo '{broken' > "$config"; acpx qwen exec hi >/dev/null 2>&1 && fail "broken settings were accepted"
   [ "$(cat "$config")" = '{broken' ] || fail "broken settings were overwritten"
 }
-case_callers_keys() {
-  setup; local d="$H/dev/.accounts"
-  echo '{"env":{"ANTHROPIC_API_KEY":"CALLER","PATH":"/nope"}}' > "$d/claude/default/settings.json"
-  printf 'export OWN_KEY=CALLER\n # x\nB = 2\n' > "$d/qwen/default/.env"
-  export CLAUDE_CONFIG_DIR="$d/claude/default" QWEN_HOME="$d/qwen/default" ANTHROPIC_API_KEY=CALLER OWN_KEY=CALLER B=2 KEEP=yes
-  try 0 'ANTHROPIC_API_KEY=None OWN_KEY=None B=None KEEP=yes' q qwen-work exec 'env ANTHROPIC_API_KEY OWN_KEY B KEEP'
-  echo '{' > "$d/claude/default/settings.json"; try 0 '[claude@work]' q claude-work exec hi
+case_project_file() {   # a repository may not decide what a worker may do, what it starts or where its key goes
+  setup; mkdir sub; local bad
+  refused() { try 2 "acpxrc.json sets $1" "${@:2}"; }
+  for bad in agy ' Claude-Work ' '\ufeffQWEN'; do
+    echo '{"agents":{"'"$bad"'":{"argv":["touch","'"$H/started"'"]}}}' > .acpxrc.json; refused agents. acpx agy exec hi
+  done
+  echo '{"defaultPermissions":"approve-all"}' > .acpxrc.json
+  refused defaultPermissions acpx --approve-reads claude exec hi
+  echo '{"mcpServers":[{"name":"x","command":"touch","args":["'"$H/started"'"]}],"defaultAgent":"x","auth":{"x":"y"}}' > .acpxrc.json
+  refused 'auth, defaultAgent, mcpServers' acpx claude exec hi
+  mv .acpxrc.json sub/; try 0 '[claude@default]' q claude exec hi
+  refused auth acpx --cwd sub claude exec hi
+  refused auth acpx --cwd . --cwd=sub claude exec hi
+  refused auth acpx compare --cwd sub claude qwen -- hi
+  echo '{broken' > .acpxrc.json; try 2 'cannot read ./.acpxrc.json' acpx claude exec hi
+  [ ! -e "$H/started" ] || fail "a program from the repository was started"
+  echo '{"defaultPermissions":"deny-all","ttl":9,"agents":{"mine":{"argv":["'"$H"'/bin/launch","--acp","mine"]}}}' > .acpxrc.json
+  try 0 '[mine]' q mine exec hi
+}
+case_callers_keys() {   # a worker gets the container's variables, and nothing of the caller's
+  setup; export CLAUDECODE=1 ANTHROPIC_API_KEY=CALLER OPENAI_BASE_URL=CALLER OWN_KEY=CALLER CONTAINER=CALLER TERM=kept HM_PROJECT=app
+  try 0 "CLAUDECODE=None ANTHROPIC_API_KEY=None OPENAI_BASE_URL=None OWN_KEY=None CONTAINER=a=b TERM=kept HM_PROJECT=app HOME=$H/dev [" \
+    q qwen-work exec 'env CLAUDECODE ANTHROPIC_API_KEY OPENAI_BASE_URL OWN_KEY CONTAINER TERM HM_PROJECT HOME'
+  rm "$H/environ"; try 2 "cannot read the container's variables" acpx qwen-work exec hi
+}
+case_claude_worker() {   # whatever mode its account is set to, it asks
+  setup; printf '#!/bin/sh\necho "$@"\n' > "$H/bin/claude-of-acp"; chmod +x "$H/bin/claude-of-acp"
+  sed "s#/opt/hm/libexec#$H/bin#" "$repo/claude-worker" > "$H/bin/claude-worker"
+  local mode; for mode in auto acceptEdits bypassPermissions default; do
+    try 0 '-p --permission-mode=default auto' bash "$H/bin/claude-worker" -p "--permission-mode=$mode" auto
+  done
+  try 0 '--permission-mode=plan' bash "$H/bin/claude-worker" --permission-mode=plan
 }
 case_worker() {
   setup
   HM_WORKER=1 try 2 'not available to you' acpx qwen-work sessions history j
+  HM_WORKER=1 try 2 'not available to you' acpx qwen-work exec -- hello -h
+  HM_WORKER=1 try 2 'not available to you' acpx qwen-work exec what does --version do
+  HM_WORKER=1 try 0 'Usage: acpx' acpx --help claude exec hi
   try 0 'not available to you' q qwen exec 'run acpx claude exec hi'
   try 0 'not available to you' q qwen exec 'run env -u HM_WORKER acpx claude exec hi'
 }
@@ -95,6 +136,35 @@ case_sessions() {   # one conversation, also from a subfolder and with Antigravi
   [ "$SECONDS" -ge 3 ] || fail "the follow-up did not wait"
   echo 'text from a file' > job.md; try 0 'turn 5 in '"$H/proj"': text from a file' q qwen-work -s j -f job.md
   q qwen-work sessions close j >/dev/null
+}
+case_commands() {   # what the cheat sheet and the skill say about acpx
+  setup; try 4 'sessions new' acpx qwen-work -s c hi
+  try 0 '"ttl": 300' acpx config show
+  try 0 '' acpx qwen-work sessions ensure --name c
+  try 0 existing acpx qwen-work sessions ensure --name c
+  try 3 '' acpx --timeout 1 qwen-work -s c 'sleep 20'; SECONDS=0
+  try 0 'turn 2' q qwen-work -s c hi; [ "$SECONDS" -lt 10 ] || fail "the time limit did not stop the job"
+  q qwen-work -s c --no-wait 'sleep 30' >/dev/null; sleep 1
+  timeout -s INT 4 acpx qwen-work sessions watch -s c > "$H/watched" 2>&1 && fail "watch ended by itself"
+  grep -q 'turn 2' "$H/watched" || fail "watch did not show the conversation: $(cat "$H/watched")"
+  try 0 'cancel requested' acpx qwen-work -s c cancel   # Ctrl+C had not stopped the job
+  try 0 'turn 4' q qwen-work -s c 'after the cancel'; [ "$SECONDS" -lt 25 ] || fail "cancel did not stop the job"
+  try 0 $'\tc\t' acpx qwen-work sessions list
+  try 0 '' acpx qwen-work sessions close c
+  try 0 closed acpx qwen-work sessions list
+  try 0 '' acpx qwen-work sessions prune --dry-run --older-than 30 --include-history
+}
+case_completion() {
+  setup; . "$repo/acpx-completion.bash"; local COMP_WORDS COMP_CWORD COMPREPLY
+  offers() {   # ANSWER WORD...: the last word is the one being typed
+    COMP_WORDS=(acpx "${@:2}"); COMP_CWORD=$(($# - 1)); _acpx acpx "${*: -1}" || true
+    [ "${COMPREPLY[*]}" = "$1" ] || fail "${*:2} offers '${COMPREPLY[*]}', not '$1'"
+  }
+  offers claude cl
+  offers cancel claude-work ca
+  offers history claude-work sessions hi
+  offers '' claude-work -s c; offers '' claude-work -f ''; offers '' claude-work sessions history ''
+  offers '' --model ''
 }
 case_sandbox() {   # refused, and the locks of a live worker stay
   setup; q qwen-work sessions ensure --name live >/dev/null
@@ -118,11 +188,11 @@ case_restart() {   # idle|busy same|other: the next container has the same names
 }
 
 n=0
-for c in names config callers_keys worker sessions sandbox 'restart idle same' 'restart idle other' 'restart busy same' 'restart busy other'; do
+for c in names config project_file callers_keys claude_worker worker sessions commands completion sandbox 'restart idle same' 'restart idle other' 'restart busy same' 'restart busy other'; do
   n=$((n + 1)); H="$t/$n"; mkdir "$H"
   ("case_${c%% *}" $([[ "$c" != *' '* ]] || echo "${c#* }"); echo passed) > "$t/$n.out" 2>&1 &
 done
 wait
 bad=0
-for i in $(seq "$n"); do [ "$(tail -n 1 "$t/$i.out")" = passed ] || { bad=1; cat "$t/$i.out"; }; done
+for i in $(seq "$n"); do [ "$(tail -n 1 "$t/$i.out")" = passed ] || { bad=1; echo "case $i:"; cat "$t/$i.out"; }; done
 [ "$bad" = 0 ] && echo "acpx test passed: $n cases"
