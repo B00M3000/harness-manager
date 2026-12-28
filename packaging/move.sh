@@ -29,9 +29,9 @@ others_untouched() {
 }
 
 client() { echo "$1 -h 127.0.0.1 -uroot -px"; }
-db_ready() {   # RUNNER NAME: the first start runs the server twice, and only the second one has both ways in
-  check "$2 is ready" retry 120 "$1" docker exec "$2" sh -c "$(client "$2") -e 'select 1' && $2 -uroot -px -e 'select 1'"
-  local out; out="$("$1" docker exec "$2" sh -c "$2 -uroot -px -e 'select 1' 2>&1")" || { echo "$out"; "$1" docker ps -a; "$1" docker logs --tail 30 "$2"; } 2>&1 | sed 's/^/    /'
+db_ready() {   # RUNNER NAME: the first start runs the server twice, and only the second one listens on a port
+  check "$2 is ready" retry 120 "$1" docker exec "$2" sh -c "$(client "$2") -e 'select 1'"
+  local out; out="$("$1" docker exec "$2" sh -c "$(client "$2") -e 'select 1' 2>&1")" || { echo "$out"; "$1" docker ps -a; "$1" docker logs --tail 30 "$2"; } 2>&1 | sed 's/^/    /'
 }
 in_new() { hm enter app -- "$@"; }
 as_mariadb='s/DB/mariadb/; s/MYSQL_ROOT/MARIADB_ROOT/; s/mysqldump/mariadb-dump/; s/ mysql / mariadb /; s/app-mysql/app-mariadb/'
@@ -56,8 +56,8 @@ import_all() {
     hm enter app -- docker run -d --name "${n%:*}" -e MYSQL_ROOT_PASSWORD=x -e MARIADB_ROOT_PASSWORD=x "$n" >/dev/null
     db_ready in_new "${n%:*}"
   done
-  check "import MySQL" guide "mysql -uroot'" s/DB/mysql/
-  check "import MariaDB" guide "mysql -uroot'" "$as_mariadb"
+  check "import MySQL" guide "mysql -h 127.0.0.1 -uroot'" s/DB/mysql/
+  check "import MariaDB" guide "mysql -h 127.0.0.1 -uroot'" "$as_mariadb"
   for n in mysql mariadb; do same "the row in $n" before sql $n sh -c "$(client $n) -N -e 'select * from d.t' 2>/dev/null"; done
 }
 

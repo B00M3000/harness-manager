@@ -112,10 +112,11 @@ Find the container, here `DB`, with `hm enter app -- docker ps`. The exports onl
 MySQL:
 
     hm enter app -- docker exec DB sh -c \
-      'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --all-databases --single-transaction --routines --events' > ~/app-mysql.sql
+      'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -h 127.0.0.1 -uroot --all-databases --single-transaction --routines --events' > ~/app-mysql.sql
     tail -n 5 ~/app-mysql.sql
 
-For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb-dump` instead.
+For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb-dump` instead. `-h 127.0.0.1` is there because the client in some MySQL images
+looks for the server in the wrong place. If root is refused with it, try without.
 
 The end of the file must say `PostgreSQL database cluster dump complete` or `Dump completed`. If it does
 not, the copy is not complete. Also note how many rows a table or two have, to compare them later:
@@ -181,9 +182,10 @@ ready for connections. Then put the export into it. Postgres:
 
 It may say that a **role** or a **database** already exists. That is normal. It is not normal if a **relation** already exists, or if
 it names a **duplicate key**: then the database was not empty. If nothing in the new project is worth keeping yet,
-`hm enter app -- docker compose down -v` deletes the new volumes, and you start this step again. MySQL:
+`hm enter app -- docker compose down -v` deletes its volumes, and you start this step again. **Never run that while `hm ls` shows
+`app` under "Old setup":** it would delete the old databases. MySQL:
 
-    hm enter app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-mysql.sql
+    hm enter app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h 127.0.0.1 -uroot' < ~/app-mysql.sql
 
 For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb` instead. Users and passwords come along too: restart the database once.
 
@@ -209,7 +211,6 @@ Your code is the same folder, so changes to it stay.
   and databases do not: the new project goes on as you left it.
 - With an older Docker on Ubuntu, such as 28.0.4, the old private Docker does not start again after it was stopped.
   `hm` sees that and makes only that container again, which takes about half a minute. Databases, images and logins are in volumes and stay.
-
 - Files that a container of the new project wrote as root are not yours, so nothing in the old one can change them. `hm` names
   them before it asks. Make them yours first: `hm enter app -- sudo chown -R dev: FILE`.
 - In its private Docker, only containers with a restart policy start again. For the others: `hm enter app -- docker compose up -d`.
@@ -254,9 +255,8 @@ that your new projects start with.
 ### Remove everything of the trial
 
 **This deletes all new projects for good:** their databases, Git logins, conversations and accounts, the Git logins
-you saved with `--save`, and `from-0.2`. Your
-code stays in its folders, and so do your old projects. First push what you need, take the moved projects back, and run
-`hm setup --undo`. Then:
+you saved with `--save`, and `from-0.2`. Your code stays in its folders, and so do your old projects. First push what you
+need, take the moved projects back, and run `hm setup --undo`. Then:
 
     sudo rm -rf --one-file-system /var/lib/hm-docker /etc/hm
     sudo userdel hm-remap
