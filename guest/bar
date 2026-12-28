@@ -1,0 +1,481 @@
+#!/usr/bin/python3 -Es
+"""Everything in the two lines of hm window that has to be looked up: bar CLIENT. tmux starts one for each device,
+reads its last line of output, and stops it when the device leaves. It keeps running, because a new process every
+2 seconds costs far more than one that sleeps.
+
+The line has parts, and options/bar.conf picks one for each place: <g> git, <s> the same with a short branch,
+<m> CPU and memory, <r> memory alone, <d> day, <c> clock, <u> usage. Which of them fit is up to tmux: it knows all the widths.
+tmux expands the line for the pane you look at. So it holds the text for every pane, and going to another window
+shows the right one at once. It only names the colours and symbols of a skin (@hm_...), it never reads them."""
+import os
+import re
+import resource
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from usage import FOLDER as TOOLS, STATE, duration, is_name, label, number, read_json, safe
+
+ACCOUNTS = Path(os.environ.get("HM_ACCOUNTS", "/home/dev/.accounts"))
+CGROUP = Path(os.environ.get("HM_CGROUP", "/sys/fs/cgroup"))
+IDLE, ACTIVE = map(int, os.environ.get("HM_IDLE", "300 60").split())   # seconds since the last key press
+EVERY = 2     # seconds between two looks at CPU and memory
+ASK = 2       # every how many of those to ask tmux what is open, which costs most of all
+WARN, FULL = 70, 90   # percent
+# From how many columns each part is shown; options/bar.conf has SMALL and 100 too.
+SMALL, LOAD, LIMIT = 64, 80, 140
+
+
+# --- text for tmux
+
+class Line:
+    """Text for tmux together with its width on the screen."""
+
+    def __init__(self):
+        self.text, self.width = "", 0
+
+    def add(self, text, style=""):
+        self.text += (style if style.startswith("#[") else f"#[{style}]") + text + "#[default]" if style else text
+        self.width += len(text)
+
+    def gap(self, size=2):
+        if self.width:
+            self.add(" " * size)
+
+    def percent(self, used):
+        """The number: plain, then in the warning colour, then as a block with a "!", which needs no colour to be seen."""
+        if used >= FULL:
+            self.add(f" {used:.0f}%! ", "#{@hm_full_text}")
+        else:
+            self.add(f"{used:.0f}%", "#{@hm_warn_text}" if used >= WARN else "bold")
+
+    def meter(self, used, cells):
+        filled = min(max(round(used * cells / 100), 1 if used else 0), cells if used >= 99.5 else cells - 1)
+        colour = "full" if used >= FULL else "warn" if used >= WARN else "ok"
+        for count, style, row in (filled, colour, "meter_row"), (cells - filled, "track", "rest_row"):
+            if count:   # to tmux 0 means all of it
+                self.text += f"#[fg=#{{@hm_{style}}}]#{{={count}:@hm_{row}}}"
+        self.text += "#[default] "
+        self.width += cells + 1
+
+
+def choose(panes, text):
+    """Shown only when the pane you look at is one of these."""
+    text = text.replace(",", "#,")   # a comma would end the text
+    # Is ".%3." in ".%1.%3."? tmux needs far less time for this than for a regular expression.
+    return f"#{{?#{{m:*.#{{pane_id}}.*,.{'.'.join(panes)}.}},{text},}}"
+
+
+def by_text(texts, everywhere=False):
+    """{pane: text}: each text once, with all its panes. everywhere: what holds for all of them also holds for a
+    pane that has just been opened."""
+    panes = {}
+    for pane, text in texts.items():
+        panes.setdefault(text, []).append(pane)
+    if everywhere and len(panes) == 1:
+        return next(iter(panes))
+    return "".join(choose(p, text) for text, p in panes.items() if text)
+
+
+def edge(left, right, side):
+    """The slanted edge between two blocks: "l" points right, as on the left side. Without icons it is empty."""
+    fg, bg = (left, right) if side == "l" else (right, left)
+    colour = lambda name: "#{E:@hm_c_session_now}" if name == "session_now" else f"#{{@hm_{name}}}"
+    return f"#[fg={colour(fg)}]#[bg={colour(bg)}]#{{@hm_edge_{side}}}"
+
+
+# --- usage of the tool in a pane
+
+# What to leave out until the line fits: (words, cells of a meter, meters, resets, model). The last one also has less space between.
+STEPS = [(True, 16, "all", "all", True), (False, 10, "all", "all", True), (False, 6, "all", "all", True),
+         (False, 5, "all", "all", True), (False, 5, "all", "hot", True), (False, 5, "all", "hot", False), (False, 4, "context", "hot", False),
+         (False, 0, "", "hot", False), (False, 0, "", "", False)]
+
+
+def account_usage(tool, account):
+    return read_json(ACCOUNTS / tool / account / ".hm-usage.json")
+
+
+def draw(tool, account, usage, now, step, edges, name=None):
+    words, cells, meters, resets, with_model = step
+    line, tight = Line(), 1 if step == STEPS[-1] else 0
+    line.add(f" {name or label(tool, account)} ", f"#{{E:@hm_who_{tool}}}")
+    if edges:
+        line.text += "#[fg=#{@hm_c_who}]#[bg=#{@hm_bar2}]#{@hm_edge_l}#[default]"
+        line.width += 1
+    model = safe(usage.get("model"), 24)
+    if with_model and model:
+        line.add(" ")
+        line.add(model, "#{@hm_faint}")
+    used = number(usage.get("context"))
+    if used is not None:
+        line.gap(2 if with_model and model else 1)
+        line.add("context " if words or cells > 5 else "ctx ", "#{@hm_faint}")
+        if cells:
+            line.meter(used, cells)
+        line.percent(used)
+    known, limits = False, usage.get("limits")
+    for name, limit in limits.items() if isinstance(limits, dict) else ():
+        used = number(limit.get("used")) if isinstance(limit, dict) else None
+        name = safe(name, 20)
+        if used is None or not name:
+            continue
+        end = number(limit.get("resets"))
+        line.gap(3 if words else 2 - tight)
+        line.add({"5h": "5-hour limit", "7d": "7-day limit"}.get(name, name) + " " if words else name + " ", "#{@hm_faint}")
+        if end is not None and end <= now:
+            line.add("?")   # it started again since; the old number says nothing
+            continue
+        known = True
+        if cells and meters == "all":
+            line.meter(used, cells)
+        line.percent(used)
+        if end and (resets == "all" or (resets == "hot" and used >= FULL)):
+            line.add((" resets in " if words else " resets " if cells > 5 else " ") + duration(end - now), "#{@hm_faint}")
+    cost = number(usage.get("cost"))
+    if cost and not known:
+        line.gap()
+        line.add(f"~${cost:.2f}")
+    return line
+
+
+def focused(window, now, width, edges=True):
+    """(line, account) for a pane. Empty for a shell and for the chooser."""
+    file = STATE / "windows" / f"{window}.json"
+    record = read_json(file) if is_name(window) else {}
+    tool, account = record.get("tool"), record.get("account")
+    if tool not in TOOLS or not is_name(account):
+        return Line(), None
+    usage = read_json(file.with_suffix(".usage"))
+    # The limits belong to the account, everything else to this window.
+    usage["limits"] = account_usage(tool, account).get("limits")
+    for step in STEPS:   # until it fits
+        line = draw(tool, account, usage, now, step, edges)
+        if line.width <= width:
+            return line, (tool, account)
+    # The numbers matter more than the name of the account. Its colour still tells the tool.
+    for name in ("@" + account, tool):
+        line = draw(tool, account, usage, now, STEPS[-1], edges, name)
+        if line.width <= width:
+            return line, (tool, account)
+    return Line(), (tool, account)
+
+
+def others(now):
+    """[(account, Line)] for the accounts used in this project, the last used one first."""
+    try:
+        files = sorted((STATE / "used").iterdir(), key=lambda f: f.lstat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    found = []
+    for file in files[:20]:
+        tool, _, account = file.name.partition("@")
+        if tool not in TOOLS or not is_name(account):
+            continue
+        usage, line = account_usage(tool, account), Line()
+        seen, limits, cost, known = number(usage.get("seen")), usage.get("limits"), number(usage.get("cost")), False
+        line.add(label(tool, account), f"#[#{{E:@hm_who_{tool}}}]#[bg=#{{@hm_bar2}}]")
+        for name, limit in limits.items() if isinstance(limits, dict) else ():
+            used, name = number(limit.get("used")) if isinstance(limit, dict) else None, safe(name, 20)
+            if used is None or not name:
+                continue
+            line.add(f" {name} ", "#{@hm_faint}")
+            end = number(limit.get("resets"))
+            if end is not None and end <= now:
+                line.add("?")   # it started again since
+                continue
+            known = True
+            line.percent(used)
+        if cost and not known:
+            line.add(f" ~${cost:.2f}", "#{@hm_faint}")
+        enough = line.width > len(label(tool, account)) and seen
+        if enough:
+            line.add(" now" if now - seen < 60 else f" {duration(now - seen)} ago", "#{@hm_faint}")
+        found.append(((tool, account), line if enough else None))
+    return found
+
+
+def usage_line(window, now, width, accounts, edges):
+    line, account = focused(window, now, width, edges)
+    for name, other in accounts:
+        gap = 3 if line.width else 1
+        if name == account or not other:
+            continue
+        if line.width + gap + other.width > width:
+            break
+        line.add(" " * gap)
+        line.text, line.width = line.text + other.text, line.width + other.width
+    # Before the first tool there is nothing to tell, so this is the place to notice a missing font.
+    return line.text or ("" if accounts else "#{E:@hm_font_hint}")
+
+
+# --- git
+
+def small(path):
+    """The start of a small file, or "". Never waits, even if it is a pipe."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as f:
+            return (f.read(4096) or b"").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+class Repo:
+    """One folder with a .git. The branch comes straight from its HEAD file, which costs next to nothing.
+    Only the sign for changes needs git."""
+
+    def __init__(self, root, folder):
+        self.root, self.folder = root, folder
+        self.changed, self.stamp, self.at, self.cost, self.failed = False, None, 0, 0, False
+
+    def branch(self):
+        head = small(self.folder / "HEAD").strip()
+        if head.startswith("ref: refs/heads/"):
+            return safe(head[16:], 200)
+        return head[:7] if re.fullmatch(r"[0-9a-f]{40,64}", head) else ""
+
+    def look(self, now):
+        """Asks git when something can have changed, but never lets it use more than a small part of a core."""
+        stamp = tuple(mtime(self.folder / name) for name in ("HEAD", "index"))
+        wait = 60 if self.failed else max(EVERY, 200 * self.cost) if stamp != self.stamp else max(5 * EVERY, 800 * self.cost)
+        if now - self.at < wait:
+            return
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        seen = has_changes(self.root)
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        self.failed, self.changed, self.stamp, self.at = seen is None, bool(seen), stamp, now
+        self.cost = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+def find_repo(path, known):
+    """The repository that a folder is in, as git would find it."""
+    folder = path.rstrip("/")
+    while folder:
+        git = folder + "/.git"
+        if os.path.exists(git):
+            if not os.path.isdir(git):   # a worktree or a submodule
+                to = small(git)
+                if not to.startswith("gitdir: "):
+                    return None
+                git = os.path.join(folder, to[8:].strip("\n"))
+            if (folder, git) not in known:
+                known[folder, git] = Repo(folder, Path(git))
+            return known[folder, git]
+        folder = folder.rpartition("/")[0]
+    return None
+
+
+def run_git(root, settings, *args):
+    """What git prints; None when it failed or took more than a second. It takes no locks and asks nothing.
+    These settings go before those of the repository, which can name programs that git would start."""
+    settings = [("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), *settings]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_COUNT=str(len(settings)), GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    for i, (key, value) in enumerate(settings):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    try:
+        # A group of its own, so that nothing it started stays behind.
+        git = subprocess.Popen(["git", "--no-optional-locks", *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return None
+    try:
+        out = git.communicate(timeout=1)[0].decode("utf-8", "replace")
+        return out if git.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        os.killpg(git.pid, signal.SIGKILL)
+        git.wait()
+        git.stdout.close()
+        return None
+
+
+def has_changes(root):
+    """True, False, or None when git does not say."""
+    # A filter of the repository is a program too, and "git status" runs it to compare a file. Its owner's are fine.
+    names = run_git(root, [], "config", "-z", "--show-scope", "--name-only", "--get-regexp", r"^filter\..*\.(clean|process|required)$")
+    rows = (names or "").split("\0")
+    off = [(name, "false" if name.endswith(".required") else "") for scope, name in zip(rows[::2], rows[1::2]) if scope in ("local", "worktree")]
+    if len(off) > 200:
+        return None
+    out = run_git(root, off, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=dirty")
+    return None if out is None else bool(out)
+
+
+def git_part(panes, repos, width, quiet, most):
+    """The block with the branch, and the edges around it. repos: {path: Repo or None}. most: cells for the branch."""
+    texts, q = {}, "q" if quiet else ""
+    for pane, (_, _, path) in panes.items() if width >= SMALL else ():
+        name = repos[path].branch() if repos[path] else ""
+        if name:
+            name = name if len(name) <= most else name[:most - 1] + "…"
+            texts[pane] = (edge("session_now", q + "c_git", "l") + f"#[nobold]#[#{{@hm_{q}b_git}}] #{{@hm_i_git}}" + name
+                           + ("#{@hm_i_changed}" if repos[path].changed else "") + " " + edge(q + "c_git", "c_bar", "l"))
+        else:
+            texts[pane] = edge("session_now", "c_bar", "l")
+    return by_text(texts, everywhere=True)
+
+
+# --- CPU and memory of the project
+
+class Load:
+    def __init__(self):
+        self.before, self.cpu, self.shown = None, None, 0
+        self.machine = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+
+    def measure(self):
+        """CPU: part of what the project may use. Memory: (percent, what 100% is). One point of CPU more or less
+        is no news for 10 seconds: every redraw costs something too."""
+        used = re.search(r"^usage_usec (\d+)", small(CGROUP / "cpu.stat"), re.M)
+        now = time.monotonic()
+        if used:
+            used = int(used[1])
+            if self.before and now - self.before[0] > 0.1:
+                quota = small(CGROUP / "cpu.max").split()
+                cores = len(os.sched_getaffinity(0))
+                if len(quota) == 2 and quota[0].isdigit():
+                    cores = min(cores, int(quota[0]) / int(quota[1]))
+                cpu = min(max((used - self.before[1]) / 1e6 / (now - self.before[0]) / cores * 100, 0), 100)
+                if self.cpu is None or abs(cpu - self.cpu) >= 1.5 or now - self.shown > 10:
+                    self.cpu, self.shown = cpu, now
+            self.before = (now, used)
+        now_used = small(CGROUP / "memory.current").strip()
+        if not now_used.isdigit():
+            return self.cpu, None
+        # Without the files that the kernel only keeps in memory while there is room, as "docker stats" does.
+        idle = re.search(r"^inactive_file (\d+)", small(CGROUP / "memory.stat"), re.M)
+        cap = small(CGROUP / "memory.max").strip()
+        # hm gives a project without a cap the size of the machine, so that much is no cap.
+        cap = int(cap) if cap.isdigit() and int(cap) < 0.98 * self.machine else None
+        percent = max(int(now_used) - int(idle[1] if idle else 0), 0) / (cap or self.machine) * 100
+        return self.cpu, (min(percent, 100), size(cap) if cap else "host")
+
+
+def size(count):
+    gib = count / (1 << 30)
+    return f"{gib:.0f}G" if gib >= 10 or abs(gib - round(gib)) < 0.05 else f"{gib:.1f}G" if gib >= 1 else f"{count >> 20}M"
+
+
+def load_part(cpu, memory, width, quiet):
+    """The blocks for CPU and memory. A small screen gets only the warning. It ends without a reset, so that
+    the edge of the clock, which options/bar.conf adds, has the background of the last block."""
+    full, q = memory is not None and memory[0] >= FULL, "q" if quiet else ""
+    blocks = []
+    if width >= LOAD and cpu is not None:
+        blocks.append((q + "c_cpu", f"#[#{{@hm_{q}b_cpu}}] #{{@hm_i_cpu}}{cpu:3.0f}% "))
+    if memory and (full or width >= LOAD):
+        blocks.append(("c_full" if full else q + "c_ram", f"#[#{{@hm_{'full_text' if full else q + 'b_ram'}}}] "
+                       + ("#{@hm_i_ram}" if width >= SMALL else "RAM ") + f"{memory[0]:.0f}%" + ("!" if full else "")
+                       + (f" of {memory[1]} " if width >= LIMIT or full and width >= SMALL else " ")))
+    text, before = "", "c_bar"
+    for name, block in blocks:
+        text, before = text + (edge(before, name, "r") if width >= SMALL else "") + block, name
+    return text or "#[default]"   # never empty: tmux makes a "1" of it
+
+
+# --- tmux
+
+def sizes(clients, now):
+    """[(client, flag)] to change. Docker keeps a phone connected after its connection broke, and the smallest
+    device decides the size. So one without a key press for 5 minutes does not count while another is in use."""
+    ages = [(now - int(at), name, "ignore-size" in flags.split(",")) for at, name, flags in clients]
+    in_use = any(age < ACTIVE for age, _, _ in ages)
+    return [(name, "!ignore-size" if ignored else "ignore-size") for age, name, ignored in ages
+            if (ignored and age < IDLE) or (not ignored and age >= IDLE and in_use)]
+
+
+def tmux(*args):
+    return subprocess.run(["tmux", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=5, encoding="utf-8", errors="replace").stdout
+
+
+def ask_tmux(session):
+    """(clients, panes, time zone). A folder can have any name, even one with a line break
+    in it, so each row starts with a word that nobody can know."""
+    word = secrets.token_hex(8)
+    rows = [row.split(" ", 5) for row in tmux(
+        "list-clients", "-F", f"{word} c #{{client_activity}} #{{client_name}} #{{client_flags}} #{{client_width}}/#{{session_id}}/#{{client_termname}}", ";",
+        "list-panes", *(["-s", "-t", session] if session else ["-a"]), "-F",
+        f"{word} p #{{pane_id}} #{{&&:#{{pane_active}},#{{window_active}}}} -#{{@hm_id}} #{{pane_current_path}}", ";",
+        "show-environment", "-g", "TZ").split("\n")]
+    zone = rows[-2][0] if len(rows) > 1 else ""   # the last line
+    rows = [row for row in rows if len(row) == 6 and row[0] == word]
+    clients = {row[3]: (int(row[2]), row[4], *row[5].split("/")) for row in rows if row[1] == "c"}
+    # "-a" names a pane once for each device
+    return clients, {row[2]: (row[3] == "1", row[4][1:], row[5]) for row in rows if row[1] == "p" and re.fullmatch(r"%\d+", row[2])}, zone[3:] if zone.startswith("TZ=") else ""
+
+
+def version():
+    """Changes when hm was updated. Then this one ends, and tmux starts the new one."""
+    return [mtime(Path(__file__).with_name(name)) for name in ("bar", "usage.py")]
+
+
+def main():
+    client, session, repos, load, last, mine, turn = sys.argv[1], None, {}, Load(), "", version(), 0
+    os.nice(5)
+    load.measure()
+    second = int(time.time())
+
+    def show(line):
+        nonlocal last, second
+        if line == last:   # tmux draws again only when there is news
+            return
+        # tmux does not draw when a line comes in the same second as the start or as the line before.
+        if int(time.time()) == second:
+            time.sleep(max(second + 1.02 - time.time(), 0))
+        print(line, flush=True)
+        last, second = line, int(time.time())
+
+    time.sleep(0.15)
+    while mine == version():
+        now, tick = time.time(), time.monotonic()
+        if turn % ASK == 0:
+            clients, panes, zone = ask_tmux(session)
+            if client not in clients:
+                return
+            if zone and zone != os.environ.get("TZ"):   # guest/window sets it. tmux itself keeps the one it started with
+                os.environ["TZ"] = zone
+                time.tzset()
+            width, session = int(clients[client][2]), clients[client][3]
+            quiet = clients[client][4].startswith(("tmux", "screen"))   # as @hm_nested in options/bar.conf
+            found = {path: find_repo(path, repos) for path in {path for _, _, path in panes.values()}}
+            accounts = others(now)
+            room = width - (4 if width < SMALL else 9)   # the menu button
+            lines = {id: usage_line(id, now, room, accounts, width >= SMALL) for id in {id for _, id, _ in panes.values()}}
+            usage = by_text({pane: lines[id] for pane, (_, id, _) in panes.items()})
+        cpu, memory = load.measure()
+        # Never an empty part: tmux makes a "1" of it.
+        rest = (f"<m>{load_part(cpu, memory, width, quiet)}<m.><r>{load_part(None, memory, width, quiet)}<r.>"
+                f"<u>{usage}#[default]<u.>" + time.strftime("<d>%a <d.><c>%I:%M %p<c.>"))
+
+        def line():
+            branch = lambda most: git_part(panes, found, width, quiet, most) + "#[default]"
+            return f"<g>{branch(28 if width >= 140 else 20)}<g.><s>{branch(12)}<s.>{rest}"
+
+        show(line())
+        if width >= SMALL:
+            for path in {path for active, _, path in panes.values() if active and found[path]}:
+                found[path].look(tick)
+            show(line())
+        # One of them is enough to look after the devices that nobody uses.
+        if turn % ASK == 0 and client == min(clients):
+            for name, flag in sizes([(at, name, flags) for name, (at, flags, *_) in clients.items()], now):
+                tmux("refresh-client", "-t", name, "-f", flag)
+        turn += 1
+        time.sleep(max(EVERY - (time.monotonic() - tick), 0.5))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BrokenPipeError, KeyboardInterrupt, subprocess.TimeoutExpired):
+        sys.exit(1)   # tmux is gone, or starts another one

@@ -1,0 +1,24 @@
+#!/bin/sh
+# The look of hm window. skin NAME: changes it now and for later. skin icons: icons on or off.
+# skin --env: the saved choice as HM_SKIN=... HM_ICONS=... for guest/window. Only names of files that exist come out.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+state=${HM_STATE:-/home/dev/.hm}
+skin=$(head -c 40 "$state/skin" 2>/dev/null || :)
+case $skin in *[!a-z0-9-]* | '') skin=onedark ;; esac
+[ -f "$here/skins/$skin.conf" ] || skin=onedark
+icons=icons; if [ "$(head -c 3 "$state/icons" 2>/dev/null || :)" = off ]; then icons=none; fi
+save() { echo "$2" > "$state/$1.new"; mv "$state/$1.new" "$state/$1"; }
+
+said=
+case ${1:-} in
+  --env) echo "HM_SKIN=$skin HM_ICONS=$icons"; exit 0 ;;
+  icons) if [ $icons = icons ]; then icons=none; save icons off; said='Icons are off. C-\ and then i turns them on.'
+         else icons=icons; save icons on; said='Icons are on. They need a Nerd Font. C-\ and then i turns them off.'; fi ;;
+  '' | *[!a-z0-9-]*) echo "Usage: skin NAME" >&2; exit 2 ;;
+  *) [ -f "$here/skins/$1.conf" ] || { echo "There is no skin $1." >&2; exit 2; }
+     skin=$1; save skin "$skin" ;;
+esac
+[ -n "${TMUX:-}" ] || exit 0
+tmux set-environment -g HM_SKIN "$skin" \; set-environment -g HM_ICONS "$icons" \; source-file "$here/tmux.conf"
+[ -z "$said" ] || tmux display-message "$said"

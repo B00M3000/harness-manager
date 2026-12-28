@@ -1,4 +1,4 @@
-"""usage.py and usage-bar, run the way the tools and tmux run them."""
+"""usage.py, run the way the tools run it, and what guest/bar makes of its files. tests/test_look.py has bar in a real tmux."""
 import importlib.machinery
 import importlib.util
 import json
@@ -64,9 +64,22 @@ class UsageTest(unittest.TestCase):
         (self.state / "windows" / f"{name}.json").write_text(json.dumps({"tool": tool, "account": account, "session": session, "boot": "b"}))
         return name
 
+    def module(self):
+        """guest/bar as a module that reads this test's folders."""
+        with mock.patch.dict(os.environ, {"HM_STATE": str(self.state), "HM_ACCOUNTS": str(self.accounts)}), \
+                mock.patch.object(sys, "path", [str(GUEST), *sys.path]), mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.dict(sys.modules):
+            sys.modules.pop("usage", None)
+            loader = importlib.machinery.SourceFileLoader("bar", str(GUEST / "bar"))
+            bar = importlib.util.module_from_spec(importlib.util.spec_from_loader("bar", loader))
+            loader.exec_module(bar)
+        return bar
+
     def bar(self, window="", width=200, colours=False):
-        line = self.run_guest("usage-bar", str(width), window)
-        plain = re.sub(r"#\[[a-z,=]+\]", "", line)
+        """The usage line as a person sees it, with one = for each cell of a meter."""
+        bar, now = self.module(), time.time()
+        line = bar.usage_line(window, now, width, bar.others(now), False)
+        plain = re.sub(r"#\{=(\d+):@hm_[a-z_]+\}", lambda m: "=" * int(m[1]), line)
+        plain = re.sub(r"#\[(#\{[^{}]*\}|[^]#])*\]", "", plain).replace("#{E:@hm_font_hint}", "HINT")
         self.assertNotIn("#", plain)
         self.assertLessEqual(len(plain), width)
         return line if colours else plain
@@ -165,13 +178,15 @@ class UsageTest(unittest.TestCase):
     def test_bar_shows_the_focused_window(self):
         self.window()
         self.report(claude(), window="w1")
-        self.assertRegex(self.bar("w1"), r"^claude@work  Opus 5\.5  ctx 43%  5h 24% \(2h[23]\dm\)  7d 41% \(3d7h\)$")
-        self.assertEqual(self.bar("w1", 46), "claude@work  Opus 5.5  ctx 43%  5h 24%  7d 41%")
-        self.assertEqual(self.bar("w1", 40), "claude@work  ctx 43%  5h 24%  7d 41%")
+        self.assertRegex(self.bar("w1"), r"^ claude@work  Opus 5\.5  context =+ 43%   5-hour limit =+ 24% resets in 2h[23]\dm   7-day limit =+ 41% resets in 3d7h$")
+        self.assertRegex(self.bar("w1", 120), r"^ claude@work  Opus 5\.5  context ={10} 43%  5h ={10} 24% resets 2h[23]\dm  7d ={10} 41% resets 3d7h$")
+        self.assertEqual(self.bar("w1", 50), " claude@work  ctx ==== 43%  5h 24%  7d 41%")
+        self.assertEqual(self.bar("w1", 36), " claude@work  ctx 43% 5h 24% 7d 41%")
+        self.assertEqual(self.bar("w1", 34), " @work  ctx 43% 5h 24% 7d 41%")   # the numbers matter most
 
     def test_bar_for_a_tool_that_has_not_reported_yet(self):
         self.report(claude())
-        self.assertRegex(self.bar(self.window("w2")), r"^claude@work  5h 24%")
+        self.assertRegex(self.bar(self.window("w2")), r"^ claude@work +5-hour limit =+ 24%")
 
     def test_bar_lists_the_other_accounts_with_their_age(self):
         home, router = self.account("claude", "home"), self.account("claude", "router")
@@ -180,19 +195,19 @@ class UsageTest(unittest.TestCase):
         self.edit(home, seen=time.time() - 12 * 60 - 5)
         self.report(claude(used=None, cost=0.5), folder=router)
         self.report(claude(), window=self.window())
-        line = self.bar("w1")
-        self.assertIn(" | claude@home 5h 80% 7d 20% (12m ago)", line)
-        self.assertIn(" | claude@router ~$0.50 (0m ago)", line)
+        line = self.bar("w1", 300)
+        self.assertIn("   claude@home 5h 80% 7d 20% 12m ago", line)
+        self.assertIn("   claude@router ~$0.50 now", line)
         self.assertEqual(line.count("claude@work"), 1)
         self.assertNotIn("never", line)
-        self.assertIn("#[fg=yellow,bold]80%#[default]", self.bar("w1", colours=True))
-        self.assertTrue(self.bar("", 60).startswith("claude@"))   # a shell or the chooser has the focus
+        self.assertIn("#[#{@hm_warn_text}]80%#[default]", self.bar("w1", 300, colours=True))
+        self.assertTrue(self.bar("", 60).startswith(" claude@"))   # a shell or the chooser has the focus
 
     def test_a_limit_that_was_reset_is_unknown(self):
         self.report(claude(resets=(-10, HOUR)), window=self.window())
-        self.assertRegex(self.bar("w1"), r"  5h \?  7d 41% \((59|60)m\)$|  5h \?  7d 41% \(1h00m\)$")
+        self.assertRegex(self.bar("w1"), r"   5-hour limit \?   7-day limit =+ 41% resets in (59m|60m|1h00m)$")
         self.report(claude("s-3", resets=(-10, -10), api=2), folder=self.account("claude", "home"))
-        self.assertIn("claude@home 5h ? 7d ? ~$1.23", self.bar("w1"))
+        self.assertIn("claude@home 5h ? 7d ? ~$1.23", self.bar("w1", 300))
 
     def test_bar_with_hostile_files(self):
         bad = "#(touch /tmp/x)\x1b[31m#[bg=red]$(x)"
@@ -201,16 +216,15 @@ class UsageTest(unittest.TestCase):
         self.edit(self.work, limits={bad: {"used": 1, "resets": None}, "x": bad, "5h": {"used": "9"}})
         usage = self.state / "windows/w1.usage"
         usage.write_text(json.dumps({"model": bad, "context": bad, "cost": [bad]}))
-        self.assertEqual(self.bar("w1"), "claude@work  (touch /tmp/x)31mbgred(x  (touch /tmp/x)31mbgr 1%")
+        self.assertEqual(self.bar("w1"), " claude@work  (touch /tmp/x)31mbgred(x   (touch /tmp/x)31mbgr " + "=" * 16 + " 1%")
         (self.state / "used" / bad.replace("/", "")).touch()
         (self.work / ".hm-usage.json").unlink()
         os.mkfifo(self.work / ".hm-usage.json")   # reading it must not wait for ever
-        self.assertTrue(self.bar("w1").startswith("claude@work"))
+        self.assertTrue(self.bar("w1").startswith(" claude@work"))
 
     def test_bar_with_nothing_to_show(self):
-        self.assertEqual(self.bar(""), "")
-        self.assertEqual(self.bar("w1"), "")
-        self.assertEqual(self.bar("../../etc/passwd"), "")
+        for window in ("", "w1", "../../etc/passwd"):
+            self.assertEqual(self.bar(window), "HINT")   # before the first tool: about the font
 
     # --- the other tools
 
@@ -219,7 +233,7 @@ class UsageTest(unittest.TestCase):
         self.window("q1", "qwen", "default")
         data = {"session_id": "q-1", "model": {"display_name": "qwen-3"}, "context_window": {"used_percentage": 34.3, "current_usage": 45000}}
         self.assertEqual(self.report(data, "qwen", folder, "q1"), "")
-        self.assertEqual(self.bar("q1"), "qwen  qwen-3  ctx 34%")
+        self.assertEqual(self.bar("q1"), " qwen  qwen-3  context " + "=" * 16 + " 34%")
         self.assertEqual(self.bar(""), "")   # no limits and no cost: nothing to say about the account
 
     def test_agy_reports_its_quota_and_its_conversation(self):
@@ -230,7 +244,7 @@ class UsageTest(unittest.TestCase):
                 "quota": {"gemini-weekly": {"remaining_fraction": 0.25, "reset_time": "2020-01-01T00:00:00Z", "reset_in_seconds": 7260},
                           "off": {"remaining_fraction": 1, "disabled": True}, "amount": {"remaining_amount": 5}}}
         self.assertEqual(self.report(data, "agy", folder, "a1"), "")
-        self.assertRegex(self.bar("a1"), r"^agy@work  Gemini  ctx 14%  gemini-weekly 75% \(2h0[01]m\)$")
+        self.assertRegex(self.bar("a1"), r"^ agy@work  Gemini  context =+ 14%   gemini-weekly =+ 75% resets in 2h0[01]m$")
         self.assertEqual(json.loads((self.state / "windows/a1.json").read_text())["session"], "a-1")
         self.assertNotIn("example.com", "".join(f.read_text() for f in self.root.rglob("*") if f.is_file()))
         settings = folder / ".gemini/antigravity-cli/settings.json"
@@ -267,13 +281,41 @@ class UsageTest(unittest.TestCase):
         (self.state / "windows/w1.json").unlink()
         self.assertIsNone(self.hook("clear"))   # a window that is gone does not come back
 
+    # --- the first line
+
+    def test_a_git_that_never_answers(self):
+        """The bar goes on after a second, and what that git started ends too."""
+        tools = self.root / "bin"
+        tools.mkdir()
+        (tools / "git").write_text(f"#!/bin/sh\nsleep 77 & echo $! > {self.root}/child\nwait\n")
+        (tools / "git").chmod(0o755)
+        start = time.monotonic()
+        with mock.patch.dict(os.environ, {"PATH": f"{tools}:/usr/bin:/bin"}):
+            self.assertIsNone(self.module().run_git(self.root, [], "status"))
+        self.assertLess(time.monotonic() - start, 5)
+        child = Path("/proc") / (self.root / "child").read_text().strip() / "stat"
+        for _ in range(50):
+            if not child.exists() or child.read_text().rpartition(")")[2].split()[0] == "Z":
+                return
+            time.sleep(.1)
+        self.fail("sleep still runs")
+
+    def test_cpu_is_the_part_of_what_the_project_may_use(self):
+        bar = self.module()
+        bar.CGROUP = self.root
+        for quota, expected in (("200000 100000", 50), ("max 100000", 25)):   # one core of two, and of the four of the machine
+            (self.root / "cpu.max").write_text(quota)
+            with mock.patch.object(bar.os, "sched_getaffinity", return_value={0, 1, 2, 3}), mock.patch.object(bar.time, "monotonic", side_effect=(100, 102)):
+                load = bar.Load()
+                for used in (7000000, 9000000):
+                    (self.root / "cpu.stat").write_text(f"usage_usec {used}\n")
+                    cpu, memory = load.measure()
+            self.assertEqual((round(cpu), memory), (expected, None))   # there is no file about memory here
+
     # --- devices
 
     def test_which_devices_count(self):
-        with mock.patch.object(sys, "path", [str(GUEST), *sys.path]), mock.patch.object(sys, "dont_write_bytecode", True):
-            loader = importlib.machinery.SourceFileLoader("usage_bar", str(GUEST / "usage-bar"))
-            bar = importlib.util.module_from_spec(importlib.util.spec_from_loader("usage_bar", loader))
-            loader.exec_module(bar)
+        bar = self.module()
         now = 10000
         laptop, phone, ignored = (now - 5, "laptop", "attached"), (now - 300, "phone", "attached,UTF-8"), "attached,ignore-size"
         self.assertEqual(bar.sizes([laptop, phone], now), [("phone", "ignore-size")])

@@ -34,7 +34,8 @@ changing how containers, logins or Docker work.
 | `guest/launch`, `guest/tools/*.json` | Starts a tool under an account; one file per tool |
 | `guest/git-login` | Git's credential helper, SSH addresses over HTTPS, and the login step of `hm git` |
 | `guest/window`, `manager.py`, `tmux.conf` | The workspace and its chooser |
-| `guest/usage.py`, `usage-bar` | Collects and shows usage |
+| `guest/bar`, `usage.py` | What the two lines at the bottom show; collects usage |
+| `guest/options/`, `skins/`, `skin`, `keys` | Those two lines and the menus for tmux; colours and symbols only; changes the skin; the help |
 | `guest/portd.py`, `relay.js` | The two ends of an opened port |
 | `guest/seccomp.json` | Docker's default profile plus what a nested Docker needs |
 | `guest/update-tools.sh` | Fills the tools volume, in a short-lived container |

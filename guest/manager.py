@@ -54,7 +54,7 @@ PANE = os.environ.get("TMUX_PANE", "")
 
 
 def set_pane(name, window=""):
-    """tmux.conf shows @hm_name in the window list; usage-bar gets @hm_id."""
+    """tmux.conf shows @hm_name in the window list; bar reads @hm_id."""
     tmux("set-option", "-p", "-t", PANE, "@hm_name", name, ";", "set-option", "-p", "-t", PANE, "@hm_id", window)
 
 
@@ -171,6 +171,8 @@ def qwen_defaults(env):
 def tool_env(window):
     # Without these two, an agent's own "tmux kill-server" cannot reach this tmux.
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    if os.environ.get("HM_DEV_UID") == "1001":   # an isolated project. The clock needs it, but it tells where you are
+        env.pop("TZ", None)
     if window:
         env["HM_WINDOW"] = window   # usage.py saves the numbers of this window under it
         env["HM_PANE"] = PANE       # for hooks, which cannot see TMUX_PANE

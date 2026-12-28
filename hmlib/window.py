@@ -3,11 +3,14 @@ import os
 import re
 import signal
 import sys
+from pathlib import Path
 
 from . import config, docker, plan, project, ui
 from .errors import HmError
 
 TOOLS = ("claude", "qwen", "agy")   # what guest/manager.py can run
+LOCALTIME, ZONES = Path("/etc/localtime"), Path("/usr/share/zoneinfo")
+ZONE = re.compile(r"([A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)[+-]?[0-9][A-Za-z0-9<>+:.,/-]{0,60}")
 
 
 def parser():
@@ -49,7 +52,7 @@ def window(argv):
     gone = [word for old in dead for word in ("-x", _device(old))]
     cmd = ["/opt/hm/window", "-d", device, *gone, "-c", folder, *(["-n", title] if title else []), *([tool] if tool else [])]
     # In the project's main folder: tmux opens every later window there too.
-    args = plan.exec_args(p, cmd, tty=True, cwd=p.code_dir, env=plan.terminal_env(os.environ))
+    args = plan.exec_args(p, cmd, tty=True, cwd=p.code_dir, env={**plan.terminal_env(os.environ), **time_zone(os.environ)})
     # Docker does not tell a program inside that its terminal is gone (moby issue 9098). Without this
     # a lost phone would stay connected, and keep the windows as small as its screen.
     for s in (signal.SIGHUP, signal.SIGTERM):
@@ -64,6 +67,17 @@ def window(argv):
         for file in (*dead, *([note] if left else [])):
             file.unlink(missing_ok=True)
     return code
+
+
+def time_zone(environ):
+    """This machine's time zone for the clock, as a rule such as EST5EDT,M3.2.0,M11.1.0, which ends every file of
+    a zone. Unlike a name it needs no list of zones in the project. Empty if there is none: then the project's counts."""
+    name = environ.get("TZ", "").lstrip(":")
+    try:
+        rule = (ZONES / name if name else LOCALTIME).read_bytes().split(b"\n")[-2].decode("ascii")
+    except (OSError, ValueError, IndexError):
+        rule = name   # it can be a rule itself
+    return {"TZ": rule} if ZONE.fullmatch(rule) else {}
 
 
 def _started(pid):

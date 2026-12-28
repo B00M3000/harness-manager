@@ -218,12 +218,22 @@ tmux runs inside the project, so it does not matter how you connect.
   offered, never started by itself.
 - The prefix is `Ctrl-\`, because the harnesses use tmux's usual `Ctrl-b`.
 - **Safe text:** `#(...)` in a tmux format runs a command, so names, models and titles are
-  reduced to safe characters first.
+  reduced to safe characters or quoted first. A test checks every file that tmux reads.
+- **One `guest/bar` for each device** keeps running and prints a line when there is news: Git, CPU,
+  memory, time and usage. A new process every two seconds would cost far more. tmux knows the widths,
+  so it chooses what fits.
+- **Git in the bar:** the branch is read from `HEAD`. Only the sign for changes runs `git status`, without
+  the hooks, filters and other programs that a repository can name in its settings.
+- **Skins** only hold colours and symbols. The default, One Dark, has the look of the tmux2k theme, which is
+  GPL-3: nothing was copied from it, and nothing may be.
+- **The clock** needs the time zone of the machine. `hm window` hands it over as a rule such as
+  `EST5EDT,M3.2.0,M11.1.0`, because the image may have no list of zones. In an isolated project, tools and
+  shells do not get it. That is no secret kept: a program that looks into the workspace's tmux can still find it.
 
 ## Usage bar
 
 Claude Code hands its status line command the model, context and limits. `usage.py` is that
-command. It writes the numbers next to the account, and `usage-bar` prints them for the window
+command. It writes the numbers next to the account, and `guest/bar` prints them for the window
 you look at.
 
 - If you have a status line of your own, `usage.py` runs it and shows its output.

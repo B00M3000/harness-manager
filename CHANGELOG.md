@@ -51,8 +51,10 @@ What works differently:
   that listen only on `localhost`.
 - `hm window`: a terminal workspace in the project that keeps running when the connection drops.
   Several windows, two devices at once, and conversations that a restart cut off can go on.
-- A usage bar in it: account, model, how full the context is, and the limits with their reset
-  times, as far as the tool reports them.
+- Its bar shows the project, Git branch, windows, CPU, memory and time, and below that the usage: account,
+  model, how full the context is, and the limits with their reset times, as far as the tool reports them.
+- Five skins for it: `Ctrl-\`, then `t`. The default, One Dark, has icons that need a Nerd Font in your
+  terminal; `Ctrl-\`, then `i` turns them off.
 - `hm init --isolated` for code you do not trust: no folder of this machine is mounted, and it has
   its own accounts.
 - `hm account`: list accounts, keep an API key or endpoint for one, and export and import all of

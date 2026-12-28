@@ -46,15 +46,17 @@ def wait(check, what, seconds=8):
 
 class Workspace:
     """A project's inside: its folders, a stub launch, and devices of any size.
-    A second tmux plays the terminals, so a test sees exactly what a person would see."""
+    A second tmux plays the terminals, so a test sees exactly what a person would see.
+    icons: with the symbols of a Nerd Font in the bar; without them a window is found by "1 choose"."""
 
-    def __init__(self):
+    def __init__(self, icons=False):
         self.root = Path(tempfile.mkdtemp(prefix="hm-test-"))
         self.guest, self.state, self.accounts, self.code = (self.root / d for d in ("guest", "state", "accounts", "code"))
         for folder in (self.state, self.accounts, self.code, self.root / "sock"):
             folder.mkdir()
         shutil.copytree(GUEST, self.guest, ignore=shutil.ignore_patterns("__pycache__"))
         (self.guest / "launch").write_text(LAUNCH)
+        (self.state / "icons").write_text("on\n" if icons else "off\n")
         self.boot("boot-1")
         self.env = {"PATH": f"{Path(TMUX).parent}:/usr/bin:/bin", "HOME": str(self.root), "LANG": "C.UTF-8", "SHELL": "/bin/sh",
                     "TERM": "xterm-256color", "TMUX_TMPDIR": str(self.root / "sock"), "HM_STATE": str(self.state),
@@ -112,7 +114,7 @@ class Device:
 
     def __init__(self, ws, *args, columns=80, rows=24):
         Device.count += 1
-        self.ws, self.name = ws, f"device{Device.count}"
+        self.ws, self.name, self.rows = ws, f"device{Device.count}", rows
         ws.outside("new-session", "-d", "-s", self.name, "-x", str(columns), "-y", str(rows), "-c", str(ws.code),
                    str(ws.guest / "window"), "-d", self.name, *args)
 
@@ -265,7 +267,7 @@ class ChooserTest(unittest.TestCase):
         self.ws.record("one")
         d = self.start()
         d.press("C-\\", "c")
-        d.see("0 choose", "Cut off")
+        d.see("1 choose", "Cut off")
         d.press("Enter")
         d.see("RUNNING")
         d.press("C-\\", "p")
@@ -340,6 +342,22 @@ class ChooserTest(unittest.TestCase):
         self.assertEqual((self.ws.code / "env").read_text(), "none none none\n")
         self.assertNotIn("ended with", d.screen())
 
+    def test_the_time_zone_stays_out_of_isolated_projects(self):
+        for uid, zone in (("1000", "EST5"), ("1001", "none")):
+            with self.subTest(uid):
+                ws = Workspace()
+                self.addCleanup(ws.close)
+                ws.outside("set-environment", "-g", "TZ", "EST5")   # as hm window gives it
+                ws.outside("set-environment", "-g", "HM_DEV_UID", uid)
+                d = Device(ws)
+                d.see("Start", "x Close")
+                d.press("s")
+                wait(lambda: ws.inside("display-message", "-p", "-t", "=main:", "#W") == "shell", "the shell's name")
+                d.type('echo "${TZ-none}" > env; exit')
+                d.see("x Close")
+                self.assertEqual((ws.code / "env").read_text(), zone + "\n")
+                self.assertEqual(ws.inside("show-environment", "-g", "TZ"), "TZ=EST5")   # for the clock
+
     def test_new_windows_and_splits_open_the_chooser(self):
         d = self.start()
         d.press("s")
@@ -348,7 +366,7 @@ class ChooserTest(unittest.TestCase):
             wait(lambda: len(self.ws.inside("list-panes", "-t", "=main:").splitlines()) == panes, "the split")
             wait(lambda: "x Close" in self.ws.inside("capture-pane", "-p", "-t", "=main:"), "the chooser in the split")
         d.press("C-\\", "c")
-        d.see("Open windows", "0 choose", "x Close")
+        d.see("Open windows", "1 choose", "x Close")
         d.press("x")
         wait(lambda: len(self.ws.inside("list-windows", "-t", "=main:").splitlines()) == 1, "the window to close")
         self.assertEqual(self.ws.launched(), [])
@@ -359,29 +377,29 @@ class ChooserTest(unittest.TestCase):
         d.press("c")
         d.see("RUNNING")
         d.press("C-\\", "m")
-        d.see("0 claude@work", "x Close")
+        d.see("1 claude@work", "x Close")
         d.press("Escape")
         d.gone("x Close")
         d.press("C-\\", "m", "c")
         self.last(2)
         d.gone("x Close")
         wait(lambda: len(self.ws.inside("list-windows", "-t", "=main:").splitlines()) == 2, "a new window")
-        d.press("C-\\", "m", "0")
-        wait(lambda: self.ws.inside("list-clients", "-F", "#{window_index}") == "0", "the first window")
+        d.press("C-\\", "m", "1")
+        wait(lambda: self.ws.inside("list-clients", "-F", "#{window_index}") == "1", "the first window")
 
     def test_a_number_moves_only_the_device_that_pressed_it(self):
         self.ws.account("claude@work")
         a = self.start()
         a.press("C-\\", "c")
-        a.see("0 choose")
+        a.see("1 choose")
         b = Device(self.ws)
         b.see("x Close")
         where = lambda: dict(line.split() for line in self.ws.inside("list-clients", "-F", "#{session_name} #{window_index}").splitlines())
-        b.press("C-\\", "1")
-        wait(lambda: where() == {a.name: "1", b.name: "1"}, "both in window 1")
+        b.press("C-\\", "2")
+        wait(lambda: where() == {a.name: "2", b.name: "2"}, "both in window 2")
         time.sleep(1.1)   # tmux counts activity in seconds
-        b.press("0")
-        wait(lambda: where() == {a.name: "1", b.name: "0"}, "only b in window 0")
+        b.press("1")
+        wait(lambda: where() == {a.name: "2", b.name: "1"}, "only b in window 1")
 
     def test_closing_a_window_ends_the_tool_and_its_record(self):
         self.ws.account("claude@work")
@@ -439,11 +457,10 @@ class ChooserTest(unittest.TestCase):
         (self.ws.guest / "launch").write_text(LAUNCH.replace('"$HM_GUEST/usage.py"', f'CLAUDE_CONFIG_DIR={self.ws.accounts}/claude/work "$HM_GUEST/usage.py"'))
         d.press("Enter")
         d.see("RUNNING")
-        self.ws.inside("set-option", "-g", "status-interval", "1")
         d.type(f"report {report}")
-        d.see("ctx 12%")
+        d.see("━ 12%")
         d.press("C-\\", "c")
-        d.see("0 claude@work")
+        d.see("1 claude@work", "2 choose")
         time.sleep(.5)
         self.assertFalse(flag.exists())
         file = self.ws.state / "windows" / f"{self.last()[3]}.json"

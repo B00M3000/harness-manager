@@ -30,18 +30,28 @@ Press `Ctrl-\`, let go, then:
 | `m` | The chooser, on top of what you see |
 | `d` | Leave; everything keeps running |
 | `x` | Disconnect your other devices |
+| `t` | Another skin: One Dark, Harbor, Arcade, Paper (light), Native (your terminal's colours) |
+| `i` | Icons on or off |
+| `z` | Zoom a part, and back |
+| `Space`, `?` | The menu; all keys |
 
 | With the mouse | Does |
 |---|---|
 | Click | Goes to that part, or to that window in the list at the bottom |
-| Right-click on a window in the list | A menu for it |
+| Click on `menu`, or on the project's name | The menu |
+| Right-click on a window in the list, or in a part | A menu for it |
 | Wheel | Scrolls back |
 | Drag over text | Copies it to your clipboard |
 | Drag a border | Changes the size |
 | `Shift` and drag (`Option` in iTerm2) | Your terminal's own selection |
 
+- **Boxes or question marks at the bottom?** The icons need a [Nerd Font](https://www.nerdfonts.com) in
+  the terminal you sit at. `Ctrl-\`, then `i` turns them off. Wrong colours? Take the skin Native.
+- **CPU and memory** are those of the project. `of 8G` is its cap, `of host` means it has none.
 - **Copying does not arrive while you use your own tmux outside?** Put
   `set -s set-clipboard on` in the `~/.tmux.conf` of that machine. `hm` never edits it.
+- **After an update of `hm`,** run `hm window app` once more. Open windows get the new look then, on every
+  device, and what runs in them goes on.
 - **Two devices:** windows are as small as the smaller screen. A device without a key press for
   five minutes stops counting while you use the other one, until its next key press.
 
