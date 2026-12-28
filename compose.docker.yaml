@@ -20,8 +20,8 @@ services:
     # mount masks. The daemon process itself is still an ordinary user.
     privileged: true
     restart: unless-stopped
-    mem_limit: ${DOCKER_MEM:-8g}
-    memswap_limit: ${DOCKER_MEM:-8g}
+    mem_limit: ${DOCKER_MEM_LIMIT:-0}   # 0 is no limit
+    memswap_limit: ${DOCKER_MEM_LIMIT:-0}   # 0 is no limit
     environment:
       DOCKER_TLS_CERTDIR: /certs
     volumes:

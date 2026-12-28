@@ -32,10 +32,11 @@ you if the image is out of date.
 
 `hm init` asks for a repository to clone, a folder, a base image, extra packages,
 a Git login, commit name and email, Docker access, a memory cap and ports. It
-shows a summary before changing anything. Every question is also an option:
+shows a summary before changing anything. Clones go to `~/ws/REPO` unless you pick
+another folder. Every question is also an option:
 
 ```bash
-HM_GIT_TOKEN=... hm init ~/code/app --yes \
+HM_GIT_TOKEN=... hm init ~/ws/app --yes \
   --repo https://git.example.com/me/app --git-host forgejo \
   --image python --packages "ffmpeg" --ports 8000
 ```
@@ -55,6 +56,10 @@ HM_GIT_TOKEN=... hm init ~/code/app --yes \
 - **Settings** are in `~/.config/harness-manager/PROJECT.env`, outside the project
   so agents cannot edit them. Change them there, then `hm build PROJECT` and
   `hm up PROJECT`.
+- **Memory:** no cap unless you set one, so one project can use all of the machine's
+  memory. `--memory 8g` caps the project and its Docker daemon at 8g each. Projects
+  made before 0.2.1 keep their saved `8g`: set `HM_MEM=none` and `DOCKER_MEM=none` in
+  `PROJECT.env`, then run `hm up PROJECT`.
 
 `hm up DIR` still works without `init` and uses the defaults.
 
@@ -96,8 +101,8 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HM_MEM` | `8g` | Memory cap for the agent container |
-| `DOCKER_MEM` | `8g` | Memory cap for the Docker daemon and its containers |
+| `HM_MEM` | `none` | Memory cap for the agent container, such as `8g` |
+| `DOCKER_MEM` | `none` | Memory cap for the Docker daemon and its containers |
 
 ## Limits
 

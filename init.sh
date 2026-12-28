@@ -6,7 +6,8 @@ hm init [DIR] [options]
 Asks step by step. Anything you pass as an option is not asked. With --yes it
 asks nothing and uses defaults.
 
-  --repo URL          clone this repository into the project
+  --repo URL          clone this repository into the project. Without DIR, the
+                      folder is ~/ws/REPO
   --name NAME         project name (default: folder name)
   --image IMAGE       node, python, go, rust, java, ubuntu, fedora, or any
                       Debian, Ubuntu or Fedora based image (default: node)
@@ -15,7 +16,8 @@ asks nothing and uses defaults.
   --git-url URL       server address for gitea or forgejo
   --git-name NAME     commit author name  (default: from your git config)
   --git-email EMAIL   commit author email (default: from your git config)
-  --memory SIZE       memory cap for the project container (default: 8g)
+  --memory SIZE       memory cap, such as 8g, for the project container and
+                      again for its Docker daemon; or none (default: none)
   --ports "P P"       ports to open: 3000 (this machine only), or any Docker
                       form such as 0.0.0.0:3000:3000
   --no-docker         no private Docker daemon
@@ -98,7 +100,7 @@ hm_init() {
   repo="$clean"
   [ -z "$repo" ] || [[ "$repo" =~ ^https?://[^@[:space:]]+$ ]] || die "Use an https:// repository address without a login in it."
   if [ -z "$dir" ]; then
-    local def="$PWD"; [ -z "$repo" ] || def="$HOME/code/$(basename "${repo%/}" .git)"
+    local def="$PWD"; [ -z "$repo" ] || def="$HOME/ws/$(basename "${repo%/}" .git)"
     if [ -n "$yes" ]; then dir="$def"; else ask dir "Project folder" "$def"; fi
   fi
   dir="${dir/#\~/$HOME}"; dir="$(realpath -m "$dir")"
@@ -142,11 +144,11 @@ hm_init() {
     [ -n "$gname" ] || ask gname "Commit author name" "$def_name"
     [ -n "$gemail" ] || ask gemail "Commit author email" "$def_email"
     [ -n "$docker" ] || { if yes_no "Let agents build and run Docker images (private daemon)?" y; then docker=1; else docker=0; fi; }
-    [ -n "$mem" ] || ask mem "Memory cap" 8g
+    [ -n "$mem" ] || ask mem "Memory cap, such as 8g (blank for none)"
     [ -n "$s_ports" ] || ask ports "Ports to open, such as 3000 (blank for none)"
   fi
-  mem="${mem:-8g}"; docker="${docker:-1}"
-  [[ "$mem" =~ ^[0-9]+[mg]$ ]] || die "Memory must look like 8g or 512m."
+  mem="${mem:-none}"; docker="${docker:-1}"
+  [[ "$mem" =~ ^([0-9]+[mg]|none)$ ]] || die "Memory must look like 8g or 512m, or be none."
   local list=; for p in $ports; do
     [[ "$p" =~ ^[0-9.:-]+(/(tcp|udp))?$ ]] || die "Bad port '$p'."
     [[ "$p" == *:* ]] || p="127.0.0.1:$p:$p"
@@ -162,7 +164,7 @@ hm_init() {
   Git login  $host${server:+ ($server)}
   Commits    ${gname:-not set} <${gemail:-not set}>
   Docker     $([ "$docker" = 1 ] && echo yes || echo no)
-  Memory     $mem
+  Memory     $([ "$mem" = none ] && echo "no cap" || echo "$mem cap")
   Ports      ${list:-none}
 
 S

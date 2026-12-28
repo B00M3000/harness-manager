@@ -14,6 +14,11 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 - `hm` works right after the install. No `newgrp docker` or logging out. Where
   `sg` is missing or cannot do this (Ubuntu 26.04, Debian 13), it uses `sudo`, which
   may ask for your password. The plain `docker` command still needs a new login.
+- No memory cap by default. Set one with `hm init --memory 8g`. Projects with a saved
+  `8g` keep it; to remove it, set `HM_MEM=none` and `DOCKER_MEM=none` in
+  `~/.config/harness-manager/PROJECT.env` and run `hm up PROJECT`.
+- `hm init` clones into `~/ws/REPO` by default, not `~/code/REPO`. Existing projects
+  stay where they are.
 - CI also tests Ubuntu 26.04.
 - GitHub logins work for `git` inside Antigravity too.
 - Plain `claude`, `qwen` or `agy` in `hm enter` uses the default account, so the

@@ -26,11 +26,14 @@ hm-PROJECT_docker-data    images and containers built by agents
 
 `compose.yaml` starts a container that runs `sleep infinity`. Every session is a
 `docker exec` into it, so several harnesses share one environment. It has all
-capabilities dropped, `no-new-privileges`, a memory cap and a limit of 2048
+capabilities dropped, `no-new-privileges`, an optional memory cap and a limit of 2048
 processes.
 
 - **Why:** an agent can edit only the project folder, not the home folder. The
-  limits stop one project from exhausting the machine (inferred).
+  process limit stops one project from exhausting the machine (inferred).
+- **No memory cap by default**, at the maintainer's request. A project can then use all
+  memory, so set `HM_MEM` and `DOCKER_MEM` where that matters. `none` is passed to
+  Compose as 0.
 - **Rejected as the default: Docker Sandboxes (`sbx`).** It needs nested
   virtualization, which many VMs lack, and takes a lot of memory per sandbox.
 - **Cost:** a container shares the host kernel, so isolation is weaker than a VM.
