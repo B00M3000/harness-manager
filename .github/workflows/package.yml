@@ -5,7 +5,7 @@ name: package
 # commit that still has them there starts the old release job.
 on:
   push:
-    branches: [main, redesign]   # redesign: until 0.3.0 is on main
+    branches: [main, redesign, window-look]   # THROWAWAY: only to test this branch
   pull_request:
 
 permissions:
