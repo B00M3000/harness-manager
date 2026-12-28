@@ -14,6 +14,7 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   longer make programs fail at random. Projects that are running get this with `hm up PROJECT`. If
   you did not run `hm build` before it, that does not restart them. Only a project that
   was last started by 0.1.0 or 0.2.0 can be restarted by it.
+- `hm` has a license now: [MIT](LICENSE).
 
 ## 0.2.5 - not released yet
 

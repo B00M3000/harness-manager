@@ -14,7 +14,7 @@ install -d "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
 install -m 755 hm harness git-login claude-worker acpx qwen-models "$share/"
 install -m 644 VERSION acpx-completion.bash init.sh update.sh complete.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
 install -D -m 644 skills/hm-agents/SKILL.md "$share/skills/hm-agents/SKILL.md"
-install -m 644 README.md "$root/usr/share/doc/harness-manager/"
+install -m 644 README.md LICENSE "$root/usr/share/doc/harness-manager/"
 install -D -m 644 packaging/completion.bash "$root/usr/share/bash-completion/completions/hm"
 ln -s ../share/harness-manager/hm "$root/usr/bin/hm"
 url=https://github.com/B00M3000/harness-manager summary="Run coding harnesses in one container per project"
@@ -29,7 +29,7 @@ Name: harness-manager
 Version: $version
 Release: 1
 Summary: $summary
-License: LicenseRef-Not-Specified
+License: MIT
 URL: $url
 BuildArch: noarch
 AutoReqProv: no
@@ -60,6 +60,7 @@ Depends: bash, curl, ca-certificates
 Recommends: bash-completion
 Suggests: docker-ce, docker-compose-plugin
 Homepage: $url
+License: MIT
 Description: $summary
 $(sed 's/^/ /' <<<"$about")
 EOF

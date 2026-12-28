@@ -183,6 +183,8 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md).
 
+`hm` is free software under the [MIT license](LICENSE). The tools it installs have their own.
+
 ## Release
 
 Versions follow [semantic versioning](https://semver.org).

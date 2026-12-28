@@ -31,6 +31,7 @@ changing how containers, logins or Docker work.
 | `compose.apparmor.yaml` | Adds the AppArmor profile to the sidecar, where the host needs it |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
 | `zed-settings.json` | Example ACP entries for the Zed editor |
+| `LICENSE` | MIT, for `hm` itself; `build-deb.sh` names it in both packages |
 | `VERSION`, `CHANGELOG.md` | Release number and notes; `packaging/release.sh` updates both |
 | `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git) |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` by the `.deb` only |
