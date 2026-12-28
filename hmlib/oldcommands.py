@@ -40,11 +40,13 @@ def up(argv):
 def down(argv):
     ui.renamed("hm down", "hm stop")
     from . import projects
-    return projects.stop(argv)
+    return projects.stop(argv, epilog="For a project of hm 0.2, name it: hm down PROJECT. That does not ask, and removes its containers: what runs in it ends, "
+                         "and programs that you installed by hand are lost. Code, logins and databases stay.")
 
 
 def build(argv):
-    ui.Parser(prog="hm build", usage="hm build [PROJECT]", description="From hm 0.2, where it built images. Now it updates the shared tools.").parse_known_args(argv)
+    ui.Parser(prog="hm build", usage="hm build [PROJECT]", description="From hm 0.2, where it built images. Now it updates the shared tools. "
+              "For projects of hm 0.2 it builds their images, as before.").parse_known_args(argv)
     ui.renamed("hm build", "hm update tools")
     from . import tools
     return tools.update([])

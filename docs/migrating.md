@@ -235,6 +235,11 @@ They keep the commands of 0.2: `hm up`, `down`, `run`, `enter`, `auth`, `acp`, `
 `build`. Some of 0.3 work for them too: `hm run app -- COMMAND`, `hm git app github`, `hm ls app`, and `hm window app`, which
 opens a shell that ends with your terminal, as 0.2 has no windows that keep running. For the others, `hm set`, `hm stop`
 and `hm rm`, `hm` says what to do instead.
+
+To change the settings of an old project, edit `~/.config/harness-manager/app.env`, then run `hm up app`. **Its container is
+made again then:** what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay.
+`hm down app` ends and removes the same.
+
 An editor keeps its settings, before and after a move: `hm acp app claude` finds the right side.
 
 **Do not run `docker volume prune -a`.** It has nothing to do with hm, but it deletes the volumes of every old

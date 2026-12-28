@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from hmlib import cli, config, docker, initcmd, old, project
+from hmlib import cli, config, docker, gitcmd, initcmd, old, project
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest, Replaced
@@ -133,6 +133,77 @@ class Passing(OldTest):
         self.assertEqual(self.hm("enter")[0], "new")
         self.assertEqual(self.old_docker.calls, [])
         self.goes_old(["enter", "app"])
+
+    def test_a_folder_instead_of_the_name(self):
+        """hm enter and hm shell of 0.2 took one. For the others it is as with new projects."""
+        inner = self.folder("ws/app/src")
+        for here, words in ((self.app, (".", self.app, "../app/", "./src")), (inner, (".", "..", self.app)), (self.home, (self.app, "ws/app", inner, "~/ws/app"))):
+            os.chdir(here)
+            for word in words:
+                for command in (["enter", "NAME"], ["shell", "NAME"], ["enter", "NAME", "--", "ls", "-la"], ["run", "NAME", "claude@work", "-p", "."], ["acp", "NAME", "claude"],
+                                ["auth", "NAME", "github"], ["down", "NAME"], ["config", "NAME"], ["accounts", "NAME"]):
+                    with self.subTest(command, here=here, word=word):
+                        self.goes_old([a.replace("NAME", word) for a in command], [a.replace("NAME", "app") for a in command])
+                self.goes_old(["run", word, "--", "ls", "."], ["enter", "app", "--", "ls", "."])
+                self.goes_old(["git", word, "github"], ["auth", "app", "github"])
+                for command in (["set", word, "memory=8g"], ["stop", word], ["rm", word], ["git", word, "--git-name", "Me"]):
+                    self.assertIn("app is a project of your old setup", self.hm(*command)[0])
+                self.assertIn("old (hm 0.2)", self.hm("ls", word)[0])
+        os.chdir(self.home / "ws")
+        self.env("other", self.folder("ws/My.App"))
+        self.goes_old(["enter", "My.App", "--", "pwd"], ["enter", "other", "--", "pwd"])   # 0.2 took every folder
+        self.goes_old(["enter", self.db], ["enter", "db"])
+        self.goes_old(["enter", "./app"], ["enter", "app"])
+        self.assertEqual(self.docker.calls, [])
+
+    def test_a_folder_that_is_not_of_an_old_project(self):
+        os.chdir(self.app)
+        for command in (["down", "./typo"], ["enter", "./typo"], ["enter", str(self.home)], ["down", ".."]):
+            text, code = self.hm(*command)
+            self.assertEqual((code, "is not in a project" in text), (1, True), text)
+        inner = self.folder("ws/app/new")   # a new project's folder in an old one, from a hand-made settings file
+        config.save(Project("inner", inner, "node:24-trixie"))
+        project.create(config.load("inner"))
+        self.assertEqual(self.hm("enter", inner)[0], "new")
+        os.chdir(self.home / "ws")
+        self.assertEqual(self.hm("enter", "new")[0], "new")
+        self.assertEqual(self.hm("enter", self.new)[0], "new")
+
+    def test_update_by_folder(self):
+        os.chdir(self.app)
+        with mock.patch("hmlib.move.move") as move, mock.patch("hmlib.move.undo") as undo:
+            self.hm("update", ".", "--yes")
+            self.hm("update", "--undo", self.app)
+            os.chdir(self.new)
+            self.hm("update", "--undo", ".")
+            self.assertEqual((move.call_args_list, undo.call_args_list), ([mock.call("app", True, False)], [mock.call("app", False), mock.call("new", False)]))
+            self.hm("update", "app")
+            self.assertEqual(move.call_args, mock.call("app", False, False))
+            self.assertIn("is not in a project", self.hm("update", str(self.home))[0])
+
+    def test_without_a_name_in_an_old_folder(self):
+        os.chdir(self.app)
+        for command in (["git", "--repo", "https://example.com/x.git"], ["git", "--git-name", "Me"], ["git", "--save", "db"], ["git", "--git-name", "Me", "--git-email", "me@example.com"]):
+            with self.subTest(command):
+                self.assertIn("app is a project of your old setup", self.hm(*command)[0])
+        self.assertIn("db is a project of your old setup", self.hm("git", "--git-name", "Me", "db")[0])
+        for command, words in (("down", "hm down app. That also removes programs"), ("accounts", "hm accounts app"), ("config", "hm config app")):
+            text, code = self.hm(command)
+            self.assertEqual(code, 1)
+            self.assertIn("app is a project of your old setup", text)
+            self.assertIn(words, text)
+            self.assertNotIn("not in a project", text)
+        self.assertEqual(self.docker.calls, [])
+
+    def test_the_options_of_git_that_take_a_value(self):
+        self.assertEqual(set(old.VALUES["git"]), {a.option_strings[-1] for a in gitcmd.parser()._actions if a.option_strings and a.nargs != 0})
+
+    def test_what_hm_up_ends_after_a_change(self):
+        """Advice of hm must not cut off a running project without saying so."""
+        for command in (["set", "app", "memory=8g"], ["set", "app"], ["set", "db"], ["init", self.app, "--yes"], ["init", self.folder("elsewhere/app"), "--yes"]):
+            with self.subTest(command):
+                text = " ".join(self.hm(*command)[0].split())
+                self.assertIn("its container is made again: what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay.", text)
 
     def test_the_deepest_folder_wins(self):
         self.env("outer", self.home / "ws")

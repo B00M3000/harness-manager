@@ -19,6 +19,9 @@ execv = os.execv
 PASSED_ON = ("up", "down", "build", "run", "acp", "auth", "enter", "shell", "accounts", "config")   # 0.2 has these
 TRANSLATED = ("window", "git", "stop", "rm", "set")   # and not these. For some of them it has another name
 GIT = ("github", "gitea", "forgejo")
+VALUES = {"window": ("-n", "--name"), "git": ("--repo", "--git-host", "--git-url", "--use", "--save", "--git-name", "--git-email")}   # the word after these is no project
+# What hm up of 0.2 does when the settings are not those that the container was made with.
+MADE_AGAIN = "its container is made again: what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay."
 KEYS = ("PROJECT_DIR", "HM_BASE_IMAGE", "HM_PACKAGES", "HM_MEM", "DOCKER_MEM", "HM_DOCKER", "HM_PORTS")
 
 
@@ -152,9 +155,19 @@ def folders():
 def find_here():
     """The old project that the current folder is in, unless a new one is nearer. None if there is none."""
     try:
-        here = os.path.realpath(os.getcwd())
+        return _around(os.path.realpath(os.getcwd()))
     except FileNotFoundError:   # the folder was deleted
         return None
+
+
+def named(word):
+    """The old project that a folder such as . or ~/ws/app stands for, None if there is none. As project.find() does it
+    for new ones: only a word that cannot be a name."""
+    folder = os.path.expanduser(word)
+    return _around(os.path.realpath(folder)) if ("/" in word or word in (".", "..")) and os.path.isdir(folder) else None
+
+
+def _around(here):
     new = config.find_here(here)
     if new and new.dir == here:
         return None   # without asking the machine's Docker
@@ -166,7 +179,7 @@ def find_here():
 # --- passing commands on
 
 def _with_folder(word):
-    """For hm up DIR and hm build DIR: the old project in this folder."""
+    """The old project of exactly this folder, for the commands of 0.2 that take one."""
     if not os.path.isdir(word):
         return None
     here = os.path.realpath(word)
@@ -177,7 +190,7 @@ def _with_folder(word):
 
 def _project(command, args):
     """(old project, arguments without its name) when this command is about one, otherwise (None, args)."""
-    first = next((i for i, a in enumerate(args) if not a.startswith("-") and (command != "window" or i == 0 or args[i - 1] not in ("-n", "--name"))), None)
+    first = next((i for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in VALUES.get(command, ()))), None)
     if "--" in args and first is not None and args.index("--") < first:
         first = None   # hm run -- ls
     word = args[first] if first is not None else None
@@ -188,13 +201,19 @@ def _project(command, args):
         rest = args[:first] + args[first + 1:]
         if is_old(word):
             return word, rest
-        if command in ("up", "build"):
-            name = _with_folder(word)
+        name = _with_folder(word) if command in ("up", "build", "enter", "shell") and not is_new(word) else None
+        if command in ("up", "build"):   # a folder inside of an old project is not that project
             return name, rest if name else args
+        name = name or named(word)
+        if name:
+            return name, rest
         # hm set memory=8g and hm git github have no name in them either.
         if not (command == "set" and "=" in word or command == "git" and word in GIT):
             return None, args
     if command in ("up", "down", "accounts", "config", "build"):   # these need a name
+        name = find_here() if command in ("down", "accounts", "config") else None
+        if name:
+            raise HmError(f"{name} is a project of your old setup (hm 0.2). " + (_answer("stop", name) if command == "down" else f"This command needs its name: hm {command} {name}"))
         return None, args
     return find_here(), args
 
@@ -219,8 +238,8 @@ def _answer(command, name):
     return {
         "stop": f"To stop it: hm down {name}. That also removes programs that you installed by hand in it. Code, logins and databases stay.",
         "rm": f"hm {_version()} deletes nothing of the old setup. To stop it: hm down {name}",
-        "set": f"To change its settings, edit {file}, then run: hm up {name}" if file.is_file() else
-               f"It has no settings file. hm init of 0.2 makes one: {V02} init FOLDER",
+        "set": f"To change its settings, edit {file}, then run: hm up {name}\nThen {MADE_AGAIN}" if file.is_file() else
+               f"It has no settings file. hm init of 0.2 makes one: {V02} init FOLDER\nIf they are not the settings that it has now, {MADE_AGAIN}",
         "git": f"To log it in to a Git server: hm git {name} github, or gitea URL, or forgejo URL. The rest you set with git itself, in: hm enter {name}",
     }.get(command)
 
@@ -319,7 +338,7 @@ def rows():
 
 def _second_clone(name):
     file = env_file(name)
-    return ((f"To change its settings, edit {file}, then run: hm up {name}\n" if file.is_file() else "")
+    return ((f"To change its settings, edit {file}, then run: hm up {name}\nThen {MADE_AGAIN}\n" if file.is_file() else "")
             + f"To try the new setup, use a second clone in another folder: hm init ~/ws/{name}-try --repo URL\n"
             + _to_move(name))
 

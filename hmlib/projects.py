@@ -94,6 +94,7 @@ def ls_parser():
 
 def ls(argv):
     a = ls_parser().parse_args(argv)
+    a.project = a.project and (old.named(a.project) or a.project)
     if a.project and old.is_old(a.project):
         return _ls_old(a)
     found = [project.find(a.project)] if a.project else [p for p in config.all_projects() if p.isolated or not a.isolated]
@@ -284,16 +285,16 @@ def running_lines(p):
     return [f"Running in it now, and cut off by this: {', '.join(now)}"] if now else ["No tool or shell is running in it."]
 
 
-def stop_parser():
+def stop_parser(epilog=None):
     ap = ui.Parser(prog="hm stop", usage="hm stop [PROJECT] [--yes]", description="Stops a project, with everything that runs in it. Nothing is lost: "
-                   "it starts again when you use it.")
+                   "it starts again when you use it.", epilog=epilog)
     ap.add_argument("project", nargs="?", metavar="PROJECT", help="default: the project of this folder")
     add_yes(ap)
     return ap
 
 
-def stop(argv):
-    a = stop_parser().parse_args(argv)
+def stop(argv, epilog=None):
+    a = stop_parser(epilog).parse_args(argv)
     p = project.find(a.project)
     if not project._running(docker.inspect(p.container)):
         project.stop(p)   # its ports, if only the project itself was stopped

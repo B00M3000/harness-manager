@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import hmlib
-from hmlib import disk, docker
+from hmlib import disk, docker, setup
 
 
 class Replaced(BaseException):
@@ -142,6 +142,10 @@ class FakeDocker:
         return "".join(r + "\n" for r in rows), "", 0
 
 
+def _no_setup(argv, **_):
+    raise AssertionError(f"This test would run on the machine itself: {argv}")
+
+
 def _bytes(text):
     return text if isinstance(text, bytes) else text.encode()
 
@@ -180,7 +184,8 @@ class HmTest(unittest.TestCase):
                       mock.patch.object(sys, "stderr", self.err),
                       mock.patch.object(disk, "free", lambda *_: 100 << 30),
                       mock.patch.object(docker, "runner", self.docker.runner),
-                      mock.patch.object(docker, "execvp", self.docker.execvp)):
+                      mock.patch.object(docker, "execvp", self.docker.execvp),
+                      mock.patch.object(setup, "runner", _no_setup)):   # sudo, systemctl and iptables
             patch.start()
             self.addCleanup(patch.stop)
 

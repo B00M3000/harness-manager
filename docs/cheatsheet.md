@@ -166,8 +166,12 @@ with `https://` and with SSH addresses.
 They are under "Old setup (0.2)" in `hm ls`, and keep the commands of 0.2: `up`, `down`, `run`, `enter`, `auth`,
 `acp`, `accounts`, `config` and `build`. The guide: `hm help migrate`.
 
+**`down`, and `up` after you changed the settings, end what runs in the project.** Its container is made again, so programs
+that you installed by hand are lost. Code, logins and databases stay.
+
 | I want to | Command |
 |---|---|
+| Change its settings | Edit `~/.config/harness-manager/app.env`, then `up`, see above |
 | Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
 | The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
 | Take it back | `hm update --undo app` |

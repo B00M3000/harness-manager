@@ -97,6 +97,7 @@ old_works() {   # through the new hm
   check "$1: hm run old with a command" hm run old -- docker version
   same "$1: by its folder" "$OLD" bash -c "cd '$OLD' && hm run -- pwd"
   check "$1: hm enter with a command, as in 0.2" hm enter old -- true
+  same "$1: hm enter with a folder, as in 0.2" "$OLD" bash -c "cd '$OLD' && hm enter . -- pwd && hm enter '$OLD' -- true"
   check "$1: hm run old" bash -c "script -qec 'hm run old claude --version' /dev/null </dev/null | grep '[0-9]'"   # 0.2 needs a terminal
   check "$1: hm config, hm accounts" bash -c "hm config old | grep PROJECT_DIR && hm accounts old | grep claude"
   check "$1: hm up leaves a running project alone" hm up old
@@ -209,6 +210,7 @@ side() {
   refuses "or its name" "old setup" hm init "$HOME/ws/again" --yes --name old
   refuses "or its port" "belongs to old" hm init "$HOME/ws/again" --yes --name again --ports 8123
   refuses "hm stop on an old project says what to do" "hm down old" hm stop old --yes
+  refuses "hm set says what a change of its settings ends" "what runs in it ends" hm set old memory=8g
   refuses "hm rm deletes nothing old" "deletes nothing" hm rm old --yes
   new_side
   untouched "after hm init"
@@ -276,6 +278,13 @@ side() {
   check "nothing of the old side failed at any moment" bash -c "tail -n 1 '$t/summary'; exit $n"
   check "all of it was watched" bash -c "head -n 1 '$t/summary'; [ \$(head -n 1 '$t/summary' | wc -w) = 10 ]"
   exec 9>&-; sudo pkill -f side-by-side.py
+
+  # What hm says before you change the settings of an old project is true.
+  docker exec -u root hm-old touch /opt/by-hand; docker exec hm-old docker volume create kept
+  echo HM_MEM=3g >> "$HOME/.config/harness-manager/old.env"
+  check "hm up after a change of the settings" hm up old
+  refuses "it makes the container again" "No such file" docker exec hm-old ls /opt/by-hand
+  check "the data of its Docker stays" retry 90 docker exec hm-old docker volume inspect kept
 }
 
 side_boot() {   # what also interrupts the old side: Docker's own restarts and updates, and a start of the machine

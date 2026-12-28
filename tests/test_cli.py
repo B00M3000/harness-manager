@@ -324,7 +324,8 @@ class Others(CliTest):
                            (["git", "app", "github"], 0), (["account", "ls"], 0), (["setup", "--check"], None), (["stop", "app"], 1), (["stop", "app", "--yes"], 0),
                            (["ls", "app"], 0), (["stop", "app"], 0), (["up", "app"], 0), (["config", "app"], 0), (["accounts", "iso"], 0), (["init", self.p.dir, "--yes"], 1),
                            (["init", str(self.home / "ws/new"), "--yes"], 0), (["rm", "app", "--yes"], 0), (["rm", "iso", "--yes"], 0), (["--help"], 0)):
-            with self.subTest(argv), mock.patch.object(os, "getuid", return_value=os.stat(HM).st_uid + 1):
+            with self.subTest(argv), mock.patch.object(os, "getuid", return_value=os.stat(HM).st_uid + 1), \
+                    mock.patch.object(setup, "_sh", return_value=("", 1)):   # the rules are not there
                 self.docker.on("exec hm-iso python3", out="[]")
                 got = self.run_any(*argv)
                 self.assertIn(got, (0, 1) if code is None else (code,), self.err.getvalue())
@@ -386,6 +387,18 @@ class Others(CliTest):
         self.hm("git", "app", "github", "--use", "home", code=1)
         self.hm("git", "app", "--save", "home", code=1)
         auth.assert_not_called()
+
+    def test_no_test_reaches_sudo(self):
+        with self.assertRaisesRegex(AssertionError, "on the machine itself"):
+            setup._sh("hm-no-such-command")
+
+    def test_help_of_down_and_build_is_also_about_old_projects(self):
+        for command, words in (("down", ("does not ask, and removes its containers", "installed by hand are lost")), ("build", ("it builds their images",))):
+            self.hm(command, "app", "--help", code=None)
+            for text in words:
+                self.assertIn(text, " ".join(self.out.getvalue().split()))
+        self.hm("stop", "--help", code=None)
+        self.assertNotIn("0.2", self.out.getvalue())
 
     def test_a_broken_module_does_not_break_the_others(self):
         with mock.patch.dict(sys.modules, {f"hmlib.{m}": None for m in ("setup", "initcmd", "window", "gitauth", "accounts", "move", "update")}):

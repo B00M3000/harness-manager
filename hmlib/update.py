@@ -18,7 +18,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from . import config, move, old, setup, ui   # all of them now: the install replaces these files
+from . import config, move, old, project, setup, ui   # all of them now: the install replaces these files
 from .errors import HmError
 from .ui import clean
 
@@ -265,6 +265,11 @@ def tools_parser():
     return ap
 
 
+def _name(word):
+    """A folder such as . stands for its project, old or new."""
+    return old.named(word) or (project.find(word).name if "/" in word or word in (".", "..") else word)
+
+
 def update(argv):
     if argv[:1] == ["tools"]:
         from . import tools
@@ -277,9 +282,9 @@ def update(argv):
     if args.project and (args.check or args.undo or args.plan is not None or args.finish is not None):
         ap.error("PROJECT stands alone, or after --undo")
     if args.undo:
-        return move.undo(args.undo, args.yes)
+        return move.undo(_name(args.undo), args.yes)
     if args.project:
-        return move.move(args.project, args.yes, args.stop_running)
+        return move.move(_name(args.project), args.yes, args.stop_running)
     if args.plan:
         look_at(args.plan)
     if args.plan is not None or args.finish is not None:
