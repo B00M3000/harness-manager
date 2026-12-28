@@ -36,15 +36,18 @@ never started. The break-out tests below replace it.
 
 **Break-out attempts**, by the optional `packaging/break-out.sh`, on the same two systems. None got out:
 
-- From root in a project, and from containers inside it with all capabilities and no seccomp or AppArmor
-  of their own, also with the project's root folder, network or processes: kernel settings, the disk and
-  a file of the machine
+- From root in a project, and from containers inside it with all capabilities or `--privileged`, also with
+  the project's root folder, network or processes: kernel settings, the disk and a file of the machine
 - From root in a project: changing the shared tools or `hm`'s guest files
 - From an agent: reaching another project's port helper, or finding another project's home in its own
 - An isolated project without Docker: one mount from the machine, no capabilities, no new rights
 
-These are simple attempts, not a proof. `docker run --privileged` does not start in a project, because
-the kernel refuses it a writable `/sys`. So attempts from there are not tested.
+The same script does get out of a privileged container without a user namespace. With a project's own
+options but no user namespace, it changes the machine's kernel settings. So the user namespace is what
+holds. The AppArmor profile holds nothing back, it only allows the Docker inside.
+
+These are simple attempts, not a proof. Plain `docker run --privileged` does not start in a project: the
+kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts ran that way.
 
 ## Not verified
 

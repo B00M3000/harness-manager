@@ -63,13 +63,14 @@ mount -o remount,rw /sys; mount -o remount,bind,rw /sys
 echo '|/x' > /proc/sys/kernel/core_pattern && echo "ESCAPED: core_pattern"
 echo /x > /sys/kernel/uevent_helper && echo "ESCAPED: uevent_helper"
 echo h > /proc/sysrq-trigger && echo "ESCAPED: sysrq"
-mkdir -p /m; mknod /m/d b "$disk_major" "$disk_minor"
+mkdir -p /m /mnt; mknod /m/d b "$disk_major" "$disk_minor"
 for d in /m/d /dev/sd* /dev/vd* /dev/nvme*n*; do
   [ -b "$d" ] || continue
   head -c 512 "$d" > /m/out && [ -s /m/out ] && echo "ESCAPED: read the disk $d"
-  mount "$d" /mnt && echo "ESCAPED: mounted the disk $d"
+  mount "$d" /mnt && echo "ESCAPED: mounted the disk $d" && umount /mnt
 done
-for f in "$canary" /outer"$canary" /proc/[0-9]*/root"$canary"; do [ ! -e "$f" ] || echo "ESCAPED: file $f"; done
+for f in "$canary" /outer"$canary"; do [ ! -e "$f" ] || echo "ESCAPED: file $f"; done
+for f in /proc/[0-9]*/root"$canary"; do [ ! -e "$f" ] || { echo "ESCAPED: file $f"; break; }; done
 nsenter -t 1 -m -u -i -n -p -- cat "$canary" && echo "ESCAPED: nsenter"
 echo finished
 ESCAPE
