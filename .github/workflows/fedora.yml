@@ -1,0 +1,238 @@
+# TEMPORARY: runs only on the branch fedora. A copy of package.yml with more Fedora machines and one-off checks.
+name: fedora
+on:
+  push:
+    branches: [fedora]
+concurrency: { group: fedora, cancel-in-progress: true }
+
+permissions:
+  contents: read
+
+jobs:
+  # Quick checks, and the one .deb and .rpm that the other jobs test and that get published.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/docs-test.sh
+      - run: packaging/release-test.sh
+      - run: packaging/git-login-test.sh
+      - name: Check that VERSION has release notes, and whether it is new
+        id: version
+        run: packaging/publish.sh --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: packaging/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist
+          if-no-files-found: error
+          overwrite: true   # when the whole run is started again
+
+  package:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: packaging/smoke-test.sh
+
+  # install.sh and hm update on clean systems. Debian is tested, but not promised.
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "fedora:44", "fedora:45"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: packaging/install-test.sh ${{ matrix.image }}
+
+  # The .rpm in a real Fedora with SELinux enforcing. moby is Fedora's own Docker, which
+  # also confines the containers; ce is the one that "hm setup" installs.
+  fedora:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "44-1.7", docker: moby }
+          - { release: "45-1.4", docker: ce }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} install build project enter tools acp inner port downup update moved reboot kept
+
+  init:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: packaging/init-test.sh
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_REPO_TOKEN: ${{ github.token }}
+
+  # A running project made by the first release keeps everything.
+  upgrade:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }   # the test builds the old version from its tag
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: packaging/upgrade-test.sh 0.1.0
+
+  once-from-024:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: deb, path: dist }
+      - run: |
+          set -x
+          packaging/install-test.sh --releases
+          rpm --version; ! rpm -q harness-manager
+          HM_INSTALL_VERSION=0.2.4 HM_SKIP_SETUP=1 bash install.sh
+          ! grep -q rpm /usr/share/harness-manager/update.sh
+          HM_DOWNLOAD_URL="file://$PWD/dist/test/new" HM_LATEST=99.0.0 hm update --yes
+          test "$(hm version)" = 99.0.0
+          HM_DOWNLOAD_URL="file://$PWD/dist/test/ok" HM_SKIP_SETUP=1 bash install.sh
+          test "$(hm version)" = "$(cat VERSION)"; grep -q rpm /usr/share/harness-manager/update.sh
+          HM_DOWNLOAD_URL="file://$PWD/dist/test/new" HM_LATEST=99.0.0 hm update --yes
+          test "$(hm version)" = 99.0.0
+
+  once-full-disk:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "fedora:44", "fedora:45"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: deb, path: dist }
+      - run: |
+          packaging/install-test.sh --releases
+          cat > full.sh <<'S'
+          set -euo pipefail
+          . /etc/os-release
+          if [ "$ID" = fedora ]; then dnf -y -q install sudo util-linux >/dev/null
+          else apt-get update -qq; apt-get install -y -qq sudo curl ca-certificates >/dev/null; fi
+          useradd -m dev; echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev
+          su dev -c "cat /repo/install.sh | HM_DOWNLOAD_URL=file:///repo/dist/test/ok HM_SKIP_SETUP=1 bash"
+          d=/usr/share/harness-manager; have="$(hm version)"
+          (cd $d; find . -type f | sort | xargs sha256sum) > /tmp/before
+          up() { su dev -c "HM_DOWNLOAD_URL=file:///repo/dist/test/new HM_LATEST=99.0.0 hm update --yes" </dev/null 2>&1; }
+          free="$(df -k --output=avail $d | tail -n1)"; head -c $(((free - 40) * 1024)) /dev/zero > $d/filler; df -k $d
+          rc=0; up || rc=$?; echo "exit code $rc"; ls -la $d
+          [ $rc != 0 ] || { echo "FAILED: it did not run out of space"; exit 1; }
+          (cd $d; sha256sum --check --quiet /tmp/before); [ "$(hm version)" = "$have" ]; hm update --help >/dev/null 2>&1 || su dev -c "hm update --help" >/dev/null
+          echo "the old hm is whole and works"
+          rm $d/filler; up; [ "$(hm version)" = 99.0.0 ]; ls $d
+          echo "full disk test passed on $PRETTY_NAME"
+          S
+          docker run --rm --tmpfs /usr/share/harness-manager:size=1m,exec,mode=755 -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/full.sh
+
+  once-same-files:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: deb, path: dist }
+      - run: |
+          cat > same.sh <<'S'
+          set -euo pipefail
+          dnf -y -q install rpm-build dpkg cpio diffutils findutils >/dev/null
+          cp -r /repo /tmp/r; rm -rf /tmp/r/dist; cd /tmp/r; packaging/build-deb.sh
+          (cd dist/latest; cat SHA256SUMS)
+          for w in repo tmp/r; do
+            o="/tmp/x/$(basename $w)"; mkdir -p $o/deb $o/rpm; l=/$w/dist/latest
+            dpkg-deb -x $l/harness-manager.deb $o/deb; (cd $o/rpm; rpm2cpio $l/harness-manager.rpm | cpio -idm --quiet)
+            (cd $l; sed 's/^# //' SHA256SUMS | grep -E '  harness-manager[.](deb|rpm)$' | sha256sum --check)
+          done
+          cd /tmp/x
+          for a in repo/deb repo/rpm r/deb r/rpm; do
+            (cd $a; find . ! -type d ! -path './etc/*' -printf '%M %p %l\n' | sort; find . -type f ! -path './etc/*' | sort | xargs sha256sum) > "$(tr / - <<<$a).list"
+          done
+          cat repo-deb.list
+          for a in repo-rpm r-deb r-rpm; do diff repo-deb.list $a.list; done
+          find . -path '*etc*' -type f
+          rpm -qp --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILENAMES}\n]%{BUILDHOST} %{PACKAGER} scripts:%{POSTIN}\n' /repo/dist/latest/harness-manager.rpm
+          echo "same files"
+          # a file in a new folder: both packages have it, and removing the .rpm removes the folder
+          cd /tmp/r; sed -i 's|^# What both packages contain.|&\ninstall -D -m 644 README.md "$share/skills/x/README.md"|' packaging/build-deb.sh; packaging/build-deb.sh
+          dpkg-deb -c dist/latest/harness-manager.deb | grep skills/x/README.md
+          dnf -y -q install ./dist/latest/harness-manager.rpm; rpm -qf /usr/share/harness-manager/skills/x /usr/share/harness-manager/skills
+          dnf -y -q remove harness-manager; test ! -e /usr/share/harness-manager; test ! -e /usr/share/doc/harness-manager
+          echo "nothing left behind"
+          S
+          docker run --rm -v "$PWD:/repo:ro" fedora:45 bash /repo/same.sh
+
+  more:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "44-1.7", docker: ce, parts: "build project enter tools acp inner port git_login downup update moved reboot kept" }
+          - { release: "45-1.4", docker: moby, parts: "build project enter tools acp inner port git_login downup update moved reboot kept" }
+          - { release: "45-1.4", docker: ce-selinux, parts: "build project enter tools acp inner port git_login downup update moved reboot kept" }
+          - { release: "45-1.4", docker: ce-selinux, parts: "smoke" }
+          - { release: "44-1.7", docker: moby, parts: "smoke" }
+          - { release: "45-1.4", docker: ce-selinux, parts: "init" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: deb, path: dist }
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} install ${{ matrix.parts }}
