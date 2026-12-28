@@ -21,13 +21,18 @@ Your projects are moved once. This takes a few minutes for each project, and abo
   images, also those that are not from `hm`. They are not deleted.
 - Going back: `hm update --undo`, then install the old version again.
 - From 0.1.0, 0.2.0 or 0.2.1: run the install command once more, then `hm update`.
-- Needs Python 3.12: Ubuntu 24.04, Debian 13, or newer.
+- Needs Ubuntu 24.04 or 26.04, because `hm` now needs Python 3.12.
 
 What works differently:
 
 - Services of `docker compose` are on `localhost`, not `docker:PORT`.
-- `hm down` asks first and keeps the container. Scripts need `--yes`.
-- `hm build` updates the shared tools, like `hm tools update`. There are no images to build.
+- Some commands have new names. The old ones still work, and name the new one when you type them:
+  `up` is `window`, `run` or `enter`; `down` is `stop`; `build` is `update tools`; `auth` is `git`;
+  `accounts` is `account ls`; `config` is `ls PROJECT`; `enter PROJECT -- COMMAND` is
+  `run PROJECT -- COMMAND`; `version` is `--version`.
+- `hm down` and `hm stop` ask first. Scripts need `--yes`.
+- `hm ls` has new columns. Scripts should read `hm ls --json`.
+- A new project cannot be called `claude`, `qwen` or `agy`.
 - A new account needs `hm run --new`, so a typing mistake does not make one.
 - `hm init` makes no project in the folder of another one, or in a system folder such as `/tmp` itself.
   Projects inside one another are carried over, with a warning. One in a system folder is not.
@@ -35,6 +40,13 @@ What works differently:
 
 ### New
 
+- A new look: colour, clear signs, tables that fit the screen, help with examples, and the time while
+  something takes long. In scripts, with `NO_COLOR` and with `TERM=dumb`, output stays plain.
+- Tab completes commands, projects, tools, accounts, settings and options in bash, zsh and fish.
+- `hm ls PROJECT` shows a project in full: ports, memory, accounts, and what runs in it. `hm ls --json`
+  is for programs.
+- `hm set PROJECT memory=8g port+=3000` changes a project while it runs. A port also reaches servers
+  that listen only on `localhost`.
 - `hm window`: a terminal workspace in the project that keeps running when the connection drops.
   Several windows, two devices at once, and conversations that a restart cut off can go on.
 - A usage bar in it: account, model, how full the context is, and the limits with their reset
@@ -43,17 +55,16 @@ What works differently:
   its own accounts.
 - `hm account`: list accounts, keep an API key or endpoint for one, and export and import all of
   them in an encrypted file.
-- `hm auth PROJECT` sets up Git at any time: the login, your commit name and the repository.
+- `hm git PROJECT` sets up Git at any time: the login, your commit name and the repository.
   `--save` keeps a login on this machine, and `--use` gives it to another project.
-- Git logins just work. After `hm init`, `hm auth`, or a login with `gh`, `gt` or `fj` inside the
+- Git logins just work. After `hm init`, `hm git`, or a login with `gh`, `gt` or `fj` inside the
   project, plain `git` can clone, fetch and push, also with SSH addresses such as
   `ssh://git@HOST:2222/me/app.git`.
-- `hm port` and `hm memory` change a project while it runs. A port also reaches servers that listen
-  only on `localhost`.
-- `hm tools` shows and updates the harnesses and Git CLIs for all projects at once. What runs keeps
-  its version.
-- `hm stop`, `hm start`, `hm restart`, `hm rm` and `hm doctor`. What stops or removes something asks
-  first.
+- `hm update tools` updates the harnesses and Git CLIs for all projects at once. What runs keeps its
+  version. `hm --version --verbose` shows them.
+- `hm stop`, `hm rm`, and `hm setup --check`, which looks for problems. What stops or removes
+  something asks first.
+- Messages speak of projects, not of Docker's containers.
 - `hm update` can also move stored data to a new version, and take that back with `--undo`.
 - `hm run` and `hm enter` work in scripts and return the exit code. Inside a project folder, the
   project's name can be left out.

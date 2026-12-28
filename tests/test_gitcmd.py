@@ -1,4 +1,4 @@
-"""hm auth for a project that exists. git runs for real, in the project's folder."""
+"""hm git for a project that exists. git runs for real, in the project's folder."""
 import contextlib
 import io
 import os
@@ -70,7 +70,7 @@ class GitCmd(HmTest):
 
     def test_asks_for_everything(self):
         os.environ["HM_GIT_TOKEN"] = "tok"
-        self.hm("auth", "app", answers=["ssh://git@git.example.com:2222/me/x.git", "3", "https://git.example.com:3000", "Me", "me@example.com"])
+        self.hm("git", "app", answers=["ssh://git@git.example.com:2222/me/x.git", "3", "https://git.example.com:3000", "Me", "me@example.com"])
         self.assertEqual(self.logins, [("app", "gitea", "https://git.example.com:3000", None, "tok")])
         self.assertEqual(self.user(), ["Me", "me@example.com"])
         # The server's web port, which the SSH address does not have.
@@ -79,8 +79,8 @@ class GitCmd(HmTest):
     def test_enter_keeps_what_is_there(self):
         self.git("init", "-q")
         self.git("remote", "add", "origin", "https://me:s3cret@git.example.com/me/x.git")
-        self.hm("auth", "app", "--git-name", "A", "--git-email", "a@example.com")
-        text = self.hm("auth", "app", answers=["", "", "", ""])
+        self.hm("git", "app", "--git-name", "A", "--git-email", "a@example.com")
+        text = self.hm("git", "app", answers=["", "", "", ""])
         self.assertIn("A <a@example.com>", text)
         self.assertNotIn("s3cret", text)
         self.assertEqual((self.user(), self.logins), (["A", "a@example.com"], []))
@@ -88,53 +88,53 @@ class GitCmd(HmTest):
 
     def test_your_own_name_is_the_default(self):
         (self.home / ".gitconfig").write_text("[user]\n\tname = Host Name\n\temail = host@example.com\n")
-        self.hm("auth", "app", answers=["", "", "", ""])
+        self.hm("git", "app", answers=["", "", "", ""])
         self.assertEqual(self.user(), ["Host Name", "host@example.com"])
 
     def test_nobody_to_ask(self):
         for argv in ((), ("--yes",)):
-            self.assertIn("nobody to ask", self.hm("auth", "app", *argv, code=1))
+            self.assertIn("nobody to ask", self.hm("git", "app", *argv, code=1))
         self.assertFalse(self.docker.find("exec"))
 
     # --- repository
 
     def test_clones_into_an_empty_project(self):
         for name, folder in (("app", self.dir), ("iso", self.code[self.iso.code_dir])):
-            self.hm("auth", name, "--repo", "git@git.example.com:me/x.git")
+            self.hm("git", name, "--repo", "git@git.example.com:me/x.git")
             self.assertEqual(self.origin(folder), REPO)
         self.assertEqual(self.logins, [])
 
     def test_files_without_git(self):
         (self.dir / "notes.txt").write_text("mine")
-        self.assertIn("nothing was changed", self.hm("auth", "app", "--repo", REPO, "--git-name", "A", code=1))
-        self.assertIn("Nothing was changed", self.hm("auth", "app", "--repo", REPO, "--git-name", "A", answers=[""], code=1))
+        self.assertIn("nothing was changed", self.hm("git", "app", "--repo", REPO, "--git-name", "A", code=1))
+        self.assertIn("Nothing was changed", self.hm("git", "app", "--repo", REPO, "--git-name", "A", answers=[""], code=1))
         self.assertEqual((os.listdir(self.dir), self.user()), (["notes.txt"], ["", ""]))   # the name too
-        self.assertIn("Nothing is committed", self.hm("auth", "app", "--repo", REPO, answers=["y"]))
+        self.assertIn("Nothing is committed", self.hm("git", "app", "--repo", REPO, answers=["y"]))
         self.assertEqual(self.origin(), REPO)
         self.assertEqual((self.dir / "notes.txt").read_text(), "mine")
         self.assertEqual(self.git("status", "--porcelain"), "?? notes.txt")
 
     def test_origin_is_changed_only_after_asking(self):
         self.git("init", "-q")
-        self.hm("auth", "app", "--repo", REPO)   # there was none
+        self.hm("git", "app", "--repo", REPO)   # there was none
         self.assertEqual(self.origin(), REPO)
-        self.assertIn("already", self.hm("auth", "app", "--repo", REPO))
+        self.assertIn("already", self.hm("git", "app", "--repo", REPO))
         self.git("remote", "set-url", "origin", "https://u:s3cret@git.example.com/old")
-        text = self.hm("auth", "app", "--repo", REPO, answers=["n"], code=1)
+        text = self.hm("git", "app", "--repo", REPO, answers=["n"], code=1)
         self.assertIn("https://git.example.com/old", text)
         self.assertNotIn("s3cret", text)
         self.assertIn("s3cret", self.origin())
-        self.hm("auth", "app", "--repo", REPO, "--yes")
+        self.hm("git", "app", "--repo", REPO, "--yes")
         self.assertEqual(self.origin(), REPO)
 
     def test_an_ssh_origin_is_the_same_repository(self):
         self.git("init", "-q")
         self.git("remote", "add", "origin", "git@git.example.com:me/x.git")
-        self.assertIn("already", self.hm("auth", "app", "--repo", REPO))
+        self.assertIn("already", self.hm("git", "app", "--repo", REPO))
         self.assertEqual(self.origin(), "git@git.example.com:me/x.git")
 
     def test_a_failed_clone(self):
-        self.assertIn("could not be cloned", self.hm("auth", "app", "--repo", "https://git.example.com/me/none", code=1))
+        self.assertIn("could not be cloned", self.hm("git", "app", "--repo", "https://git.example.com/me/none", code=1))
 
     # --- which project, and mistakes
 
@@ -142,8 +142,8 @@ class GitCmd(HmTest):
         os.environ["HM_GIT_TOKEN"] = "tok"
         os.chdir(self.dir)
         self.addCleanup(os.chdir, "/")
-        self.hm("auth", "github")   # the project of this folder
-        self.hm("auth", "iso", "forgejo", "https://f.example")
+        self.hm("git", "github")   # the project of this folder
+        self.hm("git", "iso", "forgejo", "https://f.example")
         self.assertEqual(self.logins, [("app", "github", "https://github.com", None, "tok"), ("iso", "forgejo", "https://f.example", None, "tok")])
 
     def test_mistakes_start_nothing(self):
@@ -152,5 +152,5 @@ class GitCmd(HmTest):
                           (("app", "github", "--use", "x"), "--use brings"), (("app", "--repo", "https://u:p@h/x"), "without a login"),
                           (("app", "--git-name", "a\x1b[2J"), "cannot be printed"), (("app", "--use", "none"), "No saved login"), (("nope", "github"), "nope")):
             with self.subTest(argv):
-                self.assertRegex(self.hm("auth", *argv, code=1), why)
+                self.assertRegex(self.hm("git", *argv, code=1), why)
         self.assertEqual((self.docker.find("exec"), self.logins), ([], []))

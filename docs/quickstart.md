@@ -1,7 +1,7 @@
 # Quick start
 
 From nothing to a working agent in about ten minutes. Most of that is one download. You need
-Ubuntu 24.04 or newer, or Debian 13, and a user that can use `sudo`.
+Ubuntu 24.04 or 26.04, and a user that can use `sudo`.
 
 **1. Install.** It ends with `hm setup`, which shows what it changes on this machine and asks
 first.
@@ -38,12 +38,12 @@ hm run --new myproject claude@work
 repository.
 
 ```bash
-hm auth myproject
+hm git myproject
 ```
 
 `git clone`, `git fetch` and `git push` then work in the project.
 
-That is all you need. Two habits help:
+That is all you need. Press Tab to complete names and options. Two habits help:
 
 - Push your work to Git often.
 - Upgrade with `hm update`, never by hand.

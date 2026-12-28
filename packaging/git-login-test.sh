@@ -131,7 +131,7 @@ grep -q good-token "$HOME/.config/data/forgejo-cli/keys.json" || fail "fj did no
 gl sync; gl sync all
 [ -z "$(ask http "127.0.0.1:$port" 2>/dev/null)" ] || fail "token over plain http"
 git clone -q "$url/me/demo.git" "$t/none" 2>"$t/err" && fail "git used an https login over http"
-grep -q "hm auth PROJECT forgejo $url" "$t/err" || fail "it does not say what to do: $(cat "$t/err")"
+grep -q "hm git PROJECT forgejo $url" "$t/err" || fail "it does not say what to do: $(cat "$t/err")"
 [ ! -s "$t/seen" ] || fail "the token was sent over plain http: $(cat "$t/seen")"
 git config --global --get-regexp insteadof | grep -q http: && fail "SSH addresses go over plain http"
 [[ "$(ask https "127.0.0.1:$port")" = *password=good-token* ]] || fail "no answer over https"
@@ -157,7 +157,7 @@ if [ -z "${TOOLS:-}" ]; then
   [[ "$(gt --debug auth login)" = *"auth login --credential-store file" ]] || fail "gt would use a keyring"
 fi
 
-echo "== hm auth"
+echo "== hm git"
 fresh
 echo wrong-token | gl login forgejo "$url" 2>"$t/err" && fail "a wrong token was accepted"
 grep -q 'did not accept that token' "$t/err" || fail "unclear message for a wrong token: $(cat "$t/err")"
@@ -165,17 +165,17 @@ echo good-token | gl login forgejo http://127.0.0.1:9 2>"$t/err" && fail "no ser
 grep -q 'could not reach' "$t/err" || fail "unclear message without a server"
 cmp "$t/clean" "$GIT_CONFIG_GLOBAL" || fail "a refused login changed the settings"
 echo good-token | gl login forgejo "$url" 2>&1 | tee "$t/log"; grep -q Note: "$t/log" && fail "fj login"
-every_address "hm auth"
+every_address "hm git"
 cp "$GIT_CONFIG_GLOBAL" "$t/once"; echo good-token | gl login forgejo "$url" >/dev/null
 cmp "$t/once" "$GIT_CONFIG_GLOBAL" || fail "a second login left duplicates in the settings: $(diff "$t/once" "$GIT_CONFIG_GLOBAL")"
 echo newer-token > "$t/srv/token"; echo newer-token | gl login forgejo "$url" >/dev/null
 [ "$(wc -l < "$HOME/.config/git/credentials")" = 1 ] || fail "a second login left an old one"
 grep -q newer-token "$HOME/.config/data/forgejo-cli/keys.json" || fail "fj kept its old token"
-every_address "a second hm auth"
+every_address "a second hm git"
 echo other > "$t/srv/user"; echo others-token > "$t/srv/token"; echo others-token | gl login forgejo "$url" >/dev/null
 [ "$(wc -l < "$HOME/.config/git/credentials")" = 1 ] || fail "a login as another user left the old one"
 [[ "$(git credential fill <<<"url=$url")" = *username=other*password=others-token* ]] || fail "git still uses the first user"
-every_address "hm auth as another user"; echo me > "$t/srv/user"
+every_address "hm git as another user"; echo me > "$t/srv/user"
 
 echo "== a newer login made with fj replaces a refused one"
 echo newest > "$t/srv/token"; fj auth logout "127.0.0.1:$port" >/dev/null 2>&1; echo newest | fj --host "$url" auth add-token >/dev/null 2>&1
@@ -184,7 +184,7 @@ every_address "newer fj login"
 echo "== without fj"
 fresh; mv "$t/tools/fj" "$t/tools/none"
 echo newest | gl login forgejo "$url" 2>&1 | tee "$t/log"
-grep -q 'hm tools update fj' "$t/log" || fail "it does not say that fj is missing"
+grep -q 'hm update tools fj' "$t/log" || fail "it does not say that fj is missing"
 every_address "without fj"; mv "$t/tools/none" "$t/tools/fj"
 
 echo "== a user name that would write a login for another server"
@@ -232,6 +232,6 @@ if [ -n "${TOOLS:-}" ]; then
   every_address "gt only"
   [ -z "$(ask http 127.0.0.1 2>&1)$(ask https example.com 2>&1)" ] || fail "gt's token went to another host"
   fresh; for _ in 1 2; do gl login gitea "$url" <<<newest 2>&1 | tee "$t/log"; grep -q Note: "$t/log" && fail "gt login"; done
-  every_address "hm auth gitea"
+  every_address "hm git gitea"
 fi
 echo "git-login test passed"

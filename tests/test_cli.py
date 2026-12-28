@@ -1,5 +1,7 @@
+import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +20,8 @@ class CliTest(HmTest):
     def setUp(self):
         super().setUp()
         self.tools = self.stub("tools")
-        for patch in (mock.patch.object(project, "APPARMOR_PROFILE", "/"), mock.patch.object(cli.docker, "join_group"),
+        self.tools.update.return_value = self.tools.versions.return_value = None
+        for patch in (mock.patch.object(project, "APPARMOR_PROFILE", "/"), mock.patch.object(cli.docker, "join_group"), mock.patch.object(project.socket, "socket", mock.MagicMock()),
                       mock.patch.object(os, "getuid", return_value=1000)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -40,7 +43,12 @@ class CliTest(HmTest):
         self.err.truncate()
         self.out.seek(0)
         self.out.truncate()
-        self.assertEqual(cli.main(list(argv)), code, self.err.getvalue())
+        try:
+            got = cli.main(list(argv))
+        except SystemExit as e:   # argparse, after --help or a mistake
+            got = None if code is None else e.code
+        if code is not None:
+            self.assertEqual(got, code, self.err.getvalue())
         return self.err.getvalue()
 
     def becomes(self, *argv):
@@ -55,6 +63,15 @@ class Exec(CliTest):
         self.assertEqual(self.becomes("run", "app", "claude@work", "-p", "--", "hi", "-h"),
                          ["exec", "-i", "-u", "dev", "-w", self.p.dir, "hm-app", "/opt/hm/launch", "claude@work", "-p", "--", "hi", "-h"])
         self.assertEqual(self.becomes("run", "--new", "app", "claude@x")[-3:], ["/opt/hm/launch", "--new", "claude@x"])
+
+    def test_run_a_command(self):
+        self.assertEqual(self.becomes("run", "app", "--", "npm", "test", "--", "-h"), ["exec", "-i", "-u", "dev", "-w", self.p.dir, "hm-app", "npm", "test", "--", "-h"])
+        os.chdir(self.p.dir)
+        self.assertEqual(self.becomes("run", "--", "claude")[-2:], ["hm-app", "claude"])
+        self.assertEqual(self.becomes("run", "claude", "--", "hi")[-4:], ["/opt/hm/launch", "claude", "--", "hi"])   # the tool's own --
+        for argv in (["run", "--"], ["run", "app", "--"], ["run", "--new", "app", "--", "ls"]):
+            self.hm(*argv, code=1)
+        self.assertIn("hm run app -- npm", self.hm("run", "app", "npm", "test", code=1))
 
     def test_run_with_a_terminal(self):
         self.terminal()
@@ -77,7 +94,7 @@ class Exec(CliTest):
     def test_project_can_be_left_out_inside_its_folder(self):
         sub = self.folder("ws/app/a/b")
         os.chdir(sub)
-        for argv in (["run", "claude", "--version"], ["acp", "claude"], ["enter"], ["enter", "--", "pwd"], ["run", "app", "claude"]):
+        for argv in (["run", "claude", "--version"], ["acp", "claude"], ["enter"], ["enter", "--", "pwd"], ["run", "--", "pwd"], ["run", "app", "claude"]):
             with self.subTest(argv=argv):
                 args = self.becomes(*argv)
                 self.assertEqual(args[args.index("-w") + 1], sub)
@@ -119,7 +136,7 @@ class Exec(CliTest):
 
 class Asking(CliTest):
     def test_no_terminal_and_no_yes_changes_nothing(self):
-        for argv in (["stop", "app"], ["restart", "app"], ["rm", "app"], ["rm", "iso"], ["down", "app"]):
+        for argv in (["stop", "app"], ["rm", "app"], ["rm", "iso"], ["down", "app"]):
             with self.subTest(argv=argv):
                 before = json.dumps([self.docker.containers, self.docker.volumes])
                 self.assertIn("nothing was changed", self.hm(*argv, code=1))
@@ -129,9 +146,9 @@ class Asking(CliTest):
     def test_yes(self):
         self.hm("stop", "app", "--yes")
         self.assertEqual(self.docker.containers["hm-app"]["State"], "exited")
-        self.hm("restart", "app", "-y")
-        self.assertEqual(self.docker.containers["hm-app"]["State"], "running")
-        self.hm("rm", "app", "--yes")
+        self.assertIn("is not running", self.hm("stop", "app"))   # nothing to ask about
+        os.chdir(self.p.dir)
+        self.hm("rm", "--yes")
         self.assertNotIn("hm-app", self.docker.containers)
         self.assertTrue(os.path.isdir(self.p.dir))
 
@@ -150,58 +167,109 @@ class Asking(CliTest):
         self.assertEqual(self.docker.containers["hm-app"]["State"], "exited")
 
 
-class Others(CliTest):
+class Projects(CliTest):
+    def lines(self):
+        return self.out.getvalue().splitlines()
+
     def test_ls(self):
-        self.p.ports = [3000]
-        config.save(self.p)
         self.docker.containers["hm-iso"]["State"] = "exited"
         self.hm("ls")
-        normal, isolated = self.out.getvalue().split("\nIsolated\n")
-        self.assertRegex(normal, r"app +running +3000 +" + self.p.dir)
-        self.assertNotIn("iso ", normal)
-        self.assertRegex(isolated, r"iso +exited +- +in a Docker volume")
+        self.assertEqual(self.lines(), ["PROJECT  STATE    DOCKER  FOLDER", f"app      running  yes     {self.p.dir}", "",
+                                        "Isolated", "PROJECT  STATE    DOCKER  FOLDER", "iso      stopped  yes     (inside)"])
         self.hm("ls", "--isolated")
-        self.assertNotIn("app", self.out.getvalue())
-        self.assertIn("iso", self.out.getvalue())
+        self.assertEqual(self.lines()[1:], ["iso      stopped  yes     (inside)"])
+        self.hm("ls", "-q")
+        self.assertEqual(self.lines(), ["app", "iso"])
         del self.docker.containers["hm-app"]
         self.hm("ls")
-        self.assertRegex(self.out.getvalue(), r"app +no container")
+        self.assertRegex(self.out.getvalue(), r"app +stopped")
+        project._unfinished(self.p).touch()
+        self.hm("ls")
+        self.assertRegex(self.out.getvalue(), r"app +unfinished")
 
-    def test_port(self):
-        self.hm("port", "app", "add", "8080:3000")
-        self.hm("port", "app")
-        self.assertEqual(self.out.getvalue(), "127.0.0.1:8080 -> 3000\n")
-        os.chdir(self.p.dir)
-        self.hm("port", "rm", "3000")
-        self.assertIn("No ports", self.hm("port"))
-        for bad in (["port", "app", "x"], ["port", "app", "open", "1"], ["port", "app", "add", "1", "2"], ["port", "app", "add", "x"]):
-            self.hm(*bad, code=1)
+    def test_ls_nothing(self):
+        for p in (self.p, self.iso):
+            config.delete(p.name)
+        self.assertIn("No projects yet. Make one with: hm init", self.hm("ls"))
+        self.assertEqual(self.lines(), [])
+        self.hm("ls", "--json")
+        self.assertEqual(json.loads(self.out.getvalue()), [])
 
-    def test_memory(self):
-        self.hm("memory", "app", "2g")
-        self.hm("memory", "app")
-        self.assertEqual(self.out.getvalue(), "2g\n")
+    def test_ls_json(self):
+        self.hm("ls", "--json")
+        self.assertEqual(json.loads(self.out.getvalue()), [
+            {"name": "app", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir},
+            {"name": "iso", "state": "running", "isolated": True, "docker": True, "folder": None}])
+
+    def test_one_project_in_full(self):
+        self.p.ports, self.p.packages, self.p.memory = [3000, "0.0.0.0:8080:80"], ["jq"], "8g"
+        config.save(self.p)
+        self.docker.on("exec hm-app sh -c", out="memory 3221225472 1073741824\naccount claude@work\naccount evil@x\naccount claude@$(id)\nservice db-1\nservice \x1b[2J\n")
+        self.docker.on("exec hm-app bash -s", out="claude@work\nbash\n")
+        self.hm("ls", "app")
+        self.assertEqual(self.lines(), ["app", "  State     running", f"  Code      {self.p.dir}", "  Image     node:24-trixie plus jq", "  Docker    yes, running: db-1",
+                                        "  Memory    8g at most, 2.0 GB in use", "  Ports     127.0.0.1:3000 -> 3000, 0.0.0.0:8080 -> 80", "  Accounts  claude@work",
+                                        "  Running   claude@work, bash"])
+        self.hm("ls", "app", "--json")
+        facts = json.loads(self.out.getvalue())
+        self.assertEqual((facts["accounts"], facts["sessions"], facts["services"], facts["memory_used"]), (["claude@work"], ["claude@work", "bash"], ["db-1"], 2 << 30))
+        self.assertEqual(facts["ports"][1], {"address": "0.0.0.0", "port": 8080, "port_inside": 80})
+        self.docker.containers["hm-app"]["State"] = "exited"
+        self.docker.calls.clear()
+        self.assertIn("starts by itself when you use it", self.hm("ls", "app"))
+        self.assertNotIn("Accounts", self.out.getvalue())
+        self.assertEqual(self.docker.find("exec") + self.docker.find("start"), [])   # looking starts nothing
+        self.assertIn("No project called 'nope'", self.hm("ls", "nope", code=1))
+
+    def test_set_ports(self):
+        self.hm("set", "app", "port+=8080:3000", "port+=80")
+        self.assertEqual(config.load("app").ports, ["8080:3000", 80])
         os.chdir(self.p.dir)
-        self.hm("memory", "none")
-        self.hm("memory")
-        self.assertEqual(self.out.getvalue(), "none\n")
-        self.assertIn("No project", self.hm("memory", "nope", code=1))
-        self.assertIn("Bad memory", self.hm("memory", "app", "lots", code=1))
+        self.hm("set", "port-=3000", "port-=80")
+        self.assertEqual(config.load("app").ports, [])
+        self.assertIn("also from other machines", self.hm("set", "port+=0.0.0.0:3000:3000"))
+
+    def test_set_shows_what_can_be_set(self):
+        self.hm("set", "app")
+        self.assertEqual(self.lines(), ["SETTING  NOW   TO CHANGE IT", "memory   none  hm set app memory=8g", "port     none  hm set app port+=3000"])
+
+    def test_set_memory(self):
+        self.hm("set", "app", "memory=2g")
+        self.assertEqual(config.load("app").memory, "2g")
+        os.chdir(self.p.dir)
+        self.hm("set", "memory=none")
+        self.assertEqual(config.load("app").memory, "none")
+
+    def test_set_checks_everything_first(self):
+        self.p.ports = [3000]
+        config.save(self.p)
+        for words, why in ((["port+=x"], "Bad port"), (["memory=lots"], "Bad memory"), (["image=python"], "'image' of a project cannot change later"),
+                           (["name=x"], "cannot change later"), (["docker=no"], "cannot change later"), (["packages+=jq"], "sudo apt-get install"),
+                           (["colour=red"], "no setting 'colour'"), (["port=3000"], "not how to change 'port'"), (["memory+=1g"], "not how to change 'memory'"),
+                           (["port+=8080:3000"], "already open"), (["port-=81"], "is not open"), (["port-=1:3000"], "is not open"),
+                           (["memory"], "not how"), (["memory=1g", "memory=2g"], "twice"), (["port+=81", "port+=81"], "twice")):
+            with self.subTest(words):
+                self.assertIn(why, self.hm("set", "app", "memory=3g" if words[0][:6] != "memory" else "port+=90", *words, code=1))
+        p = config.load("app")
+        self.assertEqual((p.ports, p.memory, self.docker.find("update"), self.docker.find("run")), ([3000], "none", [], []))
+        self.assertIn("No project", self.hm("set", "nope", "memory=1g", code=1))
 
     def test_less_memory_than_it_uses_asks_first(self):
         self.docker.on("stats hm-app", out="4GiB / 16GiB\n")
         self.docker.on("exec bash -s", out="claude@work\n")
-        text = self.hm("memory", "app", "512m", code=1)
+        text = self.hm("set", "app", "memory=512m", "port+=81", code=1)
         for part in ("uses 4.0 GB of memory now", "claude@work", "nothing was changed"):
             self.assertIn(part, text)
-        self.assertEqual((self.docker.find("update"), config.load("app").memory), ([], "none"))
-        self.hm("memory", "app", "8g")
-        self.hm("memory", "app", "512m", "--yes")
-        self.hm("memory", "app", "none")
+        self.assertEqual((self.docker.find("update"), config.load("app").memory, config.load("app").ports), ([], "none", []))
+        self.hm("set", "app", "memory=8g")
+        self.hm("set", "app", "memory=512m", "--yes")
+        self.hm("set", "app", "memory=none")
         self.assertEqual(len(self.docker.find("update")), 3)
         self.docker.on("stats hm-app", code=1)
-        self.assertIn("cannot see", self.hm("memory", "app", "8g", code=1))
+        self.assertIn("cannot see", self.hm("set", "app", "memory=8g", code=1))
 
+
+class Others(CliTest):
     def test_nothing_from_a_project_controls_the_terminal(self):
         evil = "\x1b]52;c;aGk=\x07\x1b[3A\x1b[J"
         self.docker.on("exec hm-iso bash -s", out=f"claude@{evil}\n")
@@ -209,9 +277,38 @@ class Others(CliTest):
         self.assertIn("ITS CODE", text)
         self.docker.on("network inspect", err=f"odd {evil} answer", code=1)
         self.docker.containers.clear()
-        text += self.hm("start", "app", code=1)
+        text += self.hm("enter", "app", code=1)
         self.assertIn("odd", text)
         self.assertNotRegex(text, "[\x1b\x07]")
+
+    def test_users_see_projects_and_never_containers(self):
+        """What hm prints in normal use names projects. Docker's names and messages are not for users."""
+        seen = ""
+        os.environ["HM_GIT_TOKEN"] = "tok"
+        for argv, code in ((["ls"], 0), (["ls", "app"], 0), (["ls", "iso"], 0), (["ls", "--json"], 0), (["ls", "app", "--json"], 0), (["set", "app"], 0),
+                           (["set", "app", "port+=3000", "memory=8g"], 0), (["set", "app", "port-=3000"], 0), (["ls", "nope"], 1), (["run", "nope", "claude"], 1),
+                           (["git", "app", "github"], 0), (["account", "ls"], 0), (["setup", "--check"], None), (["stop", "app"], 1), (["stop", "app", "--yes"], 0),
+                           (["ls", "app"], 0), (["stop", "app"], 0), (["up", "app"], 0), (["config", "app"], 0), (["accounts", "iso"], 0), (["init", self.p.dir, "--yes"], 1),
+                           (["init", str(self.home / "ws/new"), "--yes"], 0), (["rm", "app", "--yes"], 0), (["rm", "iso", "--yes"], 0), (["--help"], 0)):
+            with self.subTest(argv), mock.patch.object(os, "getuid", return_value=os.stat(HM).st_uid + 1):
+                self.docker.on("exec hm-iso python3", out="[]")
+                got = self.run_any(*argv)
+                self.assertIn(got, (0, 1) if code is None else (code,), self.err.getvalue())
+                seen += self.out.getvalue() + self.err.getvalue()
+        with self.assertRaises(Replaced):
+            self.hm("enter", "new")
+        self.docker.containers.clear()
+        with self.assertRaises(Replaced):   # makes it again
+            self.hm("enter", "new")
+        seen += self.err.getvalue()
+        self.assertIn("makes it again", seen)
+        self.assertNotRegex(seen, r"hm-(app|iso|new)|(?i:\bcontainer)|daemon|docker run")
+
+    def run_any(self, *argv):
+        for f in (self.out, self.err):
+            f.seek(0)
+            f.truncate()
+        return cli.main(list(argv))
 
     def test_up_makes_no_project_in_another_one(self):
         self.assertIn("inside the project app", self.hm("up", self.folder("ws/app/sub"), code=1))
@@ -225,18 +322,19 @@ class Others(CliTest):
             getattr(fake, function).return_value = 3
             self.hm(command, "a", "--yes", "--help", code=3)
             getattr(fake, function).assert_called_once_with(["a", "--yes", "--help"])
+
+    def test_update_tools(self):
         self.tools.update.return_value = self.tools.versions.return_value = None
-        self.hm("tools", "update", "gh", "qwen")
+        self.hm("update", "tools", "gh", "qwen")
         self.tools.update.assert_called_with(["gh", "qwen"])
-        self.hm("tools", "update")
+        self.hm("update", "tools")
         self.tools.update.assert_called_with([])
         self.tools.versions.assert_not_called()
-        for argv in (["tools"], ["versions"]):
-            self.hm(*argv)
-            self.tools.versions.assert_called_once_with()
-            self.tools.versions.reset_mock()
+        self.hm("--version", "--verbose")
+        self.tools.versions.assert_called_once_with()
+        self.assertIn("Docker 29.4.2", self.out.getvalue())
 
-    def test_auth(self):
+    def test_git(self):
         for name in ("get_config", "git_config"):
             patch = mock.patch.object(gitauth, name, return_value="")
             patch.start()
@@ -248,11 +346,11 @@ class Others(CliTest):
         for argv, expected in ((["github"], ("github", "https://github.com", None)), (["gitea", "https://g.example"], ("gitea", "https://g.example", None)),
                                (["forgejo", "https://f.example", "--save", "home"], ("forgejo", "https://f.example", "home")),
                                (["--use", "home"], (None, None, "home"))):
-            self.hm("auth", "app", *argv)
+            self.hm("git", "app", *argv)
             auth.assert_called_with(self.p, *expected, token=None if argv[0] == "--use" else "tok")
         auth.reset_mock()
-        self.hm("auth", "app", "github", "--use", "home", code=1)
-        self.hm("auth", "app", "--save", "home", code=1)
+        self.hm("git", "app", "github", "--use", "home", code=1)
+        self.hm("git", "app", "--save", "home", code=1)
         auth.assert_not_called()
 
     def test_a_broken_module_does_not_break_the_others(self):
@@ -260,53 +358,67 @@ class Others(CliTest):
             self.hm("ls")
             self.becomes("run", "app", "claude")
 
-    def test_doctor(self):
+    def test_check(self):
         self.docker.volumes["hm-tools"] = {}
-        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", return_value=True):
-            self.hm("doctor")
+        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", lambda f: "unfinished" not in str(f)):
+            self.hm("setup", "--check")
             self.assertNotIn("PROBLEM", self.out.getvalue())
             self.docker.info["SecurityOptions"].remove("name=userns")
-            self.hm("doctor", code=1)
-        self.assertRegex(self.out.getvalue(), "PROBLEM .*userns-remap.*hm setup")
+            self.hm("setup", "--check", code=1)
+        self.assertRegex(self.out.getvalue(), "PROBLEM .*userns-remap.*run: hm setup")
 
-    def test_doctor_after_a_move(self):
-        """Nothing is wrong when projects have no container yet, but settings that hm does not use are."""
+    def test_check_after_a_move(self):
+        """Nothing is wrong when projects were not started yet, but settings that hm does not use are."""
         self.docker.containers.clear()
-        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", return_value=True):
-            self.hm("doctor")
-            for text in ("note     shared tools", "note     project app has no container yet: hm start app"):
+        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", lambda f: "unfinished" not in str(f)):
+            self.hm("setup", "--check")
+            for text in ("note     shared tools", "note     project app: its next start takes"):
                 self.assertIn(text, self.out.getvalue())
             with mock.patch.object(migrations, "strays", return_value=["x"]), mock.patch.object(migrations, "stray_names", return_value="late"):
-                self.hm("doctor", code=1)
+                self.hm("setup", "--check", code=1)
         self.assertRegex(self.out.getvalue(), "PROBLEM .*not used: late.*hm update")
 
     def test_root_is_refused(self):
         with mock.patch.object(os, "getuid", return_value=0):
-            self.assertIn("not with sudo", self.hm("ls", code=1))
-            self.hm("version")
+            for argv in (["ls"], ["setup"], ["--version", "--verbose"]):
+                self.assertIn("not with sudo", self.hm(*argv, code=1))
+            self.hm("--version")
 
     def test_version(self):
-        self.hm("version")
+        self.hm("--version")
+        self.assertRegex(self.out.getvalue(), r"^hm \d+\.\d+\.\d+\n$")
+        self.hm("version")   # as in 0.2
         self.assertRegex(self.out.getvalue(), r"^\d+\.\d+\.\d+\n$")
 
     def test_help(self):
-        for argv in (["help"], ["help", "port"], ["run", "--help"], ["enter", "-h"], ["tools", "--help"]):
-            with self.subTest(argv=argv), self.assertRaises(SystemExit) as e:
-                self.hm(*argv)
-            self.assertEqual(e.exception.code, 0)
-            self.assertIn("usage: hm", self.out.getvalue())
+        for argv in (["help"], ["--help"], ["-h"]):
+            self.hm(*argv)
+            self.assertEqual(re.findall(r"(?m)^  ([a-z]+)  ", self.out.getvalue()), "init window run enter ls set stop rm git account setup update".split())
+        self.hm("ls", "--help", code=None)
+        for name in cli.FUNCTIONS:
+            for argv in ([name, "--help"], ["help", name]):
+                with self.subTest(argv=argv):
+                    self.hm(*argv, code=None)
+                    self.assertRegex(self.out.getvalue(), r"(?m)^Usage\n  hm [a-z]+")
+        self.assertEqual(self.docker.calls, [])
         with mock.patch.object(cli, "ROOT", self.home):
             (self.home / "docs").mkdir()
             (self.home / "docs/migrating.md").write_text("# Moving\n")
             self.hm("help", "migrate")
         self.assertEqual(self.out.getvalue(), "# Moving\n")
 
+    def test_no_such_command(self):
+        for name in ("start", "restart", "port", "memory", "tools", "doctor", "versions", "nope"):   # the first seven were never released
+            self.assertIn(f"no command '{name}'", self.hm(name, code=2))
+        self.assertIn("Did you mean: hm window", self.hm("windw", code=2))
+        self.assertIn("--bad. See: hm ls --help", self.hm("ls", "--bad", code=None))
+
     def test_the_script(self):
-        done = subprocess.run([sys.executable, "-I", HM, "version"], capture_output=True, text=True, cwd="/")
-        self.assertRegex(done.stdout, r"^\d+\.\d+\.\d+\n$", done.stderr)
+        done = subprocess.run([sys.executable, "-I", HM, "--version"], capture_output=True, text=True, cwd="/")
+        self.assertRegex(done.stdout, r"^hm \d+\.\d+\.\d+\n$", done.stderr)
         done = subprocess.run([sys.executable, "-I", HM], capture_output=True, text=True, cwd="/")
         self.assertEqual((done.returncode, done.stdout), (1, ""))
-        self.assertIn("usage: hm", done.stderr)
+        self.assertIn("Usage\n  hm COMMAND", done.stderr)
 
 
 class FromOldVersion(CliTest):
@@ -315,7 +427,7 @@ class FromOldVersion(CliTest):
             config.delete(p.name)
         old = config.private_dir(config.paths().config_dir) / "x.env"
         old.write_text("PROJECT_DIR=/x\n")
-        for argv in (["ls"], ["init", "--yes"], ["run", "x", "claude"], ["acp", "x", "claude"], ["up", "x"], ["stop", "x", "--yes"]):
+        for argv in (["ls"], ["init", "--yes"], ["update", "tools"], ["build"], ["run", "x", "claude"], ["acp", "x", "claude"], ["up", "x"], ["stop", "x", "--yes"]):
             self.assertIn("hm update", self.hm(*argv, code=1))
             self.assertEqual(self.out.getvalue(), "")
         for command in ("setup", "update"):
@@ -342,17 +454,37 @@ class FromOldVersion(CliTest):
     def test_down_build_accounts_config(self):
         self.hm("down", "app", "--yes")
         self.assertEqual(self.docker.containers["hm-app"]["State"], "exited")
-        self.tools.update.return_value = None
         self.hm("build", "app")
         self.tools.update.assert_called_once_with([])
-        accounts = self.stub("accounts")
-        accounts.account.return_value = 0
+        for account in ("claude/one", "claude/two"):
+            config.private_dir(config.paths().data_dir / "accounts" / account)
         self.hm("accounts", "app")
-        accounts.account.assert_called_with(["ls"])
+        self.assertEqual(self.out.getvalue(), "claude@one\nclaude@two\n")   # exactly as in 0.2
+        self.docker.on("exec hm-iso python3", out='[["claude", "own", true, []]]')
         self.hm("accounts", "iso")
-        accounts.account.assert_called_with(["ls", "-p", "iso"])
+        self.assertEqual(self.out.getvalue(), "claude@own\n")
         self.hm("config", "app")
         self.assertEqual(json.loads(self.out.getvalue())["dir"], self.p.dir)
+
+    def test_they_name_the_new_command_only_on_a_terminal(self):
+        os.environ["HM_GIT_TOKEN"] = "tok"
+        commands = ((["up", "app"], "hm window"), (["down", "app", "--yes"], "hm stop"), (["build"], "hm update tools"), (["auth", "app", "github"], "hm git"),
+                    (["accounts", "app"], "hm account ls"), (["config", "app"], "hm ls PROJECT"), (["version"], "hm --version"), (["shell", "app"], "hm enter"),
+                    (["enter", "app", "--", "ls"], "hm run app -- COMMAND"))
+        for on_terminal in (False, True):
+            self.err.isatty = lambda: on_terminal
+            os.environ["NO_COLOR"] = "1"
+            for argv, new in commands:
+                with self.subTest(argv, on_terminal=on_terminal), mock.patch.object(gitauth, "auth"):
+                    out = ""
+                    with contextlib.suppress(Replaced):
+                        out = self.hm(*argv)
+                    said = " ".join((out or self.err.getvalue()).split())
+                    self.assertEqual("is now: " + new in said, on_terminal, said)
+                    self.assertNotIn("is now", self.out.getvalue())
+            with contextlib.suppress(Replaced):
+                self.hm("acp", "app", "claude")
+            self.assertEqual(self.err.getvalue(), "")
 
 
 class DockerCommand(HmTest):
@@ -360,7 +492,7 @@ class DockerCommand(HmTest):
         self.docker.on("exec", err="it broke\n", code=1)
         with self.assertRaises(HmError) as e:
             docker.run(["exec", "-i", "hm-p", "login", "someone"], input="secret-token\n", quiet=True)
-        self.assertEqual(str(e.exception), "docker exec failed: it broke")
+        self.assertEqual(str(e.exception), "Something went wrong in Docker: it broke")
         self.assertEqual(self.docker.inputs, [b"secret-token\n"])
         self.assertEqual(docker.run(["exec", "x"], check=False), "")
         self.assertEqual(docker.try_run(["exec", "x"]), (1, "it broke\n"))

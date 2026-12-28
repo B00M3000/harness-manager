@@ -18,9 +18,11 @@ On Debian or Ubuntu, `packaging/build-deb.sh` builds the package and
 `dpkg-deb -c dist/latest/harness-manager.deb` lists what is in it.
 
 The unit tests replace `docker.runner` with the fake in `tests/fake.py`. Tests that need tmux,
-git, jq or gpg are skipped where those are missing. `HM_TEST_TMUX=FILE` uses another tmux.
+git, jq, gpg, zsh or fish are skipped where those are missing. In CI, a missing shell is a failure. `HM_TEST_TMUX=FILE` uses another tmux.
 `tests/test_flow.py` drives whole stories through the real command line. Look there first when
-something works in one module and not together with the next.
+something works in one module and not together with the next. `tests/test_ui.py` and
+`tests/test_complete.py` use real terminals: they look at the output of several kinds of terminal,
+and press Tab in bash, zsh and fish.
 
 `TOOLS=FOLDER packaging/git-login-test.sh` uses the real `fj` and `gt` in that folder.
 
@@ -42,11 +44,11 @@ HM_THROWAWAY=1 packaging/it.sh core
 
 | Section | Covers |
 |---|---|
-| `core` | `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost` and a nested memory limit; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; stop and `hm rm` |
+| `core` | `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost` and a nested memory limit; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
 | `isolated` | No host mount but the guest folder; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
-| `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm auth` in a project made without Git, saved logins, logins that stay in their project |
+| `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
-| `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
+| `window` | The chooser, two devices, a lost connection, the mouse with the tmux of the image, cut-off conversations, the usage bar |
 | `security` | Nothing yet: it fails on purpose, so that nothing is released before it has break-out tests. The maintainer decides about those |
 | `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
 
@@ -136,7 +138,7 @@ publishes the release if the tests pass, so say that in the pull request.
 
 ## Updating tools
 
-Harnesses, Git CLIs, Node and Docker are not pinned. `hm tools update` takes the newest, checks that it
+Harnesses, Git CLIs, Node and Docker are not pinned. `hm update tools` takes the newest, checks that it
 starts, and keeps the previous version. So a new `hm` release is not needed for a new Claude Code,
 but a new tool version can also break something that worked at release time.
 
@@ -162,7 +164,7 @@ and keep the added calls few.
 - **Antigravity's installer** takes only `--dir`, and always installs the newest version.
 - **`fj`** needs glibc 2.39 or newer and OpenSSL 3, and its version command is `fj version`. `setup.sh`
   leaves it out where glibc is older, such as in Debian 12.
-- **Codeberg has outages.** Then `fj` is missing until the next `hm tools update`. The Forgejo test
+- **Codeberg has outages.** Then `fj` is missing until the next `hm update tools`. The Forgejo test
   image comes from there too.
 - **`gt`** needs Gitea 28 or newer.
 - **`postinst` cannot install Docker**: apt is locked while it runs.

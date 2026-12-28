@@ -90,16 +90,15 @@ If it says that a tool is still running, finish there first, or use `hm update -
 
 ### 4. Start and check
 
-Start every project. The first time takes a few minutes, because its new container is made then.
-Until that is done, `hm ls` and `hm doctor` say that it has no container.
+Start every project. The first time takes a few minutes, because it is set up again then.
 
-    hm start app
+    hm enter app
 
 Then check:
 
     hm ls
-    hm doctor
-    hm enter app -- git fetch
+    hm setup --check
+    hm run app -- git fetch
     hm run app claude
 
 ### 5. Put your databases and volumes back
@@ -107,21 +106,21 @@ Then check:
 Start the database in the project again as you did before, for example with `docker compose up -d`.
 Then, for Postgres:
 
-    hm enter app -- docker exec -i DB sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-db.sql
+    hm run app -- docker exec -i DB sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-db.sql
 
 It may say that a role or database already exists. That is normal.
 
 For MySQL:
 
-    hm enter app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-db.sql
+    hm run app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-db.sql
 
 For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb` instead.
 
 For a volume that you copied, start its container once so that the volume exists, then stop it and fill the volume:
 
-    hm enter app -- docker stop NAME
-    hm enter app -- docker run --rm -i -v VOLUME:/to debian:13-slim tar -C /to -xf - < ~/app-VOLUME.tar
-    hm enter app -- docker start NAME
+    hm run app -- docker stop NAME
+    hm run app -- docker run --rm -i -v VOLUME:/to debian:13-slim tar -C /to -xf - < ~/app-VOLUME.tar
+    hm run app -- docker start NAME
 
 Services in a project are now at `localhost`, for example `localhost:5432`. In 0.2 that was `docker:5432`.
 

@@ -1,4 +1,4 @@
-"""hm auth: the Git questions of hm init, also for a project that exists already.
+"""hm git: the Git questions of hm init, also for a project that exists already.
 The login itself is in gitauth.py."""
 import argparse
 import os
@@ -6,8 +6,8 @@ import re
 import subprocess
 import sys
 
-from . import cli, docker, gitauth, plan, project
-from .ask import ask, menu, yes_no
+from . import config, docker, gitauth, plan, project, ui
+from .ui import ask, menu, yes_no
 from .errors import HmError
 
 
@@ -35,7 +35,7 @@ def _ssh(url):
 
 
 def https_url(url, server=""):
-    """SSH addresses become HTTPS: a project has no SSH keys, only logins from hm auth.
+    """SSH addresses become HTTPS: a project has no SSH keys, only logins from hm git.
     server is the address of the login. Its web port and path are not in an SSH address."""
     found = _ssh(url)
     if not found:
@@ -56,7 +56,7 @@ def final_url(url, server):
     """The address to clone from or to set as origin."""
     new = https_url(url, server)
     if new != url:
-        print(f"Using {new}, because projects have no SSH keys.")
+        ui.note(f"Using {new}, because projects have no SSH keys.")
     return new
 
 
@@ -118,6 +118,7 @@ def clone(p, repo):
     env = plan.terminal_env(os.environ) if tty else {"GIT_TERMINAL_PROMPT": "0"}
     if p.isolated and docker.run(plan.exec_args(p, ["ls", "-A"], tty=False, cwd=p.code_dir)).strip():
         raise HmError(f"{p.name} already has files, so nothing was cloned.")
+    ui.step(f"Cloning {repo}")
     if docker.call(plan.exec_args(p, ["git", "clone", "--", repo, "."], tty=tty, cwd=p.code_dir, env=env)) != 0:
         raise HmError(f"{repo} could not be cloned, see above.")
 
@@ -148,24 +149,27 @@ def set_repo(p, state, origin, repo, yes):
             raise HmError(f"{p.name} could not be connected to {repo}, see above.")
 
     if state == "empty":
-        return lambda: (clone(p, repo), print(f"Cloned {repo} into {p.name}"))
+        return lambda: (clone(p, repo), ui.done(f"Cloned {repo} into {p.name}"))
     if state == "files":
-        project.confirm([f"{where} has files, but is not a Git repository yet. This runs git init in it and sets origin to {repo}",
+        ui.confirm([f"{where} has files, but is not a Git repository yet. This runs git init in it and sets origin to {repo}",
                          "Your files stay as they are. Nothing is committed, fetched or pushed."], yes)
-        return lambda: (git("init", "-q"), git("remote", "add", "origin", repo), print(f"origin of {p.name} is {repo}"))
+        return lambda: (git("init", "-q"), git("remote", "add", "origin", repo), ui.done(f"origin of {p.name} is {repo}"))
     if repo in (origin, https_url(origin)):
-        return lambda: print(f"origin of {p.name} is {shown(origin)} already")
+        return lambda: ui.done(f"origin of {p.name} is {shown(origin)} already")
     if not origin:
-        return lambda: (git("remote", "add", "origin", repo), print(f"origin of {p.name} is {repo}"))
-    project.confirm([f"origin of {p.name} is now   {shown(origin)}", f"This changes it to   {repo}"], yes)
-    return lambda: (git("remote", "set-url", "origin", repo), print(f"origin of {p.name} is {repo}"))
+        return lambda: (git("remote", "add", "origin", repo), ui.done(f"origin of {p.name} is {repo}"))
+    ui.confirm([f"origin of {p.name} is now   {shown(origin)}", f"This changes it to   {repo}"], yes)
+    return lambda: (git("remote", "set-url", "origin", repo), ui.done(f"origin of {p.name} is {repo}"))
 
 
-def _parser():
-    ap = argparse.ArgumentParser(
-        prog="hm auth", usage="hm auth [PROJECT] [github | gitea URL | forgejo URL] [options]",
+def parser():
+    ap = ui.Parser(
+        prog="hm git", usage="hm git [PROJECT] [github | gitea URL | forgejo URL] [options]",
         description="Sets up Git in a project that exists: the login, your commit name and email, and the repository. "
                     "Without a server and options it asks for all of them; else it does only what you give.",
+        examples=(("hm git app", "asks for everything"), ("hm git app github", "only the login"),
+                  ("hm git app gitea https://git.example.com --save work", "and keeps it for other projects"), ("hm git other --use work", "such a login, in another project"),
+                  ("hm git app --repo https://github.com/me/app", "only the repository")),
         epilog="The token is asked for, or read from the environment variable HM_GIT_TOKEN. Never put it on the command line.")
     ap.add_argument("words", nargs="*", metavar="PROJECT", help="default: the project of this folder")
     ap.add_argument("--repo", metavar="URL", help="clone this into an empty project, or make it the origin of one with files")
@@ -178,25 +182,25 @@ def _words(a):
     """Reads [PROJECT] [KIND [URL]] and returns the project's name or None."""
     words = list(a.words)
     kinds = gitauth.KINDS
-    alone = words and words[0] in kinds and not (len(words) > 1 and words[1] in kinds and cli.is_project(words[0]))
+    alone = words and words[0] in kinds and not (len(words) > 1 and words[1] in kinds and config.is_project(words[0]))
     name = words.pop(0) if words and not alone else None
     if words:
         if words[0] not in kinds:
             raise HmError(f"Unknown Git server '{words[0]}': use {', '.join(kinds)}.")
         if len(words) > 2 or a.git_host or a.git_url:
-            raise HmError("Name one server, such as: hm auth PROJECT gitea https://git.example.com")
+            raise HmError("Name one server, such as: hm git PROJECT gitea https://git.example.com")
         a.git_host, a.git_url = words[0], (words[1:] or [None])[0]
     return name
 
 
-def auth(argv):
-    a = _parser().parse_args(argv)
+def git(argv):
+    a = parser().parse_args(argv)
     name = _words(a)
     check_options(a)
-    p = cli.find(name)
+    p = project.find(name)
     everything = not any((a.git_host, a.git_url, a.use, a.save, a.repo, a.git_name, a.git_email))
     if everything and (a.yes or not sys.stdin.isatty()):
-        raise HmError("There is nobody to ask, so say what to set up. See: hm auth --help. Nothing was changed.")
+        raise HmError("There is nobody to ask, so say what to set up. See: hm git --help. Nothing was changed.")
     # Everything that can be wrong is checked before the project is started.
     for check, value in ((check_repo, a.repo), (check_text, a.git_name), (check_text, a.git_email)):
         check(value or "")
@@ -225,7 +229,7 @@ def auth(argv):
         if value:
             gitauth.git_config(p, key, value)
     if a.git_name or a.git_email:
-        print(f"Commits in {p.name} are by {gitauth.get_config(p, 'user.name') or '(no name)'} <{gitauth.get_config(p, 'user.email') or 'no email'}>")
+        ui.done(f"Commits in {p.name} are by {gitauth.get_config(p, 'user.name') or '(no name)'} <{gitauth.get_config(p, 'user.email') or 'no email'}>")
     if kind or a.use:
         gitauth.auth(p, kind, url, a.use or a.save, token=token)
     if connect:

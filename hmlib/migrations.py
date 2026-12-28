@@ -23,10 +23,10 @@ from pathlib import Path
 
 from . import config, docker, project
 from .errors import HmError
-from .project import say
+from .ui import say
 
 ROOT = Path(__file__).resolve().parent.parent
-OPEN_COMMANDS = (None, "", "-h", "--help", "help", "update", "setup", "version", "doctor")   # work with any layout
+OPEN_COMMANDS = (None, "", "-h", "--help", "help", "update", "setup", "version", "--version")   # work with any layout
 TOO_OLD = "Your projects are from an older hm. Nothing is lost. Run: hm update"
 TOO_NEW = "This hm is older than your data. Run: hm update"
 SYSTEM_FILES = (Path("/etc/docker/daemon.json"), Path("/etc/subuid"), Path("/etc/subgid"))

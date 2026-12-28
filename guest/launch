@@ -8,7 +8,7 @@ the calling program already runs under, or else "default". --new makes an accoun
 /usr/local/bin/claude and the like are links to this file, so a plain "claude" gets an account too.
 
 What it knows about a tool is in tools/TOOL.json:
-    bin          the program; /opt/hm-tools/TOOL/current is the version "hm tools update" chose
+    bin          the program; /opt/hm-tools/TOOL/current is the version "hm update tools" chose
     cmd, acp     how to start it in a terminal, and for an editor (null: it cannot)
     env          variables it always gets
     account_env  the variable that names the account folder (null: the tool has no accounts)
@@ -85,6 +85,17 @@ def account_folder(tool, account, variable, new):
     return folder
 
 
+def note_use(tool, folder):
+    """Which accounts this project uses, for hm ls and the usage bar. Not worth a failure."""
+    used = os.path.join(os.environ.get("HM_STATE", HOME + "/.hm"), "used")
+    try:
+        os.makedirs(used, mode=0o700, exist_ok=True)
+        os.close(os.open(f"{used}/{tool}@{os.path.basename(folder)}", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+        os.utime(f"{used}/{tool}@{os.path.basename(folder)}", follow_symlinks=False)
+    except OSError:
+        pass
+
+
 def account_keys(folder):
     """API keys and endpoints that belong to the account. Errors name the file, never what is in it."""
     path = folder + "/.hm-env.json"
@@ -123,7 +134,7 @@ def environment(spec, folder):
 
 
 def hold_version(tool):
-    """The folder of the current version. The lock stays open in the tool, so that "hm tools update"
+    """The folder of the current version. The lock stays open in the tool, so that "hm update tools"
     does not delete this version while it runs."""
     for _ in range(5):   # an update may delete it between looking and locking
         folder = os.path.realpath(f"{TOOLS}/{tool}/current")
@@ -137,7 +148,7 @@ def hold_version(tool):
             time.sleep(0.1)
     if os.path.exists(folder + "/.lock"):
         return folder    # another project keeps it locked, which must not stop this one
-    die(f"{tool} is not installed yet. On the machine that runs hm: hm tools update {tool}", 127)
+    die(f"{tool} is not installed yet. On the machine that runs hm: hm update tools {tool}", 127)
 
 
 def main(argv):
@@ -152,6 +163,8 @@ def main(argv):
         die(f"{tool} has no accounts in hm: it uses the project's own login. Leave out @{account}.", 2)
     current, version = f"{TOOLS}/{tool}/current/", hold_version(tool) + "/"
     folder = account_folder(tool, account, spec["account_env"], new) if spec["account_env"] else None
+    if folder:
+        note_use(tool, folder)
     env = environment(spec, folder)
     status = spec.get("status") or []
     if args and re.fullmatch(r"[a-z][a-z-]*", args[0]):
@@ -162,7 +175,7 @@ def main(argv):
     try:
         os.execve(command[0], command + args, env)
     except OSError as e:
-        die(f"Cannot start {tool}: {e.strerror}. On the machine that runs hm: hm tools update {tool}", 127)
+        die(f"Cannot start {tool}: {e.strerror}. On the machine that runs hm: hm update tools {tool}", 127)
 
 
 if __name__ == "__main__":

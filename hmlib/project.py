@@ -1,13 +1,14 @@
 """Makes, starts, stops and removes a project's container."""
+import errno
 import fcntl
 import os
 import re
-import sys
+import socket
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 
-from . import config, docker, plan
+from . import config, docker, plan, ui
 from .errors import HmError
 
 APPARMOR_PROFILE = "/etc/apparmor.d/harness-manager"
@@ -40,28 +41,27 @@ done | sort -u
 """
 
 
-def clean(text):
-    """Text from a project or the network can hold codes that control a terminal. Only what can be printed stays."""
-    return "".join(c for c in text.expandtabs(4) if c == "\n" or c.isprintable())
+def find(name=None):
+    """The named project, or the one that the current folder belongs to."""
+    if name:
+        return config.load(name)
+    try:
+        p = config.find_here(os.getcwd())
+    except FileNotFoundError:   # the folder was deleted
+        p = None
+    if p is None:
+        raise HmError("This folder is not in a project. Name a project, see hm ls, or make one with: hm init")
+    return p
 
 
-def say(text):
-    """hm's own messages go to stderr: stdout belongs to the command that runs, or to an editor."""
-    print(clean(text), file=sys.stderr, flush=True)
-
-
-def confirm(lines, yes):
-    """Shows what will happen and asks, default No. Raises unless the answer is yes."""
-    for line in lines:
-        say(line)
-    if yes:
-        return True
-    if not sys.stdin.isatty():
-        raise HmError("There is no terminal to ask on, so nothing was changed. Add --yes to go on.")
-    print("Continue? [y/N]: ", end="", file=sys.stderr, flush=True)
-    if sys.stdin.readline().strip().lower() not in ("y", "yes"):
-        raise HmError("Nothing was changed.")
-    return True
+def workdir(p):
+    """The same folder as outside when that is inside the project. Never for an isolated
+    project: a folder on this machine with the same path has nothing to do with it."""
+    with suppress(FileNotFoundError):
+        here = os.path.realpath(os.getcwd())
+        if not p.isolated and config.inside(here, p.dir):
+            return here
+    return p.code_dir
 
 
 @contextmanager
@@ -72,8 +72,8 @@ def lock(p):
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            say(f"Waiting for another hm that is working on {p.name}")
-            fcntl.flock(f, fcntl.LOCK_EX)
+            with ui.busy(f"Waiting for another hm that is working on {p.name}"):
+                fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
 
@@ -104,28 +104,29 @@ def ensure_running(p):
 def _ensure(p):
     found = docker.inspect(p.container)
     if found and (found["Config"].get("Labels") or {}).get("hm.project") != p.name:
-        raise HmError(f"There is already a container called {p.container} that this hm did not make. "
-                      f"Rename or remove it, then run: hm start {p.name}")
+        raise HmError(f"hm cannot start {p.name}: Docker has something else under the name that it needs, which this hm did not make. "
+                      f"See it with docker ps -a, rename or remove it, then run: hm enter {p.name}")
     if not _running(found):
         _check_dir(p)
     if found is None:
         if docker.inspect(f"hm-{p.name}-home", "volume") and not _unfinished(p).exists():
-            say(f"The container of {p.name} is gone, so hm makes it again. Your code, home folder and logins are kept, "
-                "and the packages you had installed are installed again. Other changes to its system are lost.")
+            ui.note(f"Something removed {p.name} from Docker, so hm makes it again. Your code, home folder and logins are kept, "
+                    "and the packages you had installed are installed again. Other changes to its system are lost.")
         _make(p)
     if not _running(found):
         try:
-            docker.run(["start", p.container], quiet=True)
+            with ui.busy(f"Starting {p.name}"):
+                docker.run(["start", p.container], quiet=True)
         except HmError as e:
-            raise HmError(f"{e}\nIf that cannot be solved, run: docker rm {p.container}, then hm start {p.name}. "
-                          "That makes the container again and keeps the code, home folder, logins and Docker's data.") from None
+            raise HmError(f"{p.name} does not start. {e}\nIf that cannot be solved, run: docker rm {p.container}, and then: hm enter {p.name}\n"
+                          "That makes the project again and keeps its code, home folder, logins and Docker data.") from None
     if _unfinished(p).exists():
         _set_up(p)
     for port in p.ports:
         try:
             _open_port(p, port)
         except HmError as e:
-            say(f"Note: port {port} is not open. {e}")
+            ui.warn(f"Port {port} is not open. {e}")
 
 
 def _check_dir(p):
@@ -143,7 +144,7 @@ def _check_dir(p):
 def _make(p):
     info = docker.info()
     if not docker.remapped(info):
-        raise HmError("Docker does not separate root in a container from root on this machine yet, "
+        raise HmError("Docker does not separate root in a project from root on this machine yet, "
                       "so hm does not start projects. Run: hm setup")
     from . import tools
     tools.ensure_tools()
@@ -154,9 +155,10 @@ def _make(p):
     if not p.isolated:
         config.private_dir(host.accounts_dir)   # Docker would make it as root
     if os.getuid() and os.stat(host.guest_dir).st_uid == os.getuid():
-        say(f"WARNING: this hm does not run from its .deb package. Its scripts in {host.guest_dir} belong to you, so root in any "
-            "project, also in an isolated one, can change them, and they run in every project. Only use this to develop hm.")
-    say(f"Making the container for {p.name} from {p.image}")
+        ui.warn(f"WARNING: this hm does not run from its .deb package. Its scripts in {host.guest_dir} belong to you, so root in any "
+                "project, also in an isolated one, can change them, and they run in every project. Only use this to develop hm.")
+    _get_image(p.image)
+    ui.step(f"Making {p.name} from {p.image}")
     if docker.inspect(p.network, "network") is None:
         docker.run(plan.network_args(p), quiet=True)
     for args in plan.volume_args(p):            # does nothing for volumes that exist
@@ -165,8 +167,17 @@ def _make(p):
     # Docker starts containers by itself when the machine starts, without _check_dir().
     around = _around(p)
     if around:
-        say(f"Note: {p.name} is inside the folder of the project {around}. So it does not start by itself when this machine starts, only with hm.")
-    docker.run(plan.create_args(p, host, restart=not around))   # not quiet: shows the download of the image
+        ui.note(f"{p.name} is inside the folder of the project {around}. So it does not start by itself when this machine starts, only with hm.")
+    docker.run(plan.create_args(p, host, restart=not around), quiet=True)
+
+
+def _get_image(image):
+    if docker.try_run(["image", "inspect", image])[0] == 0:
+        return
+    with ui.busy(f"Downloading the base image {image}"):
+        code, text = docker.try_run(["pull", "-q", image])
+    if code != 0:
+        raise HmError(f"The base image {image} could not be downloaded. {docker.reason(text)}")
 
 
 def _around(p):
@@ -183,11 +194,12 @@ def this_host(info):
 
 
 def _set_up(p):
-    say(f"Setting up {p.name}. This takes a few minutes the first time.")
     env = {**plan.guest_env(p), "HM_PACKAGES": " ".join(dict.fromkeys([*p.packages, *_saved_packages(p)]))}
     args = plan.exec_args(p, ["/opt/hm/setup.sh"], tty=False, cwd="/", user="0", env=env, interactive=False)
-    if docker.call(args, stdin=docker.DEVNULL, stdout=sys.stderr) != 0:
-        raise HmError(f"{p.name} is not ready: its setup failed, see above. To try again, run: hm start {p.name}")
+    with ui.busy(f"Setting up {p.name}. This takes a few minutes the first time"), ui.lines() as said:
+        code = docker.call(args, stdin=docker.DEVNULL, stdout=said, stderr=said)
+    if code != 0:
+        raise HmError(f"{p.name} is not ready: its setup failed, see above. To try again, run: hm enter {p.name}")
     _unpack_moved(p)
     _unfinished(p).unlink(missing_ok=True)
 
@@ -218,15 +230,16 @@ def _unpack_moved(p):
     unpack = (f'cd /home/dev && mkdir -p .config && if [ -n "$(find .config -type f -size +0 -print -quit)" ] && [ ! -e {keep} ]; then '
               f'rm -rf {keep}.part && cp -a .config {keep}.part && mv {keep}.part {keep} && '
               f'echo "The Git logins and settings that {p.name} had until now are kept in it, in ~/{keep}"; fi && tar -xf - -C .config')
-    with open(tar, "rb") as f:
-        if docker.call(plan.exec_args(p, ["sh", "-c", unpack], tty=False, cwd="/"), stdin=f, stdout=sys.stderr) != 0:
-            raise HmError(f"Could not unpack the old Git logins from {tar}. To try again, run: hm start {p.name}")
+    with open(tar, "rb") as f, ui.lines() as said:
+        code = docker.call(plan.exec_args(p, ["sh", "-c", unpack], tty=False, cwd="/"), stdin=f, stdout=said, stderr=said)
+    if code != 0:
+        raise HmError(f"Could not unpack the old Git logins from {tar}. To try again, run: hm enter {p.name}")
     tar.unlink()
     # 0.2 did not do this for SSH addresses. It asks the servers, which may be down, and then it stays undone.
     docker.try_run(plan.exec_args(p, ["timeout", "30", "/opt/hm/git-login", "sync"], tty=False, cwd="/home/dev", interactive=False))
 
 
-# --- stopping and removing. The caller asks first, with confirm().
+# --- stopping and removing. The caller asks first, with ui.confirm().
 
 def _labelled(p, kind):
     name = "{{.Names}}" if kind == "container" else "{{.Name}}"
@@ -238,23 +251,17 @@ def stop(p):
     with lock(p):
         names = _labelled(p, "container")   # the ports too: they would accept connections that lead nowhere
         if names:
-            docker.run(["stop", "-t", STOP_SECONDS, *names], quiet=True)
-
-
-def restart(p):
-    with lock(p):
-        if docker.inspect(p.container):
-            _check_dir(p)
-            docker.run(["restart", "-t", STOP_SECONDS, p.container], quiet=True)
-        _ensure(p)
+            with ui.busy(f"Stopping {p.name}"):
+                docker.run(["stop", "-t", STOP_SECONDS, *names], quiet=True)
 
 
 def remove(p):
     """Removes everything hm made for the project. Never a folder of yours."""
     with lock(p):
         existing = {kind: _labelled(p, kind) for kind in ("container", "network", "volume")}
-        for args in plan.rm_plan(p, existing):
-            docker.run(args, quiet=True)
+        with ui.busy(f"Removing {p.name}"):
+            for args in plan.rm_plan(p, existing):
+                docker.run(args, quiet=True)
         config.delete(p.name)
         _unfinished(p).unlink(missing_ok=True)
         (config.paths().data_dir / "moving" / f"{p.name}.tar").unlink(missing_ok=True)
@@ -303,6 +310,30 @@ def memory_in_use(p):
     return int(float(m[1]) * 1024 ** " KMGT".index(m[2] or " ")) if m else None
 
 
+def check_free(port):
+    """Now, because Docker would only complain when everything else is made."""
+    address, outside, inside = config.port_parts(port)
+    for p in config.all_projects():
+        for other in p.ports:
+            its, number, _ = config.port_parts(other)
+            if number == outside and (its == address or "0.0.0.0" in (its, address)):
+                raise HmError(f"Port {outside} of this machine belongs to the project {p.name}. Use another one, such as {_other(outside)}:{inside}")
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # a closed connection does not count
+        try:
+            s.bind((address, outside))
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                raise HmError(f"Port {outside} of this machine is in use. Use another one, such as {_other(outside)}:{inside}") from None
+            if e.errno == errno.EADDRNOTAVAIL:
+                raise HmError(f"This machine does not have the address {address}.") from None
+            # Below 1024 only root may try. Docker can still open it.
+
+
+def _other(port):
+    return port + 1 if port < 65535 else port - 1
+
+
 def _machine_memory():
     """(memory, swap) in bytes."""
     with open("/proc/meminfo") as f:
@@ -318,7 +349,7 @@ def add_port(p, port):
         old = next((o for o in p.ports if config.port_parts(o)[2] == inside), None)
         if old is not None:
             raise HmError(f"Cannot open {port}: port {inside} of {p.name} is already open as {old}. "
-                          f"Close it first: hm port {p.name} rm {inside}")
+                          f"Close it first: hm set {p.name} port-={inside}")
         if _running(docker.inspect(p.container)):   # otherwise it opens when the project starts
             _open_port(p, port)
         p.ports.append(port)
@@ -332,10 +363,13 @@ def _open_port(p, port):
         return
     try:
         docker.run(["start", name] if found else plan.relay_args(p, port), quiet=True)
-    except HmError:
+    except HmError as e:
         if not found:
             docker.run(["rm", "-f", name], check=False, quiet=True)   # Docker leaves it behind
-        raise
+        outside, inside = config.port_parts(port)[1:]
+        if re.search("already allocated|already in use", str(e)):
+            raise HmError(f"Port {outside} of this machine is in use. Use another one, such as {_other(outside)}:{inside}") from None
+        raise HmError(f"Port {port} could not be opened. {e}") from None
 
 
 def remove_port(p, port):
@@ -345,7 +379,7 @@ def remove_port(p, port):
         _reload(p)
         old = [o for o in p.ports if config.port_parts(o)[2] == inside]
         if not old or (":" in str(port) and str(port) != str(old[0])):
-            raise HmError(f"Port {port} of {p.name} is not open. See: hm port {p.name}")
+            raise HmError(f"Port {port} of {p.name} is not open. See: hm set {p.name}")
         if docker.inspect(plan.relay_name(p, port)):
             docker.run(["rm", "-f", plan.relay_name(p, port)], quiet=True)
         p.ports.remove(old[0])

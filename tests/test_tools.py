@@ -137,7 +137,7 @@ class ToolsTest(HmTest):
         self.docker.on("run /opt/hm/update-tools.sh", code=1)
         out, err = self.quiet(tools.ensure_tools)
         self.assertEqual(out, "")
-        self.assertIn("hm tools update fj", err)
+        self.assertIn("hm update tools fj", err)
 
     def test_nothing_at_all_could_be_installed(self):
         self.docker.on("run --name", code=125)

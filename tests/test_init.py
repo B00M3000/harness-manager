@@ -50,7 +50,7 @@ class InitTest(HmTest):
                     self.docker.containers[args[0].container] = {"State": "running", "Labels": {}}
             return run
         # Other programs may use these ports where the tests run.
-        self.any_port = mock.patch.object(initcmd.socket, "socket", mock.MagicMock())
+        self.any_port = mock.patch.object(project.socket, "socket", mock.MagicMock())
         self.any_port.start()
         self.addCleanup(self.any_port.stop)
         for target, name in ((project, "create"), (gitauth, "auth"), (gitauth, "git_config")):
@@ -146,9 +146,9 @@ class InitTest(HmTest):
 
     def test_volumes_of_an_earlier_project(self):
         self.docker.volumes |= {"hm-was-home": {}, "hm-was-code": {}, "hm-app-home": {}}
-        with self.assertRaisesRegex(HmError, "left its Docker volumes"):   # untrusted code had that home folder
+        with self.assertRaisesRegex(HmError, "left its data behind"):   # untrusted code had that home folder
             self.init(self.folder("ws/was"), "--yes")
-        with self.assertRaisesRegex(HmError, "left its Docker volumes"):   # and this one has your Git login
+        with self.assertRaisesRegex(HmError, "left its data behind"):   # and this one has your Git login
             self.init("--isolated", "--name", "app", "--yes")
         self.init("--isolated", "--name", "was", "--yes")
         self.init(self.dir, "--yes")
@@ -211,7 +211,7 @@ class InitTest(HmTest):
         with self.assertRaisesRegex(HmError, "already a project 'app'"):
             self.init(self.dir + "2", "--yes", "--name", "app")
         self.docker.containers["hm-taken"] = {"State": "exited", "Labels": {}}
-        with self.assertRaisesRegex(HmError, "already a container called hm-taken"):
+        with self.assertRaisesRegex(HmError, "uses the name 'taken' already"):
             self.init(self.dir + "2", "--yes", "--name", "taken")
         self.assertEqual(self.steps, [])
 
@@ -292,11 +292,11 @@ class InitTest(HmTest):
     def test_says_how_to_finish(self):
         os.environ["HM_GIT_TOKEN"] = "tok"
         argv = (self.dir, "--yes", "--repo", "https://git.example.com/me/x", "--git-host", "gitea", "--git-url", "https://git.example.com", "--git-name", "A B's")
-        for step, done, left in (("create", "Done: settings.", ["hm start app", "hm enter app -- git config --global user.name 'A B'\"'\"'s'",
-                                                                    "hm auth app gitea https://git.example.com",
-                                                                    "hm enter app -- git clone https://git.example.com/me/x ."]),
-                                 ("auth", "Done: settings, container, user.name, user.email.", ["hm auth app gitea https://git.example.com",
-                                                                    "hm enter app -- git clone https://git.example.com/me/x ."])):
+        for step, done, left in (("create", "Done: settings.", ["hm run app -- true", "hm run app -- git config --global user.name 'A B'\"'\"'s'",
+                                                                    "hm git app gitea https://git.example.com",
+                                                                    "hm run app -- git clone https://git.example.com/me/x ."]),
+                                 ("auth", "Done: settings, project, user.name, user.email.", ["hm git app gitea https://git.example.com",
+                                                                    "hm run app -- git clone https://git.example.com/me/x ."])):
             with self.subTest(step):
                 self.fail = step
                 with self.assertRaises(HmError) as caught:
@@ -306,12 +306,12 @@ class InitTest(HmTest):
                 self.assertIn(done, text)
                 for command in left:
                     self.assertIn(f"  {command}\n", text)
-                self.assertEqual("hm start" in text, step == "create")
+                self.assertEqual("-- true" in text, step == "create")
                 self.assertNotIn("tok\n", text)
                 self.assertTrue(config.exists("app"))
                 config.delete("app")
                 self.docker.containers.clear()
         self.fail = None
         self.docker.on("exec git clone", code=128)
-        with self.assertRaisesRegex(HmError, r"could not be cloned(.|\n)*Git login\.(.|\n)*hm enter app -- git clone"):
+        with self.assertRaisesRegex(HmError, r"could not be cloned(.|\n)*Git login\.(.|\n)*hm run app -- git clone"):
             self.init(*argv)

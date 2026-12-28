@@ -30,6 +30,7 @@ never started. No test replaces it yet, see below.
 - `hm window` with the tmux of `node` and of Debian 12: chooser, splits, two devices, a lost
   connection, a restart, the usage bar with made-up numbers
 - All base images in the menu, and Debian 12
+- Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
 - The move from 0.1.0, 0.2.1 and 0.2.2, back with `hm update --undo`, and forward again
 
@@ -44,7 +45,8 @@ never started. No test replaces it yet, see below.
 - `hm window` from a phone, or over a bad connection
 - A reboot of the machine. CI restarts Docker and the project only
 - `hm setup` on Debian 13 with a running Docker. CI tests only the install there
-- Fedora as the host, with SELinux. Fedora is only tested as a base image
+- Fedora as the host, with SELinux. It is planned as the second supported system next to Ubuntu;
+  now it is only tested as a base image
 - arm64
 - Larger Docker upgrades while projects run
 
@@ -73,7 +75,7 @@ limits below, but not the others.
 - **No outbound firewall.** An agent can send anything it can read to any server, and reach services
   on the VM and your local network.
 - **The `docker` group equals root** on the VM, and `hm setup` adds you to it.
-- **Tools are not pinned**, so `hm tools update` trusts whatever is current.
+- **Tools are not pinned**, so `hm update tools` trusts whatever is current.
 
 ## Roadmap, in order
 

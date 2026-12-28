@@ -6,11 +6,11 @@ from the rest of your machine. The container is made once and kept: tools, ports
 memory change without a restart.
 
 [Quick start](docs/quickstart.md) | [Cheat sheet](docs/cheatsheet.md) |
-[Moving from 0.2](docs/migrating.md)
+[Editors](docs/editors.md) | [Moving from 0.2](docs/migrating.md)
 
 ## Install
 
-Needs Ubuntu 24.04 or newer, or Debian 13. Run `hm` as your normal user, not with sudo.
+Needs Ubuntu 24.04 or 26.04. Run `hm` as your normal user, not with sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
@@ -33,7 +33,7 @@ Use a machine or VM that is mainly for this, with one `hm` user.
 
 ```bash
 hm update          # hm itself
-hm tools update    # Claude Code, Qwen Code, Antigravity and the Git CLIs
+hm update tools    # Claude Code, Qwen Code, Antigravity and the Git CLIs
 ```
 
 `hm update` shows what is new and what it would change in your projects, and asks first.
@@ -63,12 +63,21 @@ the folder of another project, or a system folder such as `/tmp` itself.
 ```bash
 hm window app                 # terminal workspace that survives a lost connection
 hm run app claude@work        # one tool in this terminal
-hm enter app                  # a shell; or: hm enter app -- npm test
-hm ls                         # all projects
+hm run app -- npm test        # one command
+hm enter app                  # a shell
+hm ls                         # all projects; hm ls app shows one in full
 ```
 
-Inside a project folder you can leave out the name. `hm run` and `hm enter` start the
-project if needed, keep your subfolder, return the exit code, and work in scripts.
+Inside a project folder you can leave out the name. Every command that needs the project
+starts it. `hm run` keeps your subfolder, returns the exit code, and works in scripts.
+
+**Tab** completes commands, projects, tools, accounts and options in bash, zsh and fish. It
+works in a new terminal after the install. In bash it needs the package `bash-completion`,
+which most systems have.
+
+**In scripts**, results are on stdout and messages on stderr. There is no colour in a pipe, with
+`NO_COLOR` or with `TERM=dumb`. `hm ls --json` and `hm ls app --json` are for programs. Commands
+that stop or remove something need `--yes`.
 
 ### hm window
 
@@ -122,11 +131,11 @@ they will overwrite each other's edits.
 ### Git logins
 
 ```bash
-hm auth app                   # asks for the server, your commit name and the repository
-hm auth app github            # only log in
-hm auth app forgejo https://git.example.com --save work    # gitea works the same way
-hm auth other --use work
-hm auth app --repo https://github.com/me/app               # only the repository
+hm git app                    # asks for the server, your commit name and the repository
+hm git app github             # only log in
+hm git app forgejo https://git.example.com --save work     # gitea works the same way
+hm git other --use work
+hm git app --repo https://github.com/me/app                # only the repository
 ```
 
 This works at any time, not only in `hm init`. A repository is cloned into an empty project. If
@@ -142,16 +151,17 @@ login made inside with `gh`, `gt` or `fj` works for `git` as well. Agents can us
 - **Docker inside:** `docker` and `docker compose` work as usual, and services are on
   `localhost`. The project never gets your machine's Docker. Leave it out with
   `hm init --no-docker`.
-- **Ports:** `hm port app add 3000` opens a port on this machine only. Use
-  `0.0.0.0:3000:3000` for the network. It also reaches servers that listen on `localhost`.
-- **Memory:** `hm memory app 8g` caps the project and its Docker together. `none`, the
+- **Ports:** `hm set app port+=3000` opens a port on this machine only, and `port-=3000` closes it.
+  Use `port+=0.0.0.0:3000:3000` for the network. It also reaches servers that listen on `localhost`.
+- **Memory:** `hm set app memory=8g` caps the project and its Docker together. `memory=none`, the
   default, lets it use everything. If the project uses more than the new cap, `hm` asks first,
   because programs in it would be cut off.
 
 ### Stop and remove
 
-`hm stop`, `hm restart` and `hm rm` ask first. In scripts, add `--yes`. `hm rm` removes the
-container, home folder, Git logins and Docker data, and never your project folder.
+`hm stop` and `hm rm` ask first. In scripts, add `--yes`. A stopped project starts again when you
+use it. `hm rm` removes the project's home folder, Git logins and Docker data, and never your
+project folder.
 
 If the container itself disappears, for example through `docker system prune`, the next
 command makes it again with your code, home folder, logins and packages. Other changes to
@@ -176,9 +186,8 @@ internet and your local network, and can use every login you give it.
 
 ## Editors
 
-`hm acp app claude@work` speaks ACP (Agent Client Protocol) on stdin and stdout.
-[`zed-settings.json`](zed-settings.json) has entries for the Zed editor; replace `myproject`.
-Create an account with `hm run --new` and log in before you use it in an editor.
+Zed and other editors that speak ACP (Agent Client Protocol) can use the tools in a project. See
+[docs/editors.md](docs/editors.md).
 
 ## Moving from 0.2
 
@@ -208,13 +217,23 @@ disk space.
 What is different:
 
 - Each project is one container, and the first start sets it up again. There are no images
-  to build: `hm build` now does the same as `hm tools update`.
+  to build.
 - `docker compose` services are on `localhost`, not `docker:PORT`.
 - The two memory caps are added up into one.
 - `hm down` asks before it stops a project, and keeps the container. Scripts need `--yes`.
 - New accounts need `--new`, so a typing mistake does not make one.
 
-`hm up`, `down`, `build`, `accounts` and `config` still work.
+The commands of 0.2 still work, and tell you the new one when you type them:
+
+| 0.2 | Now |
+|---|---|
+| `hm up` | `hm window`, `hm run` or `hm enter`, which start the project |
+| `hm down` | `hm stop` |
+| `hm build` | `hm update tools` |
+| `hm auth` | `hm git` |
+| `hm accounts`, `hm config` | `hm account ls`, `hm ls app` |
+| `hm shell`, `hm enter app -- npm test` | `hm enter`, `hm run app -- npm test` |
+| `hm version` | `hm --version` |
 
 ## Limits
 
@@ -229,7 +248,7 @@ What is different:
   could run what it put there. For unattended agents, use git from `hm enter`.
 - `hm init` cannot use a base image without `apt` or `dnf`, such as Alpine.
 
-If something does not work, start with `hm doctor`. What has been tested, and what has not,
+If something does not work, start with `hm setup --check`. What has been tested, and what has not,
 is in [docs/status-and-roadmap.md](docs/status-and-roadmap.md).
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md).

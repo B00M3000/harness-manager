@@ -46,14 +46,14 @@ nest_cgroups() {
 start_docker() {
   local dir; dir="$(readlink -f "$tools/docker/current")"
   if [ ! -x "$dir/bin/dockerd" ]; then
-    say "Docker for projects is not installed yet. On the machine that runs hm: hm tools update docker"
+    say "Docker for projects is not installed yet. On the machine that runs hm: hm update tools docker"
     return 1
   fi
   # From the daemon that died just now, or from before an unclean stop. Its number can belong to
   # another process by now, and then dockerd would refuse to start.
   rm -f "$run/docker.pid"
   (
-    # The open lock keeps "hm tools update" from deleting this version while it runs.
+    # The open lock keeps "hm update tools" from deleting this version while it runs.
     exec 9< "$dir/.lock" && flock -s -n 9
     export container=docker PATH="$dir/bin:$PATH"              # "container" is for its AppArmor check
     # Its own range: with Docker's usual one, 172.17.0.1 would be this Docker and not the machine's, and

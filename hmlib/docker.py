@@ -3,6 +3,7 @@ import grp
 import json
 import os
 import pwd
+import re
 import shlex
 import subprocess
 import sys
@@ -25,6 +26,13 @@ def _text(data):
     return data if isinstance(data, str) else (data or b"").decode("utf-8", "replace")
 
 
+def reason(text):
+    """What Docker said, without its prefixes and its advice about the docker command."""
+    text = re.sub(r"(?m)^\s*(Run|See) 'docker .*$", "", text)
+    text = re.sub(r"(?m)^(docker: |Error response from daemon: |Error: )+", "", text)
+    return "\n".join(line.rstrip() for line in text.replace("[]", "").splitlines() if line.strip())
+
+
 def run(args, input=None, check=True, quiet=False):
     """Runs docker and returns what it printed. Its messages go to the terminal, or with
     quiet only into the error. Pass secrets as input: arguments are visible to everyone."""
@@ -33,8 +41,7 @@ def run(args, input=None, check=True, quiet=False):
     kw = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
     done = _call(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE if quiet else None, **kw)
     if check and done.returncode != 0:
-        why = _text(done.stderr).strip()
-        raise HmError(f"docker {args[0]} failed" + (f": {why}" if why else f" (exit code {done.returncode})."))
+        raise HmError(f"Something went wrong in Docker: {reason(_text(done.stderr)) or f'exit code {done.returncode}'}")
     return _text(done.stdout)
 
 
@@ -45,9 +52,9 @@ def try_run(args):
     return done.returncode, out if done.returncode == 0 else out + _text(done.stderr)
 
 
-def call(args, stdin=None, stdout=None):
-    """Runs docker on the terminal, or with open files as stdin and stdout. Returns the exit code."""
-    return _call(args, stdin=stdin, stdout=stdout).returncode
+def call(args, stdin=None, stdout=None, stderr=None):
+    """Runs docker on the terminal, or with open files in place of it. Returns the exit code."""
+    return _call(args, stdin=stdin, stdout=stdout, stderr=stderr).returncode
 
 
 def replace(args):
@@ -68,7 +75,7 @@ def inspect(name, kind="container"):
     if "no such" in out.lower() or "not found" in out.lower():
         return None
     info()   # says what to do when Docker cannot be reached at all
-    raise HmError(f"Cannot ask Docker about {name}: {out.replace('[]', '').strip()}")
+    raise HmError(f"Docker does not answer a question about {name}: {reason(out)}")
 
 
 def info():
@@ -76,7 +83,7 @@ def info():
     code, out = try_run(["info", "--format", "{{json .}}"])
     data = json.loads(out) if code == 0 and out.strip() else {}
     if not data or data.get("ServerErrors"):
-        raise HmError("Cannot reach Docker. Run hm setup. If that does not help, check that the Docker "
+        raise HmError("Cannot reach Docker. Run: hm setup\nIf that does not help, check that the Docker "
                       "service is running, or log out and back in.")
     return data
 

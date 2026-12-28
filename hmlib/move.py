@@ -10,7 +10,7 @@ import shutil
 import tarfile
 from dataclasses import dataclass, field
 
-from . import config, docker
+from . import config, docker, ui
 from .errors import HmError
 
 IMAGE = "debian:13-slim"          # only for tar and find
@@ -83,7 +83,7 @@ def convert(name, values):
         try:
             port = _port(word)
             if word.count(":") == 1:
-                notes.append(f"port {word} is open to your network, as in 0.2. To close it: hm port {name} rm {port.rpartition(':')[2]}")
+                notes.append(f"port {word} is open to your network, as in 0.2. To close it: hm set {name} port-={port.rpartition(':')[2]}")
             if port not in p.ports:
                 p.ports.append(port)
         except HmError as e:
@@ -250,7 +250,7 @@ def carry():
             if f.exists():
                 _set_aside(f)
     moved = [o.name for o in projects if o.project]
-    print(f"Carried over: {', '.join(moved) or 'no projects'}.")
+    ui.done(f"Carried over: {', '.join(moved) or 'no projects'}.")
     return moved
 
 

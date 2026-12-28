@@ -13,7 +13,7 @@
 set -euo pipefail
 # Not from GIT_CONFIG_GLOBAL: scripts often change that, and the logins must not move with it.
 conf="${HM_GIT_CONF:-/home/dev/.config}"   # only the tests set HM_GIT_CONF
-store="$conf/git/credentials"          # written by "hm auth"
+store="$conf/git/credentials"          # written by "hm git"
 tools="${HM_TOOLS:-/opt/hm-tools}"
 fj_keys="$conf/data/forgejo-cli/keys.json"
 note() { git config --file "$conf/git/hm-servers" "$@"; }   # what this script remembers per server
@@ -21,7 +21,7 @@ note() { git config --file "$conf/git/hm-servers" "$@"; }   # what this script r
 have() { [ -x "$tools/$1/current/$1" ]; }
 tool() {   # NAME args...   Same login whichever harness account is running.
   local name="$1"; shift
-  have "$name" || { echo "$name is not installed yet. On the machine that runs hm: hm tools update $name" >&2; return 127; }
+  have "$name" || { echo "$name is not installed yet. On the machine that runs hm: hm update tools $name" >&2; return 127; }
   # gh writes GH_PATH into Git's settings. Its own path has a version in it, which an update removes.
   $become env HOME="${conf%/.config}" GH_PATH="/usr/local/bin/gh" XDG_CONFIG_HOME="$conf" XDG_DATA_HOME="$conf/data" "$tools/$name/current/$name" "$@"
 }
@@ -42,13 +42,13 @@ get() {
   host="${host,,}"
   case "$protocol" in https) host="${host%:443}" ;; http) host="${host%:80}" ;; *) return 0 ;; esac
   [[ "$host" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]] || return 0
-  # A login made with "hm auth" wins. Git asks for it after this.
+  # A login made with "hm git" wins. Git asks for it after this.
   out="$(printf '%s\n' "$request" | git credential-store --file="$store" get)" || out=
   [ -z "$out" ] || return 0
 
   read -r type token <<<"$(fj_key "$host")" || true
   if [ -n "$token" ] && [ "$protocol" != "$(fj_scheme "$host")" ]; then
-    [ "$protocol" = https ] || echo "fj's login for $host is not used over plain http. If the server has no https, run this on the machine: hm auth ${HM_PROJECT:-$HOSTNAME} forgejo http://$host" >&2
+    [ "$protocol" = https ] || echo "fj's login for $host is not used over plain http. If the server has no https, run this on the machine: hm git ${HM_PROJECT:-$HOSTNAME} forgejo http://$host" >&2
   elif [ -n "$token" ]; then
     if [ "$type" = OAuth ]; then   # these expire; fj renews its own when it is used
       tool fj --host "$protocol://$host" whoami </dev/null >/dev/null 2>&1 || true
@@ -172,7 +172,7 @@ login() {   # github|gitea|forgejo URL, with the token on stdin
     out="$(printf '%s\n' "$token" | tool gt auth login --host "$url" --with-token --credential-store file --yes 2>&1)" \
       || printf 'Note: git works, but gt could not log in (it needs Gitea 28 or newer):\n%s\n' "$out" >&2
   elif ! have fj; then
-    echo "Note: git works, but the fj command is not installed. On the machine that runs hm: hm tools update fj" >&2
+    echo "Note: git works, but the fj command is not installed. On the machine that runs hm: hm update tools fj" >&2
   else
     tool fj auth logout "$rest" >/dev/null 2>&1 || true   # otherwise fj keeps the token it has
     out="$(printf '%s\n' "$token" | tool fj --host "$url" auth add-token 2>&1)" \

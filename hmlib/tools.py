@@ -1,16 +1,15 @@
-"""The tools that all projects share, in the Docker volume hm-tools: hm tools, hm tools update.
+"""The tools that all projects share, in the Docker volume hm-tools: hm update tools.
 
 Whoever can write to the volume decides what every project runs. Projects get it read-only, but
 root in a project can undo that. So everything in it belongs to a user that no project has: the
 VM's own "nobody". That takes --userns=host, which a project never gets; the short-lived containers
 here run as nobody, without any capability, and see nothing of yours."""
 import re
-import sys
 
-from . import config, docker
+from . import config, docker, ui
 from .errors import HmError
 
-NAMES = ("docker", "node", "claude", "qwen", "agy", "gh", "gt", "fj")
+NAMES = config.ALL_TOOLS
 VOLUME = "hm-tools"
 IMAGE = "node:24-bookworm"        # an older system on purpose: what is made here also runs on newer ones
 DOCKER_IMAGE = "docker:29-dind"
@@ -33,14 +32,10 @@ TAKE = f'[ "$(stat -c %u /opt/hm-tools)" = {NOBODY} ] || chown -R {NOBODY}:{NOBO
 INSTALLED = 'cd /opt/hm-tools; for t in "$@"; do echo "$t $(readlink "$t/current") $(readlink "$t/previous")"; done'
 
 
-def say(text):
-    print(text, file=sys.stderr, flush=True)
-
-
 def check_tool(name):
     """claude, or claude@2.1.350 for one version"""
     if not re.fullmatch(rf"({'|'.join(NAMES)})(@[A-Za-z0-9][A-Za-z0-9._+-]*)?", name):
-        raise HmError(f"Unknown tool '{name}'. hm updates: {', '.join(NAMES)}. For one version: hm tools update claude@2.1.350")
+        raise HmError(f"Unknown tool '{name}'. hm updates: {', '.join(NAMES)}. For one version: hm update tools claude@2.1.350")
     return name
 
 
@@ -63,9 +58,9 @@ def update(names=()):
     code = _container(IMAGE, "bash", "/opt/hm/update-tools.sh", *wanted, options=["-v", f"{guest}:/opt/hm:ro"])
     if code != 0:
         raise HmError("Not every tool was updated, see above. Those that were not still have the version they had.")
-    say("New sessions use these versions, in every project. Open sessions keep theirs until you close them.")
+    ui.done("New sessions use these versions, in every project. Open sessions keep theirs until you close them.")
     if any(n.partition("@")[0] == "docker" for n in wanted):
-        say("The Docker inside a project changes when that project restarts.")
+        ui.note("The Docker inside a project changes when that project stops and starts again.")
 
 
 def _claim():
@@ -77,16 +72,18 @@ def _claim():
 
 
 def _pull(image):
-    say(f"Getting the image {image}")
-    if docker.try_run(["pull", "-q", image])[0] != 0:
-        say(f"Could not check for a newer {image}. Going on with the one that is here, if there is one.")
+    with ui.busy(f"Downloading {image}, which hm works with"):
+        code = docker.try_run(["pull", "-q", image])[0]
+    if code != 0:
+        ui.warn(f"Could not check for a newer {image}. Going on with the one that is here, if there is one.")
 
 
 def _container(image, program, *args, options=(), user=NOBODY):
-    return docker.call(["run", "--rm", "--init", "--name", UPDATER, "--userns", "host", "--user", f"{user}:{user}",
-                        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "-e", "HOME=/tmp",
-                        "-v", f"{VOLUME}:/opt/hm-tools", *options, "--entrypoint", program, image, *args],
-                       stdin=docker.DEVNULL, stdout=sys.stderr)
+    with ui.busy("Updating the shared tools"), ui.lines() as said:
+        return docker.call(["run", "--rm", "--init", "--name", UPDATER, "--userns", "host", "--user", f"{user}:{user}",
+                            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "-e", "HOME=/tmp",
+                            "-v", f"{VOLUME}:/opt/hm-tools", *options, "--entrypoint", program, image, *args],
+                           stdin=docker.DEVNULL, stdout=said, stderr=said)
 
 
 def installed():
@@ -104,13 +101,10 @@ def installed():
 
 
 def versions():
-    """hm tools"""
+    """For hm --version --verbose"""
     found = installed()
-    print(f"{'TOOL':<8} {'VERSION':<34} PREVIOUS")
-    for name in NAMES:
-        now, before = (_nice(v) for v in found.get(name, ("not installed", "")))
-        print(f"{name:<8} {now:<34} {before}".rstrip())
-    say("Get the newest: hm tools update. Go back to an older one: hm tools update TOOL@VERSION")
+    ui.table(("TOOL", "VERSION", "PREVIOUS"), [[name, *(_nice(v) for v in found.get(name, ("not installed", "")))] for name in NAMES])
+    ui.note("Get the newest: hm update tools. Go back to an older one: hm update tools TOOL@VERSION")
 
 
 def _nice(version):
@@ -123,7 +117,7 @@ def ensure_tools():
     missing = [n for n in NAMES if n not in found]
     if not missing:
         return
-    say(f"Installing the shared tools: {', '.join(missing)}. This takes a few minutes the first time.")
+    ui.step(f"Installing the shared tools: {', '.join(missing)}. This takes a few minutes the first time.")
     try:
         update(missing)
     except HmError as e:
@@ -132,6 +126,6 @@ def ensure_tools():
         if not found:
             raise
         # One server that is down should not stop a project. The rest works without it.
-        say(f"Note: {e}")
+        ui.warn(str(e))
         if missing:
-            say(f"Still missing: {', '.join(missing)}. To add them later: hm tools update {' '.join(missing)}")
+            ui.warn(f"Still missing: {', '.join(missing)}. To add them later: hm update tools {' '.join(missing)}")

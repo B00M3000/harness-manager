@@ -164,7 +164,7 @@ They are in the project's home volume, below `/home/dev/.config`.
 - `gh` keeps the login for GitHub. Gitea and Forgejo use Git's `store`, so pushes work even if `gt` or
   `fj` cannot log in.
 - A login made with `gh`, `gt` or `fj` directly works for `git` too. `guest/git-login` is a
-  credential helper in the container's system Git config. It stays silent for a server that `hm auth`
+  credential helper in the container's system Git config. It stays silent for a server that `hm git`
   logged in to, reads `fj`'s key file (`fj` has no helper), and passes the question on to `gt` or
   `gh`, but only for servers they are logged in to. It answers for exactly one host and port.
   - `fj` does not store whether a login is for http or https, so `git-login` notes it when the
@@ -178,12 +178,12 @@ They are in the project's home volume, below `/home/dev/.config`.
   - `launch` starts `gh`, `gt` and `fj` through `git-login`, which does this after a login. Each
     server is done once, so what a user removes stays removed until the next login there.
     `~/.config/git/hm-servers` keeps these notes.
-- `hm auth` and `hm init` ask the same questions with the same code, `hmlib/gitcmd.py`. An existing
+- `hm git` and `hm init` ask the same questions with the same code, `hmlib/gitcmd.py`. An existing
   `origin` is changed only after asking, and `hm` never commits, fetches or pushes by itself.
 
 ## Ports
 
-Docker cannot add a port to an existing container. So `hm port` starts a small container that
+Docker cannot add a port to an existing container. So `hm set app port+=3000` starts a small container that
 listens on the host and forwards to `portd.py` in the project, which connects to
 `127.0.0.1:PORT`.
 
@@ -228,6 +228,26 @@ you look at.
 
 `hm acp` runs `docker exec -i`, so the editor talks to the harness on stdin and stdout. There is
 no extra port, server or login. A TTY would change the bytes and break the JSON.
+
+## The command line
+
+Twelve commands in four groups. What was a command and is only a detail of another one became an
+option or a word of it: `hm setup --check`, `hm update tools`, `hm set app port+=3000`.
+
+- **Users see projects.** No message names a container, volume or network, and no Docker message
+  appears in normal use. When something unexpected fails, Docker's own text comes after a sentence
+  from `hm`.
+- **A project starts when it is used,** so there is no command to start one.
+- `hmlib/ui.py` is the only file that prints. On a terminal it adds colour, signs and line breaks. In a
+  pipe, with `NO_COLOR` or with `TERM=dumb` it is the same text with nothing added. Below 60
+  columns a table becomes a list. A command in a message is never broken, because people copy it.
+- Results go to stdout, and questions and messages to stderr.
+- The commands of 0.2 are in `hmlib/old.py` until at least 1.0. They name the new command only when
+  stderr is a terminal, so scripts see no difference.
+- **Tab:** the shell files in `completion/` only ask `hm __complete LINE` and show its answer, so all
+  three shells know the same. `hmlib/complete.py` reads files and never asks Docker, because it has to
+  answer at once. So it does not know the accounts of an isolated project. It passes on only names
+  of plain characters.
 
 ## Settings
 

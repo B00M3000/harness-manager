@@ -23,7 +23,7 @@ class Story:
 
     def prepare(self):
         for patch in (mock.patch.object(project, "APPARMOR_PROFILE", "/"), mock.patch.object(cli.docker, "join_group"),
-                      mock.patch.object(os, "getuid", return_value=1000), mock.patch.object(initcmd.socket, "socket", mock.MagicMock())):
+                      mock.patch.object(os, "getuid", return_value=1000), mock.patch.object(project.socket, "socket", mock.MagicMock())):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(os.chdir, os.getcwd())
@@ -77,22 +77,22 @@ class Flow(Story, HmTest):
         self.assertIn("hm-app-port-3000", self.docker.containers)
 
         out, _ = self.hm("ls")
-        self.assertRegex(out, rf"app +running +3000 +{re.escape(str(self.dir))}")
+        self.assertRegex(out, rf"app +running +yes +{re.escape(str(self.dir))}")
         run = self.becomes("run", "app", "claude@work", "-p", "hi")
         self.assertEqual(self.inside(run), ["/opt/hm/launch", "claude@work", "-p", "hi"])
         os.chdir(self.dir)
         self.assertEqual(self.inside(self.becomes("acp", "qwen")), ["/opt/hm/launch", "--acp", "qwen"])
         self.assertNotIn("-t", self.becomes("acp", "qwen"))
-        self.assertEqual(self.inside(self.becomes("enter", "--", "make", "test")), ["make", "test"])
+        self.assertEqual(self.inside(self.becomes("run", "--", "make", "test")), ["make", "test"])
         os.chdir(self.home)
 
-        self.hm("port", "app", "add", "8080:80")
-        self.assertEqual(self.hm("port", "app")[0], "127.0.0.1:3000 -> 3000\n127.0.0.1:8080 -> 80\n")
-        self.hm("port", "app", "rm", "3000")
+        self.hm("set", "app", "port+=8080:80")
+        self.assertIn("127.0.0.1:3000 -> 3000, 127.0.0.1:8080 -> 80\n", self.hm("ls", "app")[0])
+        self.hm("set", "app", "port-=3000")
         self.assertEqual([c for c in self.docker.containers if "port" in c], ["hm-app-port-80"])
-        self.hm("memory", "app", "4g")
+        self.hm("set", "app", "memory=4g")
         self.assertIn(str(4 << 30), self.docker.find("update")[-1])
-        self.assertEqual(self.hm("memory", "app")[0], "4g\n")
+        self.assertEqual(json.loads(self.hm("ls", "app", "--json")[0])["memory"], "4g")
 
         self.assertIn("nothing was changed", self.hm("stop", "app", code=1)[1])
         self.assertEqual(self.docker.containers["hm-app"]["State"], "running")
@@ -108,7 +108,7 @@ class Flow(Story, HmTest):
         self.hm("rm", "app", "--yes")
         self.assertEqual((self.docker.containers, self.docker.networks, set(self.docker.volumes) - {"hm-tools"}), ({}, {}, set()))
         self.assertEqual((self.dir / "work.txt").read_text(), "mine")
-        self.assertIn("No projects yet", self.hm("ls")[0])
+        self.assertIn("No projects yet", self.hm("ls")[1])
 
     def test_the_token_stays_out_of_sight(self):
         self.init("--save", "work")
@@ -124,7 +124,7 @@ class Flow(Story, HmTest):
         self.window("app")
         config.private_dir(config.paths().data_dir / "moving").joinpath("app.tar").write_bytes(b"x")
         self.docker.containers.clear()
-        self.hm("start", "app")
+        self.becomes("enter", "app")
         started = {a for c in self.docker.calls if c[0] == "exec" for a in c if a.startswith("/opt/hm/")}
         started |= {a for c in self.docker.calls if "--entrypoint" in c for a in [c[c.index("--entrypoint") + 1]] if a.startswith("/opt/hm/")}
         self.assertLessEqual({"/opt/hm/setup.sh", "/opt/hm/launch", "/opt/hm/window", "/opt/hm/git-login", "/opt/hm/boot.sh"}, started)
@@ -158,7 +158,7 @@ class Flow(Story, HmTest):
         self.docker.networks.clear()
         self.docker.on("cat /home/dev/.hm/packages", out="ripgrep\nadded-later\n")
         volumes, at = dict(self.docker.volumes), len(self.docker.calls)
-        self.assertIn("no container", self.hm("ls")[0])
+        self.assertRegex(self.hm("ls")[0], "app +stopped")
         with self.assertRaises(Replaced):
             self.hm("run", "app", "claude")
         new = self.docker.calls[at:]
@@ -202,8 +202,8 @@ class Moved(Story, test_setup.FromOldToNew):
 
         out, _ = self.hm("ls")
         for name in ("app", "web", "plain"):
-            self.assertRegex(out, rf"{name} +no container")
-        self.assertIn("hm start app makes it", self.hm("doctor", code=self.doctor_code())[0])
+            self.assertRegex(out, rf"{name} +stopped")
+        self.assertIn("project app: its next start takes", self.hm("setup", "--check", code=self.check_code())[0])
         self.assertEqual(self.inside(self.becomes("run", "app", "claude@work")), ["/opt/hm/launch", "claude@work"])
         self.assertNotIn("is gone", self.said)
         self.assertFalse((self.data / "moving/app.tar").exists())
@@ -224,8 +224,8 @@ class Moved(Story, test_setup.FromOldToNew):
         self.assertIn("hm update", self.hm("ls", code=1)[1])
         self.hm("update", "--finish", "0.2.2", "--yes")
         self.assertIn("hm-app", self.docker.containers)
-        self.assertRegex(self.hm("ls")[0], "app +exited")
+        self.assertRegex(self.hm("ls")[0], "app +stopped")
 
-    def doctor_code(self):
+    def check_code(self):
         """The machine that runs the tests may not have /dev/net/tun."""
         return 0 if all(os.path.exists(d) for d in ("/dev/net/tun", "/dev/fuse")) else 1

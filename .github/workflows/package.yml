@@ -24,7 +24,7 @@ jobs:
         with: { fetch-depth: 0 }   # for the tags
       - name: Unit tests
         run: |
-          command -v tmux >/dev/null || sudo apt-get install -y -qq tmux >/dev/null   # some tests need it
+          sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh fish >/dev/null   # some tests need them
           python3 -m unittest discover -s tests -t .
       - name: Shell files
         run: |

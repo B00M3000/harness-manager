@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fills the shared tools volume. "hm tools update" runs this in a short-lived container that has nothing
+# Fills the shared tools volume. "hm update tools" runs this in a short-lived container that has nothing
 # else mounted; projects only ever get the volume read-only.
 #   update-tools.sh TOOL[@VERSION]...   install, check, then switch
 # Layout: TOOL/VERSION/, and the links TOOL/current and TOOL/previous. A version that is still
