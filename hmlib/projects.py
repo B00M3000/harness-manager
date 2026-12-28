@@ -1,6 +1,7 @@
 """hm ls, hm set, hm stop and hm rm."""
 import json
 import re
+import sys
 
 from . import config, docker, plan, project, ui
 from .errors import HmError
@@ -240,7 +241,7 @@ def rm(argv):
         lines = [f"This removes the isolated project {p.name} for good: ITS CODE, its accounts, {gone}.",
                  "The code exists only there. Push or copy out what you want to keep first."]
     else:
-        lines = [f"This removes {p.name}: {gone}.", f"Your code in {p.dir} and the shared accounts stay."]
+        lines = [f"This removes {p.name}: {gone}.", f"Your code in {ui.home(p.dir, sys.stderr)} and the shared accounts stay."]
     ui.confirm([*lines, *running_lines(p)], a.yes)
     project.remove(p)
     ui.done(f"{p.name} is removed.")

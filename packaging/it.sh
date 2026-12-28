@@ -78,7 +78,7 @@ install_hm() {
 }
 
 core() {
-  local P="$HOME/priv/ws/proj" b n; mkdir -p "$P"; chmod 750 "$HOME/priv"
+  local P="$HOME/priv/ws/proj" b n n2; mkdir -p "$P"; chmod 750 "$HOME/priv"
   sudo sysctl -q fs.inotify.max_user_instances=128
   install_hm
   # The package only raises it. A system file with a higher number wins, as on GitHub's Ubuntu 26.04.
@@ -171,7 +171,10 @@ C
   same "a server that listens only on 127.0.0.1" hi web 127.0.0.1:3000/index.html
   same "port given to hm init" hi web 127.0.0.1:3456/index.html
   check "open only on this machine" bash -c "docker port hm-proj-port-3000 | grep '127.0.0.1:3000\$'"
-  refuses "a port of this machine that is taken" "port 3000 of this machine is in use" hm set proj port+=3000:5000
+  refuses "a port that a project has" "belongs to the project proj" hm set proj port+=3000:5000
+  python3 -m http.server 3998 --bind 127.0.0.1 >/dev/null 2>&1 & n2=$!; retry 10 curl -fs 127.0.0.1:3998 >/dev/null
+  refuses "a port that another program has" "port 3998 of this machine is in use" hm set proj port+=3998:5000
+  kill "$n2"
   check "close a port" hm set proj port-=3456
   refuses "a removed port is closed" "connect|refused" curl -sS --max-time 5 127.0.0.1:3456
   cap() { root_in proj cat /sys/fs/cgroup/memory.max; }

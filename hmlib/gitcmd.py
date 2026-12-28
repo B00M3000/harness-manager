@@ -142,7 +142,7 @@ def shown(url):
 
 def set_repo(p, state, origin, repo, yes):
     """Asks if it has to, and returns the function that connects the folder to the repository."""
-    where = "Its code volume" if p.isolated else p.dir
+    where = "Its code folder" if p.isolated else p.dir
 
     def git(*args):
         if docker.call(plan.exec_args(p, ["git", *args], tty=False, cwd=p.code_dir, interactive=False), stdout=sys.stderr) != 0:

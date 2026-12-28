@@ -28,7 +28,8 @@ never started. No test replaces it yet, see below.
 - Git logins with real Gitea and Forgejo servers, for https and SSH addresses, also when `gt` or `fj`
   made the login. On GitHub only the login of `gh` and a clone
 - `hm window` with the tmux of `node` and of Debian 12: chooser, splits, two devices, a lost
-  connection, a restart, the usage bar with made-up numbers
+  connection, a restart, the usage bar with made-up numbers. The mouse (click, wheel, copying) with
+  the tmux of `node`, also inside another tmux
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
