@@ -21,7 +21,7 @@ sudo python3 -c '
 import json
 d=json.load(open("/tmp/daemon.before")); d["live-restore"]=True; d["userns-remap"]="hm-remap"; d.setdefault("features",{})["containerd-snapshotter"]=False
 json.dump(d,open("/etc/docker/daemon.json","w"))'
-sudo systemctl restart docker || { sudo journalctl -u docker --no-pager | tail -30; exit 1; }
+sudo systemctl reset-failed docker.service; sudo systemctl reset-failed docker.service; sudo systemctl restart docker || { sudo journalctl -u docker --no-pager | tail -30; exit 1; }
 trap finish EXIT
 docker create --name bin docker:29-dind >/dev/null; mkdir -p /tmp/bin; docker cp -q bin:/usr/local/bin/. /tmp/bin; docker cp -q bin:/usr/local/libexec/docker/cli-plugins /tmp/plugins
 docker network create $n >/dev/null
@@ -52,8 +52,8 @@ check "Postgres on localhost" as_dev bash -c 'exec 3<>/dev/tcp/localhost/5432 &&
 check "nested memory limit" as_dev bash -c 'docker run --rm --memory 64m busybox cat /sys/fs/cgroup/memory.max | grep -x 67108864'
 total=$(awk '/MemTotal/{printf "%d", $2*1024}' /proc/meminfo) swap=$(awk '/SwapTotal/{printf "%d", $2*1024}' /proc/meminfo)
 check "memory cap taken away live" bash -c "docker update --memory $total --memory-swap $((total+swap)) $n && docker exec $n cat /sys/fs/cgroup/memory.max"
-docker exec -d -u dev $n sh -c 'while :; do date +%s > /tmp/tick; sleep 1; done'; sudo systemctl restart docker; sleep 5
+docker exec -d -u dev $n sh -c 'while :; do date +%s > /tmp/tick; sleep 1; done'; sudo systemctl reset-failed docker.service; sudo systemctl restart docker; sleep 5
 check "agents survive a Docker restart" bash -c "[ \$((\$(date +%s) - \$(docker exec $n cat /tmp/tick))) -le 3 ]"
 check "Docker inside survives it too" as_dev docker compose exec -T db pg_isready -U postgres
-docker rm -f $n >/dev/null; sudo cp /tmp/daemon.before /etc/docker/daemon.json; sudo systemctl restart docker
+docker rm -f $n >/dev/null; sudo cp /tmp/daemon.before /etc/docker/daemon.json; sudo systemctl reset-failed docker.service; sudo systemctl restart docker
 check "undo brings the old volume back" bash -c "docker run --rm -v before:/v busybox cat /v/f | grep -x precious"
