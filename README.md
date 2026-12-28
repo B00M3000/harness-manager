@@ -13,9 +13,8 @@ curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/insta
 hm init        # asks a few questions, then builds and starts the project
 ```
 
-The installer checks the download, installs the `.deb` and runs `hm setup`. Log out
-and back in before `hm init` if it adds you to the `docker` group. To do it by
-hand, download the `.deb` from the releases page and `sudo apt install` it.
+The installer checks the download, installs the `.deb` and runs `hm setup`. To do
+it by hand, download the `.deb` from the releases page and `sudo apt install` it.
 
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
 to the `docker` group. That group is equivalent to root access on the machine.

@@ -5,6 +5,9 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-28
+
+- `hm` works right after the install. No `newgrp docker` or logging out.
 - GitHub logins work for `git` inside Antigravity too.
 - Plain `claude`, `qwen` or `agy` in `hm enter` uses the default account, so the
   login is kept after `hm down`.
