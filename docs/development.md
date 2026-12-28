@@ -5,11 +5,12 @@
 No Docker needed:
 
 ```bash
-for f in hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh
+for f in hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
+shellcheck -s bash -S error hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}
+python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models packaging/*.py
 packaging/docs-test.sh
 packaging/release-test.sh   # needs only git
-packaging/qwen-models-test.py # QWEN=FILE also tests with the real Qwen Code, FILE is its cli-entry.js
+packaging/qwen-models-test.py   # QWEN=FILE also tests with the real Qwen Code, FILE is its cli-entry.js
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3; ACPX=FILE skips the download
 packaging/build-deb.sh
@@ -21,7 +22,7 @@ shellcheck 0.9 reports known noise: SC1007 (`local x= y=`), SC2034 and SC2154
 (variables shared between `hm` and `init.sh`), SC2155, SC1091, SC2015, SC2016 and
 SC2086 (`$sudo` in `install.sh`). Look at any other code, or a new place for these.
 CI runs `docs-test.sh`, `release-test.sh`, `git-login-test.sh`, `acpx-test.sh` and
-`qwen-models-test.py`, but not `bash -n` and `shellcheck`, so run those yourself.
+`qwen-models-test.py`, but not the first three commands, so run those yourself.
 
 With Docker, `./hm` runs from the checkout; it finds its files beside itself. On
 Ubuntu, the sidecar also needs the AppArmor profile from the `.deb`, or use
@@ -36,7 +37,7 @@ docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash /repo/packaging/install-tes
 packaging/smoke-test.sh
 packaging/init-test.sh
 packaging/acpx-image-test.sh
-packaging/upgrade-test.sh 0.1.0   # installs that version first; needs the git tags
+packaging/upgrade-test.sh 0.2.4   # installs that version first; needs the git tags
 ```
 
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
@@ -58,8 +59,8 @@ publishes it.
 | `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` and `qwen-models` against stand-in servers; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; the `.deb` builds |
 | `package` | same, after `build` | The `.deb` installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; new models reach a running Qwen and an ACP session; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
-| `acpx` | same | The `acpx` command with a made-up agent. In the image, the three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container. A problem with Antigravity is only a warning |
-| `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container |
+| `acpx` | same | The `acpx` command with a made-up agent. In the image, the three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container; a Qwen worker gets new models with its own key. A problem with Antigravity is only a warning |
+| `upgrade` | same | A running project from 0.1.0, 0.2.2 and 0.2.4 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container; `acpx` and `qwen-models` are there after `hm build` and `hm up`. From 0.2.2 on, the upgrade is `hm update` |
 | `release` | `main`, if `VERSION` is new and every job above passed | If the commit is still the newest on `main`: publishes the release, then installs from it |
 
 Forks and other branches never publish.

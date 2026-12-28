@@ -15,7 +15,7 @@ if run /srv/bad; then echo "FAILED: damaged download accepted"; exit 1; fi
 if command -v hm; then echo "FAILED: damaged download installed"; exit 1; fi
 run /srv/ok
 docker compose version
-for f in acpx claude-worker acpx-completion.bash skills/hm-agents/SKILL.md; do   # the image needs them
+for f in complete.sh acpx claude-worker qwen-models acpx-completion.bash skills/hm-agents/SKILL.md; do   # hm or the image needs them
   [ -r "/usr/share/harness-manager/$f" ] || { echo "FAILED: $f is not in the package"; exit 1; }
 done
 id -nG dev | grep -qw docker

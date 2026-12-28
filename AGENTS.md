@@ -38,13 +38,13 @@ changing how containers, logins or Docker work.
 | `packaging/git-login-test.sh` | Tests `git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/acpx-test.sh` | Tests `acpx` with the real acpx and a made-up agent; needs no Docker |
 | `packaging/acpx-image-test.sh` | Builds the image, runs `acpx-directions.sh` in it, and restarts the container in between |
-| `packaging/acpx-directions.sh` | Runs in the container: every tool gives work to every other, each with its own key, and with and without `--approve-all` |
+| `packaging/acpx-directions.sh` | Runs in the container: every tool gives work to every other, each with its own key, with and without `--approve-all`, and new models for a Qwen worker |
 | `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/qwen-models-test.py` | Tests `qwen-models` with stand-in servers; `smoke-test.sh` runs it with the real Qwen Code too |
-| `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
+| `packaging/upgrade-test.sh` | Upgrades a running project from an older release, with `hm update` where that has it; checks nothing is lost |
 | `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |
 | `packaging/publish.sh` | Run by CI only: publishes the tested `.deb`, which makes the tag |
 | `packaging/release-test.sh` | Tests those two with throwaway repositories and a stand-in `gh` |
@@ -99,15 +99,17 @@ When you add something:
   `hm update --finish OLD` (after it). Keep both in every version, and test the
   upgrade with `packaging/upgrade-test.sh`.
 
-Keep the code plain Bash with short comments that say why.
+Keep the code plain Bash with short comments that say why. `acpx` and `qwen-models` are Python,
+with only its standard library.
 
 ## Check your work
 
 Without Docker, from the repo root:
 
 ```bash
-for f in hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh
+for f in hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
+shellcheck -s bash -S error hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}
+python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models packaging/*.py
 packaging/docs-test.sh
 packaging/release-test.sh
 packaging/qwen-models-test.py

@@ -41,6 +41,8 @@ The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-w
 With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
 `git show | acpx --approve-reads agy -s NAME -f -`.
 
+"acpx: command not found" means that the project was started before 0.2.5: see [upgrades](#upgrades).
+
 "Authentication required" means that nobody has logged in to that account yet: run
 `hm run app claude@work` once and log in. Ignore the hint about `auth`.
 
@@ -90,7 +92,7 @@ push, with `https://` and with SSH addresses.
 | See if there is a new version | `hm update --check` |
 | Upgrade `hm` | `hm update` |
 | Read how upgrades work | `hm update --help` |
-| Get newer tools in a project | `hm build app`, then `hm up app` |
+| Use what is new inside a project | `hm build` once, then `hm up app`. That ends agents running in it |
 | See the version | `hm version` |
 
 ## Setup and editors

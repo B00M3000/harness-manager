@@ -61,7 +61,10 @@ Added in 0.2.5, with the real tools and a made-up model instead of logins:
 
 New models for Qwen Code, with the real Qwen and a stand-in server instead of a login: a running Qwen
 shows a new model in `/model`, and a new ACP session has it. With `qwen-models` alone: several servers and
-keys, refused keys, redirects, bad and slow answers, changes to the file at the same time.
+keys, refused keys, redirects, bad and slow answers, changes to the file at the same time. A Qwen worker
+that `acpx` starts gets new models with its own key, also when the caller has another one.
+
+Running projects from 0.1.0, 0.2.2 and 0.2.4 are upgraded, the last two with `hm update`.
 
 ## Not verified
 

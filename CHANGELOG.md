@@ -13,10 +13,10 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   [cheat sheet](docs/cheatsheet.md#agents-that-work-together) for the commands.
 - **Qwen Code gets new models of your own server by itself.** Each time Qwen starts, also as
   a worker, `hm` asks the servers of that account for their models in the background, and adds
-  new ones with their context size. A running Qwen shows them when you open `/model` again. Models you set up yourself
-  stay as they are, and one that is gone from the server is removed only if `hm` added it and
-  your settings do not use it. A new model is left out if you already use its name for another
-  server and Qwen could then [mix them up](docs/design.md#new-models-for-qwen-code). To
+  new ones with their context size. A running Qwen shows them when you open `/model` again.
+  Models you set up yourself stay as they are, and one that is gone from the server is removed
+  only if `hm` added it and your settings do not use it. A new model is left out if you already
+  use its name for another server and Qwen could then [mix them up](docs/design.md#new-models-for-qwen-code). To
   turn it off for an account, see the [cheat sheet](docs/cheatsheet.md#setup-and-editors).
 - **Existing projects** get both after you run `hm build` once, and then `hm up PROJECT` once for
   each project. That restarts the project and ends agents that are running in it, so let

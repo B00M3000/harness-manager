@@ -17,7 +17,8 @@ H
 }
 finish_update() {
   echo "Your projects, code and logins need no changes for hm $version."
-  echo "To get newer tools inside them: hm build, then hm up PROJECT. That restarts the project."
+  echo "To use what is new inside them, run hm build once, then hm up PROJECT for each project."
+  echo "That restarts the project and ends agents running in it. Code and logins stay."
 }
 hm_update() {
   local repo=B00M3000/harness-manager yes='' check='' a new base notes reply sum_ok rc=0

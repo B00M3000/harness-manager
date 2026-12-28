@@ -40,8 +40,16 @@ is kept and what is not.
 Versions before 0.2.2 do not have it: run the install command once more instead.
 Projects, code and logins from 0.1.0 and later work as they are.
 
-To get newer tools inside a project, run `hm build`, then `hm up PROJECT`. That
-restarts the project. Logins, code and Docker images inside it are kept.
+`hm update` does not touch running projects. What is new inside a project, such as newer
+tools or `acpx`, comes with two more commands:
+
+```bash
+hm build            # once, for all projects
+hm up PROJECT       # once for each project
+```
+
+`hm up` then restarts the project and **ends agents that are running in it**. Logins,
+code and Docker images inside it are kept.
 
 ## Set up a project
 

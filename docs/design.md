@@ -17,7 +17,7 @@ host:  hm ── docker exec ──► hm-PROJECT          (dev user; harness, g
 
 project folder            mounted in both, at its host path
 hm-accounts               harness logins, shared by all projects
-hm-PROJECT_git-auth       Git identity and logins, one project
+hm-PROJECT_git-auth       Git identity and logins, conversations with workers, one project
 hm-PROJECT_docker-certs   TLS client certificates (read-only in the project container)
 hm-PROJECT_docker-data    images and containers built by agents
 ```
@@ -229,7 +229,7 @@ stdin and stdout.
 ## New models for Qwen Code
 
 Qwen Code asks a custom server for its models only during `/auth`. So `harness` starts
-`qwen-models` before each Qwen, also over ACP. It returns at once, and goes on in the background:
+`qwen-models` before each Qwen, also over ACP and for a worker of `acpx`. It returns at once, and goes on in the background:
 it asks `GET .../models`, never a model, and adds what is new to the account's
 `settings.json`. A running Qwen in a terminal reloads that file by itself; an open ACP session does
 not, but the next one has the new list.
