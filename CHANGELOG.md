@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-28
+
 - Claude Code, Qwen Code and Antigravity CLI in one container per project, with
   several named accounts per tool and ACP support.
 - `hm init` sets up a project: clone, base image, packages, Git login, commit
