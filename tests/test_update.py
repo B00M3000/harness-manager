@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from hmlib import config, setup, update
+from hmlib import config, old, setup, update
 from hmlib.errors import HmError
 from tests.fake import HmTest
 
@@ -326,6 +326,18 @@ class ProjectsTest(UpdateTest):
         self.assertEqual({c[0] for c in self.old_docker.calls}, {"ps"})
         self.assertEqual((self.docker.calls, self.ran), ([], []))
 
+    def test_a_newer_0_2_than_the_scripts_in_the_package(self):
+        """Its projects would silently go back to older commands."""
+        scripts = self.home / "v02"
+        scripts.mkdir()
+        (scripts / "VERSION").write_text("0.2.4\n")
+        with mock.patch.object(old, "V02", scripts / "hm"):
+            for have, good in (("0.2.2", True), ("0.2.4", True), ("0.2.5", False), ("0.2.10", False), ("0.3.0", True), ("0.3.1", True), ("odd", True)):
+                text, end = self.hm("--plan", have)
+                self.assertEqual(end == 0, good, (have, text, end))
+                self.assertEqual(self.hm("--finish", have)[1], 0)
+            self.assertIn("You have hm 0.2.5, and hm 0.3.0 brings the commands of 0.2.4", str(self.hm("--plan", "0.2.5")[1]))
+
     def test_a_project_goes_to_move(self):
         with mock.patch.object(update, "move") as move:
             move.move.return_value = move.undo.return_value = None
@@ -344,6 +356,6 @@ class GuideTest(unittest.TestCase):
     def test_guide(self):
         """What hm help migrate prints."""
         text = (Path(update.__file__).resolve().parent.parent / "docs/migrating.md").read_text(encoding="utf-8")
-        for words in ("hm setup --undo", "HM_INSTALL_VERSION=0.2.2", "v02/hm", "docker volume prune", "second clone", "hm ls"):
+        for words in ("hm setup --undo", "HM_INSTALL_VERSION=0.2.4", "v02/hm", "docker volume prune", "second clone", "hm ls"):
             self.assertIn(words, text)
         self.assertEqual([c for c in text if c != "\n" and not c.isprintable()], [])

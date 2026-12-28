@@ -14,7 +14,7 @@ packaging/git-login-test.sh     # needs jq
 packaging/release-test.sh       # releases, with a stand-in for GitHub
 ```
 
-On Debian or Ubuntu, `packaging/build-deb.sh` builds the package and
+On Ubuntu, `packaging/build-deb.sh` builds the package and
 `dpkg-deb -c dist/latest/harness-manager.deb` lists what is in it.
 
 The unit tests replace `docker.runner` with the fake in `tests/fake.py`. Tests that need tmux,
@@ -48,8 +48,8 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
 | `security` | How containers are made; root in a project against the VM, also from privileged nested containers that are shown to have started; one project against another; no project without user namespaces |
-| `side [ufw\|boot]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders |
-| `move [current]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times. The private Docker is broken once. Another old project is watched all the time, as in `side`. `current`: updates Docker first |
+| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the newest 0.2 instead |
+| `move [WORD...]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times, loses its terminal once, and gets Ctrl-C at the worst moments. Databases and a volume go along with the commands that `docs/migrating.md` has. The private Docker is broken once, and its network is removed once. Another old project is watched all the time, as in `side`. The words are the same; `current` also adds MySQL and MariaDB |
 
 Every check is recorded, none stops the others, and one failure fails the run. When you add one:
 
@@ -72,10 +72,10 @@ read-only except in `release`.
 | `unit` | The local checks; says whether `VERSION` is new; builds the `.deb` that the other jobs test and `release` publishes |
 | `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
 | `bases` | Every base image, two per job |
-| `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04, each also with `boot`, and with `ufw` on 24.04 |
-| `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, and with the newest Docker on 24.04 and 26.04 |
-| `install` | `install-test.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13 |
-| `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
+| `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04, each also with `current` and with `boot`, and with `ufw` on 24.04 |
+| `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, and with `current` on 24.04 and 26.04 |
+| `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04 |
+| `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.
 
@@ -107,6 +107,19 @@ options, saved settings, stored logins, or existing projects that users would ha
 publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
 a tag always means that the tests passed, and "latest", which `install.sh` and
 `hm update` read, always has its files.
+
+### Trial versions
+
+A trial version comes from the branch `trial`, while `main` and normal updates stay where they are. Run the same
+`packaging/release.sh` there. CI publishes it as a pre-release: "latest" does not change, so `hm update` and
+`install.sh` do not offer it. People get it with its number, as in `docs/migrating.md`. The next one gets a new number.
+
+- `main` can release lower numbers after it, for example 0.2.6 after the trial 0.3.0, but only with a `publish.sh` that leaves
+  trials out when it looks for the newest number. **So bring this `publish.sh` to `main` before the first trial.** The older one
+  says that 0.2.6 is older than what is released, and publishes nothing.
+- When the trial is good, merge `trial` into `main` and release a new number there. A trial does not turn into a normal release.
+
+### When something fails
 
 **If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 
@@ -155,7 +168,7 @@ and keep the added calls few.
   `systemctl reset-failed hm-docker` before every restart, in code and in tests.
 - **There are two Dockers.** `docker ps` shows the machine's, with the old projects. `hm`'s own is
   `docker -H unix:///run/hm-docker.sock ps`. `it.sh` sets `DOCKER_HOST` for its own commands; `hm` ignores that variable.
-- **The package needs the tag `v0.2.2`.** In a shallow clone, run `git fetch --tags` before `build-deb.sh`.
+- **The package needs the tag in `v02` of `build-deb.sh`.** In a shallow clone, run `git fetch --tags` before `build-deb.sh`.
 - **`iptables -F`, or `ufw` and `netfilter-persistent` when they load rules,** can remove the lines that lead to `HM-FORWARD`. New
   projects then have no internet. `hm setup --check` sees it, and `systemctl restart hm-docker` repairs it.
 - **A server in the tests** that keeps its files in a host folder needs `--userns=host` to find them

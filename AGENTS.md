@@ -66,7 +66,9 @@ Docker, with settings in `~/.config/harness-manager/NAME.env`.
 networks and `.env` files, or the machine's own Docker.** Reach that Docker only through `docker.old_try`, and
 only to look. `packaging/it.sh side` tests this. The one exception is `hmlib/move.py`: after a yes it may stop
 and start the two containers of that one project, with `docker.old_change`. It removes nothing, except
-the container of a private Docker that cannot start, which 0.2 then makes again. Volumes are never touched.
+the container of a private Docker that cannot start, which it makes again with the files of 0.2. Volumes are never touched.
+Once it began to stop something, no signal and no closed terminal may keep it from starting that again
+(`setup.finishing`, and `project.say`, which never fails).
 
 **The two sides of one project never run at once.** `projects/NAME.json` decides which one it is. Whatever starts
 one side first makes sure that the other one is stopped.
@@ -127,6 +129,8 @@ When you add something:
   settings files still load. Then add the option, question and summary line in `initcmd.py`.
 - **A tool:** add `guest/tools/TOOL.json`, its download in `guest/update-tools.sh`, and its
   name to `TOOLS` in `hmlib/config.py`.
+- **A new release of 0.2:** raise `v02` in `packaging/build-deb.sh` at once. The package has its scripts, for old
+  projects, and refuses to replace a newer 0.2. The `unit` job fails until then.
 - **A file:** put it in `hmlib/` or `guest/`. The `.deb` takes both folders whole. Scripts
   need their executable bit.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and `## Unreleased` in
@@ -168,8 +172,9 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 Pushes to `main` and pull requests run all CI jobs. To release: list changes under
 `## Unreleased`, then run `packaging/release.sh patch|minor|major`. It pushes a commit with the
 new number in `VERSION`, and CI publishes that commit and makes the tag if every job passes,
-the break-out tests in `security` included. Never make a `v*` tag by hand. So a new number in
-`VERSION` on `main` **is** a release: do that only when the maintainer asks.
+the break-out tests in `security` included. The branch `trial` works the same way, but what it publishes is a
+trial version, which `hm update` and the installer do not offer. Never make a `v*` tag by hand. So a new number in
+`VERSION` on `main` or `trial` **is** a release: do that only when the maintainer asks.
 
 ## Read more
 

@@ -25,21 +25,36 @@ You try 0.3 with a second clone. Then you move one project at a time, whenever y
 
 There is no deadline between these steps. Stop anywhere: what you have then keeps working.
 
-1. [ ] `hm setup`, then `hm setup --check` names no problem.
-2. [ ] A second clone works as `app-try`: each of your tools finishes a real task, also in your editor.
-3. [ ] In it, `git fetch`, a push to a branch, and `docker compose up` work.
-4. [ ] `hm window app-try` is as you left it after the connection dropped.
-5. [ ] Your old projects behaved normally for some days.
-6. [ ] One restart of the machine, when no agent works. Then both kinds are back. If `hm enter app -- docker ps`
-   fails, this repairs it: `hm down app`, then `hm up app`.
-7. [ ] The databases of `app` are exported, and the ends of the files are right.
-8. [ ] No agent works in `app`. Then `hm update app`.
-9. [ ] Signed in once more, databases imported, and `app` works.
-10. [ ] The next project, from step 7.
+1. [ ] The trial version is installed, and `hm version` says `0.3.0` or higher.
+2. [ ] `hm setup`, then `hm setup --check` names no problem.
+3. [ ] A second clone works as `app-try`: each of your tools finishes a real task, also in your editor.
+4. [ ] In it, `git fetch`, a push to a branch, and `docker compose up` work.
+5. [ ] `hm window app-try` is as you left it after the connection dropped.
+6. [ ] Your old projects behaved normally for some days.
+7. [ ] One restart of the machine, when no agent works. Then both kinds are back. If `hm enter app -- docker ps`
+   fails, this repairs it: `hm down app`, then `hm up app`. It ends everything in `app`, and programs that you
+   installed by hand in its container are gone. Code, databases and logins stay.
+8. [ ] No agent works in `app`. What writes to its databases is stopped, they are exported, and the ends of the files are right.
+9. [ ] Right after that: `hm update app`.
+10. [ ] Signed in once more, databases imported, the same number of rows on both sides, and `app` works.
+11. [ ] The next project, from step 8.
 
 Until all is well: do not run `docker volume prune -a`, see below.
 
-## 1. Set up
+## 1. Install the trial version and set up
+
+0.3 comes out as a trial version first. The normal installer and `hm update` do not offer it, so name its number:
+
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash
+    hm version
+
+It must say `0.3.0`. **Run `hm setup` only then:** the `hm setup` and `hm init` of 0.2 know nothing about the new setup.
+`hm update` does not find later trial versions either. For the next one, run the same command with its number, in both places.
+The [releases page](https://github.com/B00M3000/harness-manager/releases) lists them as pre-releases.
+
+The package also has the scripts of the newest 0.2, now 0.2.4, and they do the work for your old projects. If yours were
+made with an older one, `hm up` may say that the image is older. You can ignore that: `hm build` and `hm up` bring them up to
+date, and that makes their containers again. If you have a newer 0.2 than the package knows, it is not installed.
 
     hm setup
 
@@ -70,28 +85,50 @@ These are worth a look:
 
 Services in a project are now at `localhost`, for example `localhost:5432`. In 0.2 that was `docker:5432`.
 
+A container that runs as root, in the Docker of a new project, writes files into the project folder that are not yours.
+In 0.2 they were. `hm enter app-try -- sudo chown -R dev: FILE` makes them yours, and `user: "1000"` in the compose file avoids it.
+
+Ubuntu may restart `hm-docker` by itself after an update of Docker or its libraries. Agents go on, and the ports of
+new projects are closed for some seconds.
+
 ## 3. Export the databases
 
-They are in the private Docker of the old project, and **do not move**. This only reads them. Find the
-container, here `DB`, with `hm enter app -- docker ps`. Postgres:
+They are in the private Docker of the old project, and **do not move**. Do this right before the move: what is written to a
+database after its export stays in the old one. So stop what writes first, here `WEB` and `WORKER`, and leave
+the databases on:
 
-    hm enter app -- docker exec DB sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"' > ~/app-db.sql
-    tail -n 5 ~/app-db.sql
+    hm enter app -- docker compose ps
+    hm enter app -- docker compose stop WEB WORKER
+
+The files hold all your data. This makes new ones readable for you only, until you close the terminal:
+
+    umask 077
+
+Find the container, here `DB`, with `hm enter app -- docker ps`. The exports only read. Postgres:
+
+    hm enter app -- docker exec DB sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"' > ~/app-postgres.sql
+    tail -n 5 ~/app-postgres.sql
 
 MySQL:
 
     hm enter app -- docker exec DB sh -c \
-      'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --all-databases --single-transaction --routines --events' > ~/app-db.sql
-    tail -n 5 ~/app-db.sql
+      'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --all-databases --single-transaction --routines --events' > ~/app-mysql.sql
+    tail -n 5 ~/app-mysql.sql
 
 For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb-dump` instead.
 
 The end of the file must say `PostgreSQL database cluster dump complete` or `Dump completed`. If it does
-not, the copy is not complete. The file holds all your data, so keep it private.
+not, the copy is not complete. Also note how many rows a table or two have, to compare them later:
 
-Anything else in a volume, here `VOLUME`: stop what writes to it, copy it, and start that again:
+    hm enter app -- docker exec DB sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d DATABASE -c "select count(*) from TABLE"'
+
+Anything else in a volume, here `VOLUME`: stop what writes to it, and copy it:
 
     hm enter app -- docker run --rm -v VOLUME:/from:ro debian:13-slim tar -C /from -cf - . > ~/app-VOLUME.tar
+
+Do not start `WEB` and `WORKER` again. Go on with the move.
+
+These commands were tried with small databases of Postgres 17, MySQL 8 and MariaDB 11. The old databases stay in any case.
 
 ## 4. Move the project
 
@@ -118,11 +155,13 @@ project stops, and the new one starts in the same folder, with the same name and
 - Files that a container wrote into the project folder, such as `./pgdata`, belong to a user that the new
   side does not have. `hm` lists them. They stay, but the new project cannot open them. Use the export.
 - An old Antigravity conversation may not go on after the move. That was not tried with a real account.
-- Is something working in the project? With `--yes`, `hm` then refuses, unless you add `--stop-running`.
+- Is something working in the project? With `--yes`, `hm` then refuses, unless you add `--stop-running`. It downloads what
+  is missing before it stops anything, and asks again if something was started meanwhile.
+- The accounts of all old projects are copied, and need twice their size in your home folder for a moment. `hm` looks first.
 - A port that was open to your network stays so. With ufw on, allow it: `sudo ufw allow 3000/tcp`. In 0.2,
   Docker went around ufw.
 
-If a step fails, or you press Ctrl-C, the old project starts again as before. If `hm` itself was cut off, by a
+If a step fails, you press Ctrl-C, or your connection is lost, the old project starts again as before. If `hm` itself was cut off, by a
 power cut for example, run `hm update app` again: it finishes the rest. Or `hm up app`: then it stays old.
 
 Then sign in and look around:
@@ -130,18 +169,29 @@ Then sign in and look around:
     hm run app claude
     hm window app
 
-Start the database, and put the export into it. Postgres:
+Start **only** the database, here the service `db` of your compose file. If your app started too, it could make its own
+tables before the import, and then both get mixed:
 
-    hm enter app -- docker exec -i DB sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-db.sql
+    hm enter app -- docker compose up -d db
 
-It may say that a role or database already exists. That is normal. MySQL:
+When it accepts connections, put the export into it. Postgres:
 
-    hm enter app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-db.sql
+    hm enter app -- docker exec -i DB sh -c 'psql -q -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-postgres.sql
 
-For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb` instead. For a volume, start its container once so that
-the volume exists, stop it, and fill the volume:
+It may say that a **role** or a **database** already exists. That is normal. It is not normal if a **relation** already exists, or if
+it names a **duplicate key**: then the database was not empty. If nothing in the new project is worth keeping yet,
+`hm enter app -- docker compose down -v` deletes the new volumes, and you start this step again. MySQL:
 
-    hm enter app -- docker run --rm -i -v VOLUME:/to debian:13-slim tar -C /to -xf - < ~/app-VOLUME.tar
+    hm enter app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-mysql.sql
+
+For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb` instead. Users and passwords come along too: restart the database once.
+
+For a volume, start its container once so that the volume exists, and stop it. This empties the volume and fills it:
+
+    hm enter app -- docker run --rm -i -v VOLUME:/to debian:13-slim sh -c 'find /to -mindepth 1 -delete && tar -C /to -xf -' < ~/app-VOLUME.tar
+
+Then count the rows as before the move, and start the rest: `hm enter app -- docker compose up -d`. When all is well, delete
+the files: `rm ~/app-*.sql ~/app-*.tar`.
 
 To try all this first, do it with `app-try` in place of `app` in the commands that import.
 
@@ -157,7 +207,12 @@ Your code is the same folder, so changes to it stay.
 - After a second `hm update app`, conversations from the old setup come along again. Its settings, Git logins
   and databases do not: the new project goes on as you left it.
 - With an older Docker on Ubuntu, such as 28.0.4, the old private Docker does not start again after it was stopped.
-  `hm` sees that and makes its container again, which takes about half a minute. Databases, images and logins are in volumes and stay.
+  `hm` sees that and makes only that container again, which takes about half a minute. Databases, images and logins are in volumes and stay.
+
+- Files that a container of the new project wrote as root are not yours, so nothing in the old one can change them. `hm` names
+  them before it asks. Make them yours first: `hm enter app -- sudo chown -R dev: FILE`.
+- If the old containers do not start any more, for example after `docker network prune`: `hm down app`, then `hm up app`. That
+  makes them again. Databases, images and logins stay. Programs that you installed by hand in the container are lost.
 
 `hm` never runs both sides of a project at once. If you start the old one by hand, the new one does not start, and `hm` says what to do.
 
@@ -171,7 +226,8 @@ An editor keeps its settings, before and after a move: `hm acp app claude` finds
 
 **Do not run `docker volume prune -a`.** It has nothing to do with hm, but it deletes the volumes of every old
 project that has no container at that moment, for example after `hm down`: its databases and logins.
-`docker system prune` and `docker container prune` remove the stopped containers of projects that moved.
+`docker system prune`, `docker container prune` and `docker network prune` remove the stopped containers or the networks of
+projects that moved. You can still go back then, but not to programs that you installed by hand in the container.
 
 The old containers, images and volumes take disk space. A later version will be able to remove them, after
 showing you everything and asking.
@@ -187,9 +243,26 @@ What is only in a new project, such as a commit that was not pushed or a databas
 
 To have hm 0.2 again as well:
 
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.2 bash
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.4 bash
 
-This is refused while the new setup is on, because 0.2 does not have files that your new projects start with.
+Any other 0.2 works too, such as the one you had. This is refused while the new setup is on, because 0.2 does not have files
+that your new projects start with.
+
+### Remove everything of the trial
+
+**This deletes all new projects for good:** their databases, Git logins, conversations and accounts, the Git logins
+you saved with `--save`, and `from-0.2`. Your
+code stays in its folders, and so do your old projects. First push what you need, take the moved projects back, and run
+`hm setup --undo`. Then:
+
+    sudo rm -rf --one-file-system /var/lib/hm-docker /etc/hm
+    sudo userdel hm-remap
+    sudo sed -i '/^hm-remap:/d' /etc/subuid /etc/subgid
+    sudo rm -rf ~/.local/share/harness-manager ~/.config/harness-manager/projects
+
+Do not delete `~/.config/harness-manager` itself: the `.env` files in it are the settings of your old projects.
+
+To delete only the new copy of one project that you took back: `hm update app`, `hm rm app`, then `hm up app`.
 
 ## If something goes wrong
 

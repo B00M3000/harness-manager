@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by it.sh for "it.sh move [current]", after side-by-side.sh. A real project of hm 0.2 moves to the
+# Sourced by it.sh for "it.sh move [current] [newest]", after side-by-side.sh. A real project of hm 0.2 moves to the
 # new setup and back, with "hm update app" and "hm update --undo app", cut off on the way too. Meanwhile
 # another one, called old, keeps working, and everything of it is watched as in the section "side".
 APP="$HOME/ws/app" DATA="$HOME/.local/share/harness-manager"
@@ -7,6 +7,8 @@ in_app() { docker exec hm-app "$@"; }                    # the old one, whoever 
 row() { local i; for i in $(seq 60); do in_app docker exec db psql -U postgres -Atc 'select * from t' 2>/dev/null && return; sleep 1; done; return 1; }
 state() { docker inspect -f '{{.Id}} {{.State.Running}}' hm-app hm-app-docker | cut -c1-12,65- | xargs; }
 ids() { docker inspect -f '{{.Id}}' hm-app hm-app-docker | xargs; }
+running() { docker inspect -f '{{.State.Running}}' hm-app hm-app-docker | xargs; }
+sql() { local db="$1"; shift; hm enter app -- docker exec "$db" "$@"; }   # in whichever app there is
 new_state() { hd ps -a --filter 'name=^hm-app$' --format '{{.State}}' | grep -x running || echo stopped; }
 app_volumes() { docker volume ls -q | grep '^hm-app_' | sort | xargs; }
 marks='hm-app|-d 127\.0\.0\.1/32 .*--dport 3131 '   # what belongs to app in the lists of side-by-side.sh
@@ -26,8 +28,36 @@ others_untouched() {
   asked=$((asked + 1)); check "$1: the editor is still connected to the other project" still_connected
 }
 
+client() { echo "$1 -h 127.0.0.1 -uroot -px"; }
+as_mariadb='s/DB/mariadb/; s/MYSQL_ROOT/MARIADB_ROOT/; s/mysqldump/mariadb-dump/; s/ mysql / mariadb /; s/app-mysql/app-mariadb/'
+export_all() {   # with the commands of the guide
+  check "export Postgres" bash -c "$(declare -f guide); repo='$repo'; guide pg_dumpall s/DB/db/ | grep 'cluster dump complete'"
+  check "export a volume" guide /from:ro s/VOLUME/files/g
+  [ -n "$more_databases" ] || return
+  check "export MySQL" bash -c "$(declare -f guide); repo='$repo'; guide mysqldump s/DB/mysql/ | grep 'Dump completed'"
+  check "export MariaDB" bash -c "$(declare -f guide); repo='$repo'; guide mysqldump '$as_mariadb' | grep 'Dump completed'"
+}
+import_all() {
+  local n
+  for n in 1 2 3; do hm enter app -- docker run -d --name db -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=x postgres:17-alpine && break; done >/dev/null
+  retry 90 sql db psql -h 127.0.0.1 -U postgres -c 'select 1'
+  check "import Postgres" guide '-d postgres' s/DB/db/
+  same "its row is there" before sql db psql -U postgres -Atc 'select * from t'
+  hm enter app -- docker run --rm -v files:/f busybox touch /f/made-at-the-first-start
+  check "import a volume" guide :/to s/VOLUME/files/g
+  same "it has exactly what the old one had" file hm enter app -- docker run --rm -v files:/f busybox ls /f
+  [ -n "$more_databases" ] || return
+  for n in mysql:8 mariadb:11; do
+    hm enter app -- docker run -d --name "${n%:*}" -e MYSQL_ROOT_PASSWORD=x -e MARIADB_ROOT_PASSWORD=x "$n" >/dev/null
+    retry 120 sql "${n%:*}" sh -c "$(client "${n%:*}") -e 'select 1'"
+  done
+  check "import MySQL" guide "mysql -uroot'" s/DB/mysql/
+  check "import MariaDB" guide "mysql -uroot'" "$as_mariadb"
+  for n in mysql mariadb; do same "the row in $n" before sql $n sh -c "$(client $n) -N -e 'select * from d.t' 2>/dev/null"; done
+}
+
 old_app() {   # with something of everything that a move is about
-  local slug; slug="$(sed 's/[^A-Za-z0-9]/-/g' <<<"$APP")"
+  local slug n i; slug="$(sed 's/[^A-Za-z0-9]/-/g' <<<"$APP")"
   mkdir -p "$APP"; chmod 777 "$APP"; cp "$repo/packaging/side-by-side.py" "$APP/w.py"; echo code > "$APP/code.txt"
   check "the project that moves" hm init "$APP" --yes --name app --ports "3131 0.0.0.0:8125:8125" --git-name App --git-email app@example.com
   retry 60 in_app docker version
@@ -43,6 +73,13 @@ old_app() {   # with something of everything that a move is about
   for n in 1 2 3; do in_app docker run -d --name db --restart unless-stopped -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=x postgres:17-alpine && break; done >/dev/null
   retry 90 in_app docker exec db psql -h 127.0.0.1 -U postgres -c 'create table t (x text)'
   check "a database in its private Docker" in_app docker exec db psql -U postgres -c "insert into t values ('before')"
+  in_app docker run --rm -v files:/f busybox sh -c 'echo kept > /f/file'
+  if [ -n "$more_databases" ]; then
+    for n in mysql:8 mariadb:11; do
+      for i in 1 2 3; do in_app docker run -d --name "${n%:*}" -e MYSQL_ROOT_PASSWORD=x -e MARIADB_ROOT_PASSWORD=x "$n" && break; done >/dev/null
+      check "a database in ${n%:*}" retry 120 in_app docker exec "${n%:*}" sh -c "$(client "${n%:*}") -e 'create database d; create table d.t (x text); insert into d.t values (\"before\")'"
+    done
+  fi
   check "a file of another user in its folder" in_app docker run --rm -v "$APP:/w" busybox sh -c 'mkdir /w/pgdata && chown 70 /w/pgdata'
   # The other old project writes to the shared accounts all the time.
   docker exec -d hm-old sh -c 'while :; do echo "{\"line\": 1}" >> ~/.accounts/claude/default/projects/x/growing.jsonl; sleep 0.01; done'
@@ -83,10 +120,9 @@ cut_at() {   # TEXT: hm dies as soon as it says this. What it started goes on, a
 move_app() { local began=$SECONDS; hm update app --yes "$@" > "$t/moved" 2>&1; local rc=$?; cat "$t/moved"; echo "it took $((SECONDS - began)) seconds"; return $rc; }
 
 move() {
-  local n
+  local n variant more_databases=
   unset DOCKER_HOST
-  if [ "${1:-}" = current ]; then curl -fsSL https://get.docker.com | sudo sh > "$t/log" 2>&1 || tail -n 5 "$t/log"; retry 60 docker version; fi
-  note docker "$(docker version -f '{{.Server.Version}}'), kernel $(uname -r)"
+  choose "$@"; case " $* " in *" current "*) more_databases=1 ;; esac
   old_side; new_package; old_app
   watch_old; editor; sleep 5
   remember_net; volumes="$(app_volumes)"; app_ids="$(ids)"
@@ -117,6 +153,19 @@ move() {
   same "but it is still an old project" old side_of app
   check "hm up brings the old one back" hm up app
   same_containers "after the second cut"; old_app_works "after the second cut"
+  # Nobody runs hm after these three: it has to bring the old one back by itself.
+  check "the connection is lost while hm copies" bash -c "python3 '$repo/packaging/side-by-side.py' terminal hangup 'Copying settings' -- hm update app --yes --stop-running; [ \$? = 1 ]"
+  same "the old one runs again" "true true" running
+  same "and nothing is left to do" "" ls "$DATA/moving"
+  same_containers "after a lost connection"; old_app_works "after a lost connection"
+  py terminal ctrl-c "Stopping the old app" "Going back to the old app" -- hm update app --yes --stop-running > "$t/ctrl-c" 2>&1
+  check "Ctrl-C while the old one stops" grep "The old one runs again, as before" "$t/ctrl-c"
+  check "and again while hm goes back" grep "Please wait" "$t/ctrl-c"
+  same "the old one runs again" "true true" running
+  sleep 15; same "and goes on" "true true" running
+  same "nothing is left to do" "" ls "$DATA/moving"
+  same_containers "after Ctrl-C"; old_app_works "after Ctrl-C"; others_untouched "after Ctrl-C"
+  export_all
   cut_at "Setting up app"
 
   phase move
@@ -136,6 +185,12 @@ move() {
   same "the old accounts were only read" SIGN-IN docker exec hm-old sh -c 'grep -o SIGN-IN ~/.accounts/claude/default/.credentials.json'
   check "hm run app claude" bash -c "hm run app claude --version | grep '[0-9]'"
   check "ACP in it" acp app claude
+  import_all
+  check "a container in it writes a file as root" hm enter app -- docker run --rm -v "$APP:/w" busybox touch /w/by-root
+  check "that file is not yours" bash -c "stat -c %u '$APP/by-root'; [ \"\$(stat -c %u '$APP/by-root')\" -ge 1000000 ]"
+  refuses "hm update --undo names it" "made them: by-root" hm update --undo app
+  check "sudo chown in the project" hm enter app -- sudo chown dev: "$APP/by-root"
+  same "makes it yours" "$(id -u)" stat -c %u "$APP/by-root"
   check "moving it again changes nothing" hm update app --yes
   others_untouched "moved"
 
@@ -151,7 +206,7 @@ move() {
   phase back
   hm enter app -- sh -c 'echo changed > code.txt; echo keep > ~/marker'
   refuses "hm update --undo asks" "nothing was changed" hm update --undo app
-  check "hm update --undo app" hm update --undo app --yes
+  check "hm update --undo app, with a Ctrl-C while the old one starts" py terminal ctrl-c "Starting the old app" -- hm update --undo app --yes
   same_containers "back"
   old_app_works "back"
   same "changes to the code stay" changed cat "$APP/code.txt"
@@ -172,6 +227,15 @@ move() {
   check "and says so" grep "makes its container again" "$t/undone"
   check "really" [ "$(docker inspect -f '{{.Id}}' hm-app-docker)" != "$before" ]
   same_containers "repaired"; old_app_works "repaired"; others_untouched "repaired"
+
+  phase no-network
+  check "hm update app" move_app
+  check "something like docker network prune" docker network rm hm-app_default
+  refuses "hm update --undo says what helps" "hm down app, then hm up app. Its databases, images and logins stay" hm update --undo app --yes
+  refuses "hm up says it too" "hm down app, then hm up app" hm up app
+  same "and neither of them runs" "false false stopped" bash -c "$(declare -f running new_state hd); echo \"\$(running) \$(new_state)\""
+  check "hm down" hm down app; check "hm up" hm up app
+  remember_net; app_ids="$(ids)"; old_app_works "with a new network"; others_untouched "with a new network"
 
   phase rm
   check "hm update app" move_app
@@ -194,6 +258,15 @@ move() {
   echo "== the machine's Docker restarts, which ends old projects"
   sudo systemctl restart docker; retry 60 docker version
   new_app_works "after a restart of Docker"
+  echo "== hm's Docker is broken, and turned off like that"
+  sudo mkdir -p /run/systemd/system/hm-docker.service.d
+  printf '[Service]\nExecStartPre=/bin/false\n' | sudo tee /run/systemd/system/hm-docker.service.d/broken.conf >/dev/null
+  sudo systemctl daemon-reload; sudo systemctl stop hm-docker
+  check "hm setup --undo" bash -c "hm setup --undo --yes 2>&1 | grep 'hm update --undo app'"
+  check "the new one goes on" pgrep -f 'containerd-shim-runc-v2 -namespace hm '
+  refuses "so the old one does not start" "something in it still runs" hm update --undo app --yes
+  sudo rm -r /run/systemd/system/hm-docker.service.d
+  check "hm setup" hm setup --yes
   check "going back still works" hm update --undo app --yes
   old_app_works "after a restart of Docker"
   echo "== back to $old_tag"

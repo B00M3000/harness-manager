@@ -168,12 +168,18 @@ def old_section():
         table(rows, "")
 
 
+def state_of(p, states):
+    state = "unknown" if states is None else states.get(p.container, "no container")
+    # Someone went back to hm 0.2 for a while, or started it by hand. hm update --undo makes it an old project again.
+    return "old one runs" if state != "running" and p.extra.get("from") and old.running(p.name) else state
+
+
 def cmd_ls(args):
     projects = config.all_projects()
     states = container_states(projects)
     normal, isolated = [], []
     for p in projects:
-        row = (p.name, "unknown" if states is None else states.get(p.container, "no container"), " ".join(map(str, p.ports)) or "-",
+        row = (p.name, state_of(p, states), " ".join(map(str, p.ports)) or "-",
                "in a Docker volume" if p.isolated else p.dir)
         (isolated if p.isolated else normal).append(row)
     if not args.isolated:
@@ -237,7 +243,8 @@ def cmd_rm(args):
     say(f"{p.name} is removed.")
     if p.extra.get("from") and old.is_old(p.name):
         say(f"Its old copy from hm 0.2 is still there, with its own logins and databases, and is under Old setup in hm ls again. To start that one: hm up {p.name}. "
-            f"If its private Docker is unhealthy then: hm down {p.name}, and hm up {p.name} again.")
+            f"If its private Docker is unhealthy then: hm down {p.name}, and hm up {p.name} again. That removes programs that you installed by hand in it; "
+            "code, logins and databases stay.")
 
 
 def cmd_port(args):

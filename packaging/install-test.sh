@@ -36,7 +36,8 @@ says "Next: hm setup" "$out" "no next step after a first install"
 for d in hmlib guest; do diff -r -x __pycache__ "/repo/$d" "/usr/share/harness-manager/$d" || fail "$d is not complete in the package"; done
 [ -x /usr/share/harness-manager/guest/boot.sh ] || fail "guest/boot.sh cannot be run"
 [ -x /usr/share/harness-manager/hm-fw ] && [ -f /usr/lib/systemd/system/hm-docker.service ] || fail "no Docker service"
-[ "$(/usr/share/harness-manager/v02/hm version)" = 0.2.2 ] || fail "the scripts of hm 0.2 are not there"
+v02="$(sed -n 's/^v02=v//p' /repo/packaging/build-deb.sh)"
+[ "$(/usr/share/harness-manager/v02/hm version)" = "$v02" ] || fail "the scripts of hm 0.2 are not there"
 [ -f /usr/lib/sysctl.d/10-harness-manager.conf ] || fail "no settings for file watchers"
 out="$(dev 'hm help migrate')" && says "hm setup --undo" "$out" "no guide for moving"
 
@@ -123,6 +124,16 @@ says "hm setup --undo" "$out" "apt did not show how to go back"
 rm "$ready"
 run /srv/old >/dev/null || fail "0.2 after hm setup --undo"
 [ "$(hm version)" = 0.2.9 ] || fail "0.2 was not installed"
+# It is newer than the scripts of 0.2 in this package, so its projects would go back to older ones.
+if out="$(run /srv/new)"; then fail "replaced a newer 0.2"; fi
+says "hm 99.0.0 brings the commands of $v02" "$out" "no reason why a newer 0.2 is not replaced"
+if out="$(apt-get install -y /srv/new/harness-manager.deb 2>&1)"; then fail "apt replaced a newer 0.2"; fi
+says "a step back" "$out" "apt did not say why"
+[ "$(hm version)" = 0.2.9 ] || fail "the newer 0.2 is gone"
+repack /srv/older "$v02" "#!/bin/sh
+echo $v02"
+run /srv/older >/dev/null || fail "$v02 over 0.2.9"
+[ "$(hm version)" = "$v02" ] || fail "$v02 was not installed"
 
 echo "== projects of 0.2"
 dev 'mkdir -p ~/ws/old ~/.config/harness-manager && printf "PROJECT_DIR=%s\nHM_BASE_IMAGE=node:24-trixie\n" ~/ws/old > ~/.config/harness-manager/old.env'

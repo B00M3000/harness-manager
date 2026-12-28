@@ -46,7 +46,10 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
   nothing uses.
 - **Addresses** come from 10.213.0.0/16, or the next free range up to 10.254. The choice is in `/etc/hm/net` and stays,
   because existing networks have addresses from it.
-- **Old projects** keep the unchanged scripts of v0.2.2, in the folder `v02` of the package. `hmlib/old.py` looks
+- **Rules of yours in `DOCKER-USER`** do not count for new projects, because `HM-FORWARD` comes first there and ends with
+  "accept". Behind them, Docker's own rules would drop everything. `hm setup` says so when it finds any.
+- **Old projects** keep the unchanged scripts of 0.2, in the folder `v02` of the package. They are from the newest 0.2, and
+  the package refuses to replace a newer one, because its projects would go back to older commands. `hmlib/old.py` looks
   first whether a command is about one of them, and then becomes that script. It never needs `hm-docker`, so
   old projects also work before `hm setup` and while that service is down.
 - **Refused for now:** firewalld and Docker's nftables rules, which ignore `DOCKER-USER`, and Docker older
@@ -311,7 +314,7 @@ The `.deb` puts everything in `/usr/share/harness-manager`. It cannot install Do
 `postinst`, since apt holds its lock then, so `hm setup` does that. It raises the kernel's limit
 on file watchers, which all projects share, and never lowers it. The package brings `hm-docker.service`, which
 stays off until `hm setup`. An update never restarts it, and removing the package stops it and keeps its data.
-The build takes the scripts of 0.2 from the tag `v0.2.2`. `install.sh` checks a SHA-256
+The build takes the scripts of 0.2 from the tag in `v02` of `build-deb.sh`. `install.sh` checks a SHA-256
 file from the same release: that catches damaged downloads, not a compromised release.
 
 ## Docker group without a new login

@@ -118,7 +118,7 @@ class Machine(HmTest):
         for name in ("subuid", "subgid", "unit", "dockerd"):
             (self.etc / name).write_text(OTHERS if name.startswith("sub") else "")
         self.ran, self.user, self.accepts, self.starts, self.out = [], False, True, True, io.StringIO()
-        self.version, self.active, self.addresses, self.firewall = "28.0.4", set(), "", ""
+        self.version, self.active, self.addresses, self.firewall, self.rules = "28.0.4", set(), "", "", ""
         self.service(False)
         for target, name, value in (
                 (setup, "SUBUID", str(self.etc / "subuid")), (setup, "SUBGID", str(self.etc / "subgid")), (setup, "THEIRS", str(self.daemon)),
@@ -153,6 +153,9 @@ class Machine(HmTest):
             code = self.systemctl(*args[1:])
         elif args[0] == "ip":
             out = self.addresses if "addr" in args else ""
+        elif args[0] == "iptables":
+            self.assertEqual(args[1:], ["-S", "DOCKER-USER"])
+            out = "-N DOCKER-USER\n-A DOCKER-USER -j HM-FORWARD\n" + self.rules + "-A DOCKER-USER -j RETURN\n"
         elif args[0] == setup.FIREWALL:
             code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
         elif args[0] not in ("groupadd", "usermod", "curl", "journalctl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
@@ -247,7 +250,7 @@ class Setup(Machine):
                  "with nftables": lambda: self.old_docker.info.update(FirewallBackend={"Driver": "nftables"}),
                  "Docker 28 or newer.*27.5.1": lambda: setattr(self, "version", "27.5.1"),
                  "does not run from it": lambda: (self.etc / "unit").unlink(),
-                 "3.0 GB is free": lambda: setattr(disk, "free", lambda: 3 << 30)}
+                 "3.0 GB is free": lambda: setattr(disk, "free", lambda *_: 3 << 30)}
         for words, spoil in cases.items():
             with self.subTest(words), mock.patch.object(disk, "free", disk.free):
                 before = self.active.copy(), self.version, dict(self.old_docker.info)
@@ -306,6 +309,22 @@ class Setup(Machine):
             self.setup("--yes")
 
 
+    def test_the_password_of_a_proxy(self):
+        self.setup("--yes")
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o644)
+        self.daemon.write_text('{"proxies": {"http-proxy": "http://me:secret@proxy.example"}}')
+        self.daemon.chmod(0o644)
+        self.setup("--yes")
+        self.assertIn("secret", self.config.read_text())
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("secret", self.out.getvalue())
+
+    def test_firewall_rules_of_yours(self):
+        self.rules = "-A DOCKER-USER -d 192.168.0.0/16 -j DROP\n"
+        self.setup("--yes")
+        self.assertIn("Note: The firewall chain DOCKER-USER has 1 rules that are not hm's", self.out.getvalue())
+
+
 class InstallDocker(Machine):
     def test_missing_docker(self):
         (self.etc / "dockerd").unlink()
@@ -359,6 +378,26 @@ class Undo(Machine):
         self.setup("--yes")
         self.assertIn("hm-app", self.docker.containers)
 
+    def test_projects_that_moved(self):
+        self.setup("--undo", "--yes")
+        self.assertNotIn("came from hm 0.2", self.out.getvalue())
+        self.setup("--yes")
+        for name in ("one", "two"):
+            config.save(config.Project(name, self.folder(name), "node:24-trixie", extra={"from": "0.2"}))
+        with self.assertRaisesRegex(HmError, "nothing was changed"):
+            self.setup("--undo")
+        self.assertIn("on neither side then: one, two. To take them back first: hm update --undo one, hm update --undo two", self.out.getvalue())
+
+    def test_what_goes_on_without_docker(self):
+        """containerd's own process for a container. The tests' own Docker, if any, has another namespace."""
+        self.assertFalse(setup.still_running())
+        for namespace, found in (("moby", False), ("hm", True)):
+            process = subprocess.Popen(["/usr/bin/containerd-shim-runc-v2", "-c", "read x; :", "-namespace", namespace, "-id", "x"], executable="/bin/sh", stdin=subprocess.PIPE)
+            try:
+                self.assertEqual(setup.still_running(), found)
+            finally:
+                process.communicate(b"\n")
+
     def test_a_service_that_does_not_answer(self):
         self.service(False)
         self.starts = False
@@ -399,7 +438,7 @@ class Check(Machine):
         self.active.add("firewalld")
         self.assertIn("PROBLEM  firewalld", self.check(1))
         self.active.clear()
-        with mock.patch.object(disk, "free", lambda: 2 << 30):
+        with mock.patch.object(disk, "free", lambda *_: 2 << 30):
             self.assertIn("Only 2.0 GB", self.check(1))
         self.service(False)
         self.assertIn("PROBLEM  hm's own Docker service answers", self.check(1))

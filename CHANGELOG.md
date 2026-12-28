@@ -17,9 +17,10 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
 - The Docker on this machine does not change or restart. Nothing old is deleted.
 - A move does not bring databases or sign-ins along. Export databases first, and sign in once more. Going back
   with a project: `hm update --undo PROJECT`.
-- Going back altogether: `hm setup --undo`, then install 0.2.2 again. That is refused while the new setup is on.
-- Needs Python 3.12 (Ubuntu 24.04, Debian 13, or newer). New projects also need Docker 28 or newer, and
-  about 15 GB of free disk space. firewalld does not work with it yet.
+- Going back altogether: `hm setup --undo`, then install 0.2.4 again. That is refused while the new setup is on.
+- Your old projects get the commands of 0.2.4, also if you come from an older 0.2.
+- Needs Ubuntu 24.04 or 26.04. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
+  firewalld does not work with it yet, so a normal Fedora does not either.
 
 What works differently in new projects:
 
@@ -29,6 +30,7 @@ What works differently in new projects:
 - A new account needs `hm run --new`, so a typing mistake does not make one.
 - `hm init` makes no project in the folder of another one, or in a system folder such as `/tmp` itself.
 - One memory cap counts for a project and its Docker together.
+- Files that a container in the project writes as root are not yours. `sudo chown` inside the project changes that.
 
 ### New
 
@@ -53,7 +55,8 @@ What works differently in new projects:
   first.
 - `hm ls` shows projects of 0.2 as well, and one `hm` command works for both kinds.
 - `hm update PROJECT` moves one project of 0.2 to the new setup, with its Git logins, settings, API keys and
-  conversations. `hm update --undo PROJECT` takes it back. If either is cut off, run it again.
+  conversations. `hm update --undo PROJECT` takes it back. After Ctrl-C or a lost connection, the old project
+  starts again by itself.
 - `hm setup --undo` turns the new setup off and keeps its data. `hm setup --check` looks for problems.
 - `hm run` and `hm enter` work in scripts and return the exit code. Inside a project folder, the
   project's name can be left out.

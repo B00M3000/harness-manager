@@ -7,9 +7,9 @@ version="$(cat VERSION)"
 root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 share="$root/usr/share/harness-manager"
-# The unchanged scripts of hm 0.2, for the projects made with it. From this tag and no other: a newer
-# one would have to pass the side-by-side test first.
-v02=v0.2.2
+# The unchanged scripts of hm 0.2, for the projects made with it. Always the newest 0.2 that is released: whoever
+# has a newer one than this cannot install the package. After a change, "it.sh side" and "it.sh move" have to pass.
+v02=v0.2.4
 git rev-parse -q --verify "refs/tags/$v02^{commit}" >/dev/null \
   || { echo "The tag $v02 is missing, and the package contains its scripts. Get it with: git fetch origin tag $v02" >&2; exit 1; }
 
@@ -60,6 +60,14 @@ Description: Run coding harnesses in one container per project
  project, with several accounts per tool, Docker inside, windows that survive a
  dropped connection, and ACP support for editors.
 EOT
+cat > "$root/DEBIAN/preinst" <<EOT
+#!/bin/sh
+set -e
+if [ "\$1" = upgrade ] && dpkg --compare-versions "\$2" lt 0.3.0 && dpkg --compare-versions "\$2" gt ${v02#v}; then
+  echo "harness-manager: you have hm \$2, and this package brings the commands of ${v02#v} for your old projects. That would be a step back for them. Wait for a newer hm 0.3." >&2
+  exit 1
+fi
+EOT
 cat > "$root/DEBIAN/postinst" <<'EOT'
 #!/bin/sh
 set -e
@@ -107,7 +115,7 @@ cat > "$root/DEBIAN/postrm" <<'EOT'
 set -e
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
 EOT
-chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm" "$root/DEBIAN/postrm"
+chmod 755 "$root"/DEBIAN/{preinst,postinst,prerm,postrm}
 
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$root" "dist/harness-manager_${version}_all.deb"

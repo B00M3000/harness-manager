@@ -16,13 +16,14 @@ from .errors import HmError
 SOCKET = "/run/hm-docker.sock"
 HM = ("docker", "-H", f"unix://{SOCKET}")   # -H wins over DOCKER_HOST and DOCKER_CONTEXT
 DEVNULL = subprocess.DEVNULL
+apart = False   # True: a Ctrl-C or a closed terminal does not reach the docker command. setup.finishing() sets it
 runner = subprocess.run
 execvp = os.execvp
 
 
 def _call(args, command=HM, **kw):
     try:
-        return runner([*command, *args], **kw)
+        return runner([*command, *args], **({"start_new_session": True} if apart else {}), **kw)
     except FileNotFoundError:
         raise HmError("Docker is not installed. Run: hm setup") from None
 
@@ -64,13 +65,13 @@ def old_try(args):
     return try_run(args, ("docker",))
 
 
-def old_change(args, stdout=None):
-    """The same, for what changes something there: start and stop, and rm of a private Docker's container that cannot start. ONLY move.py may use this, for the one project that you said
-    yes to. stdout: an open file for the output."""
-    if stdout is None:
-        return try_run(args, ("docker",))
-    done = _call(args, ("docker",), stdin=DEVNULL, stdout=stdout, stderr=subprocess.PIPE)
-    return done.returncode, _text(done.stderr)
+def old_change(args, stdout=None, env=None):
+    """The same, for what changes something there: start and stop, and making the container of a private Docker again
+    that cannot start. ONLY move.py may use this, for the one project that you said yes to. stdout: an open file for
+    the output. env: more variables."""
+    kw = {"env": {**os.environ, **env}} if env else {}
+    done = _call(args, ("docker",), stdin=DEVNULL, stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    return done.returncode, ("" if stdout else _text(done.stdout)) + _text(done.stderr)
 
 
 def call(args, stdin=None, stdout=None):

@@ -131,11 +131,11 @@ def _read(path):
         return _sh("sudo", "cat", path)[0]
 
 
-def _put(path, text, check=(), like=None):
+def _put(path, text, check=()):
     """Replaces a system file in one step, so a crash never leaves half of /etc/subuid. It stays as
-    private as it was, or as the file it is a copy of."""
-    path, like = os.path.realpath(path), like or path
-    mode = f"{os.stat(like).st_mode & 0o777:o}" if os.path.exists(like) else "644"
+    private as it was. The address of a proxy can hold a password, so only root reads that."""
+    path = os.path.realpath(path)
+    mode = "600" if '"proxies"' in text else f"{os.stat(path).st_mode & 0o777:o}" if os.path.exists(path) else "644"
     new = path + ".hm-new"
     _sh("sudo", "mkdir", "-p", os.path.dirname(path))
     _sh("sudo", "sh", "-c", 'umask 077; cat > "$1"', "sh", new, input=text)
@@ -199,6 +199,34 @@ def hangups():
             signal.signal(s, handler)
 
 
+@contextlib.contextmanager
+def finishing(what):
+    """Around steps that only make sense as a whole. Ctrl-C, also a second one, and a lost connection stop neither hm
+    nor the commands it runs then. They only say what hm is doing. For the main thread, inside of hangups()."""
+    def wait(number, frame):
+        with contextlib.suppress(OSError):
+            os.write(2, f"\n{what}\n".encode())   # print could be in the middle of something
+    signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+    before, apart, docker.apart = {s: signal.signal(s, wait) for s in signals}, docker.apart, True
+    try:
+        yield
+    finally:
+        docker.apart = apart
+        for s, handler in before.items():
+            signal.signal(s, handler)
+
+
+def still_running():
+    """True when something in hm's Docker goes on although that does not answer. containerd has one process for every
+    container, and its arguments name hm's namespace."""
+    for file in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):
+            words = file.read_bytes().split(b"\0")
+            if words[0].endswith(b"containerd-shim-runc-v2") and (b"-namespace", b"hm") in zip(words, words[1:]):
+                return True
+    return False
+
+
 # --- hm setup
 
 def setup(argv):
@@ -226,6 +254,8 @@ def setup(argv):
     if lines:
         project.confirm(lines, args.yes)
         change()
+        for line in _your_rules():
+            print(f"Note: {line}")
     waiting = old.names()
     if waiting:
         print(f"Your projects of hm 0.2 go on as before: {', '.join(waiting)}.\n"
@@ -291,6 +321,13 @@ def _firewall_problem():
         if code == 0 and "nftables" in ((json.loads(out).get("FirewallBackend") or {}).get("Driver") or ""):
             return "This machine's Docker writes its firewall rules with nftables. hm's rules do not work beside those."
     return ""
+
+
+def _your_rules():
+    """hm's rules come first in DOCKER-USER and let new projects out, so rules of yours there do not count for them."""
+    said, code = _sh("sudo", "iptables", "-S", "DOCKER-USER", check=False)
+    own = [line for line in said.splitlines() if line.startswith("-A ") and line not in ("-A DOCKER-USER -j HM-FORWARD", "-A DOCKER-USER -j RETURN")]
+    return [f"The firewall chain DOCKER-USER has {len(own)} rules that are not hm's. They count for your other containers, but not for hm's new projects."] if code == 0 and own else []
 
 
 def _installed_docker():
@@ -389,7 +426,7 @@ def change():
     try:
         for path, now, wanted in _files():   # again, because useradd can write to these files
             if now != wanted:
-                _put(path, wanted, *((("sudo", DOCKERD, "--validate", "--config-file"), THEIRS) if path == CONFIG else ()))
+                _put(path, wanted, ("sudo", DOCKERD, "--validate", "--config-file") if path == CONFIG else ())
         if _start("start" if first else "restart"):
             return
         print(_sh("sudo", "journalctl", "-u", SERVICE, "-n", "15", "--no-pager", "-o", "cat", check=False)[0], file=sys.stderr)
@@ -428,11 +465,14 @@ def undo(yes):
         _sh("sudo", "timeout", str(WAIT), "systemctl", "start", SERVICE, check=False)   # what runs in it can only be stopped through it
     answers = bool(_answers())
     running = [p.name for p in config.all_projects() if answers and project.is_running(p)]
+    moved = [p.name for p in config.all_projects() if p.extra.get("from")]
     project.confirm([
         "This turns hm's own Docker service off, and takes its firewall rules away.",
         f"Your new projects stop, with everything that runs in them: {', '.join(running)}" if running else
         "None of your new projects is running." if answers else
         "hm's Docker does not answer. What still runs in your new projects goes on until this machine restarts.",
+        *([f"These came from hm 0.2, and are on neither side then: {', '.join(moved)}. To take them back first: "
+           + ", ".join(f"hm update --undo {name}" for name in moved)] if moved else []),
         f"Their code, logins and data stay, in {disk.DATA}. To use them again: hm setup",
         "The Docker that this machine has, and your projects of hm 0.2, stay as they are."], yes)
     if answers:
@@ -442,7 +482,7 @@ def undo(yes):
     _off()
     _sh("sudo", "rm", "-f", CONFIG)   # the network range stays in its file: the projects have addresses from it
     print("hm's Docker service is off. To turn it on again: hm setup\n"
-          "To go back to hm 0.2, run the installer with HM_INSTALL_VERSION=0.2.2, see: hm help migrate")
+          f"To go back to hm 0.2, run the installer with HM_INSTALL_VERSION={old.scripts() or '0.2.X'}, see: hm help migrate")
 
 
 # --- hm setup --check
@@ -472,6 +512,8 @@ def check():
         said, code = _sh("sudo", FIREWALL, "check", check=False)
         for line in said.splitlines() or ["hm's rules" if code == 0 else "hm could not look at it"]:
             item(code == 0, f"firewall: {line}", restart)
+        for line in _your_rules():
+            print(f"note     {line}")
     net, trouble = _saved_net(), _firewall_problem() if _systemd() else ""
     if trouble:
         item(False, trouble, "projects may have no network")

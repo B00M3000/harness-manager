@@ -2,7 +2,7 @@
 # Tests the packaged hm on real Docker. Use a throwaway machine: it adds hm's Docker
 # service, and makes and removes projects. Build the package first.
 #   packaging/it.sh core|isolated|git|security
-#   packaging/it.sh window [BASE] | bases BASE... | side [ufw|boot] | move [current]
+#   packaging/it.sh window [BASE] | bases BASE... | side [WORD...] | move [WORD...]
 # Every check is recorded and none stops the others. One failure fails the run.
 set -uo pipefail
 cd "$(dirname "$0")/.."

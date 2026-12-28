@@ -178,7 +178,7 @@ class HmTest(unittest.TestCase):
                       mock.patch.object(sys, "stdin", io.StringIO()),
                       mock.patch.object(sys, "stdout", self.out),
                       mock.patch.object(sys, "stderr", self.err),
-                      mock.patch.object(disk, "free", lambda: 100 << 30),
+                      mock.patch.object(disk, "free", lambda *_: 100 << 30),
                       mock.patch.object(docker, "runner", self.docker.runner),
                       mock.patch.object(docker, "execvp", self.docker.execvp)):
             patch.start()

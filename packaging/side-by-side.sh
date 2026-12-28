@@ -1,14 +1,33 @@
 #!/usr/bin/env bash
-# Sourced by it.sh for "it.sh side [ufw|boot]", so it uses its functions. THE FIRST RULE of hm 0.3:
+# Sourced by it.sh for "it.sh side [current] [newest] [ufw|boot]", so it uses its functions. THE FIRST RULE of hm 0.3:
 # the projects of hm 0.2 on a machine do not notice it. Here a real one works, with an open
 # connection and an open editor session, while hm 0.3 is installed, used and removed beside it.
 old_tag=0.2.2 asked=100
+docker_version=29.10.2   # what "current" installs before anything else
 OLD="$HOME/ws/old" NEW="$HOME/ws/new"
 hd() { docker -H unix:///run/hm-docker.sock "$@"; }
 py() { python3 "$repo/packaging/side-by-side.py" "$@"; }
 in_lan() { sudo ip netns exec lan "$@"; }      # another machine in the network
 phase() { echo "$(date +%s.%N) $1" >> "$t/w/phases"; echo "=== $1"; }
 fails() { local text="$1"; shift; refuses "$text" "." "$@"; }
+
+choose() {   # the words after "side" or "move". Leaves ufw or boot in $variant
+  local word; variant=
+  for word in "$@"; do
+    case "$word" in
+      current) curl -fsSL https://get.docker.com | sudo VERSION=$docker_version sh > "$t/log" 2>&1 || tail -n 5 "$t/log"
+        retry 60 docker version; same "Docker $docker_version" $docker_version docker version -f '{{.Server.Version}}' ;;
+      newest) old_tag="$(sed -n 's/^v02=v//p' "$repo/packaging/build-deb.sh")" ;;
+      *) variant="$word" ;;
+    esac
+  done
+  note docker "$(docker version -f '{{.Server.Version}}'), kernel $(uname -r), and hm $old_tag is what it starts with"
+}
+guide() {   # WORDS SED: runs the commands in docs/migrating.md that have these words in them, with other names
+  local lines; lines="$(awk -v w="$1" '/^    /{b=b substr($0,5) "\n"; next} {if (b && index(b,w)) exit; b=""} END{if (index(b,w)) printf "%s", b}' "$repo/docs/migrating.md" | sed "${2:-}")"
+  [ -n "$lines" ] || { echo "The guide has no commands with $1"; return 1; }
+  echo "$lines"; bash -ec "$lines"
+}
 
 # --- the machine as it is today
 old_side() {
@@ -124,11 +143,12 @@ new_side() {
 }
 
 side() {
-  local variant="${1:-}" n
+  local variant n
   unset DOCKER_HOST
+  choose "$@"
   if [ "$variant" = ufw ]; then sudo ufw allow 22/tcp; sudo ufw --force enable; fi
   old_side; new_package
-  note docker "$(docker version -f '{{.Server.Version}}'), kernel $(uname -r), $(iptables -V), $(df -h --output=avail / | tail -n 1 | xargs) free, ufw $(sudo ufw status 2>/dev/null | head -n 1)"
+  note machine "$(iptables -V), $(df -h --output=avail / | tail -n 1 | xargs) free, ufw $(sudo ufw status 2>/dev/null | head -n 1)"
   if [ "$variant" = boot ]; then side_boot; return; fi
   watch_old; editor
   first_answer > "$t/first" 2>/dev/null
@@ -231,6 +251,10 @@ side() {
   check "and leaves it running" hm up old
   untouched "with $old_tag again"
   check "every firewall rule is as in the beginning" diff "$t/rules-all" <(rules)
+  check "the guide removes the rest of the trial" guide userdel
+  check "nothing of it is left" diff "$t/added" <(added)
+  same "also not in the home folder" "" bash -c "ls -d ~/.local/share/harness-manager ~/.config/harness-manager/projects 2>/dev/null || true"
+  untouched "after that"
 
   phase end; sleep 5
   cp "$OLD"/*.probe "$t/w/"

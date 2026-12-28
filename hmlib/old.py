@@ -179,9 +179,10 @@ def _answer(command, name):
     change = (f"To change its settings, edit {file}, then run: hm up {name}" if file.is_file() else
               f"It has no settings file. hm init of 0.2 makes one: {V02} init FOLDER")
     return {
-        "stop": f"To stop it: hm down {name}. That removes its containers; code, logins and databases stay.",
+        "stop": f"To stop it: hm down {name}. That removes its containers, with programs that you installed by hand in it. Code, logins and databases stay.",
         "start": f"To start it: hm up {name}",
-        "restart": f"To restart it: hm down {name}, then hm up {name}. That removes its containers; code, logins and databases stay.",
+        "restart": f"To restart it: hm down {name}, then hm up {name}. That removes its containers: agents end, and programs that you installed by hand in it "
+                   "are gone. Code, logins and databases stay.",
         "rm": f"hm {_version()} deletes nothing of the old setup. To stop it: hm down {name}",
         "port": change, "memory": change, "set": change,
         "git": f"To log it in to a Git server: hm auth {name} github, or gitea URL, or forgejo URL",
@@ -196,6 +197,14 @@ def cut_off(name):
 
 def _version():
     return (V02.parent.parent / "VERSION").read_text().strip()
+
+
+def scripts():
+    """Which 0.2 the scripts are from. Nothing when this hm does not run from its package."""
+    try:
+        return (V02.parent / "VERSION").read_text().strip()
+    except OSError:
+        return ""
 
 
 def route(argv):

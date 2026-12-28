@@ -4,9 +4,11 @@ import contextlib
 import io
 import json
 import os
+import pty
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -42,7 +44,7 @@ class Machine:
 
     def project(self, name, folder, running=True, sidecar=True):
         for container in (f"hm-{name}", f"hm-{name}-docker")[:1 + sidecar]:
-            self.containers[container] = {"running": running, "owner": f"hm-{name}", "folder": folder}
+            self.containers[container] = {"running": running, "owner": f"hm-{name}", "folder": folder, "sidecar": sidecar}
 
     def volume(self, name, files):
         for path, text in files.items():
@@ -70,6 +72,8 @@ class Machine:
             return "".join("\t".join(r) + "\n" for r in rows if wanted == "^hm-" or r[0] in (wanted[1:].split("(")[0], wanted[1:].split("(")[0] + "-docker")), "", 0
         if verb == "inspect":
             c = self.containers
+            if "Config.Env" in args[2]:
+                return f"[PATH=/bin{' DOCKER_HOST=tcp://docker:2376' if c[last]['sidecar'] else ''}]", "", 0
             if "RestartCount" in args[2]:
                 return "0" if self.private_docker else "9", "", 0
             if "State.Running" in args[2]:
@@ -83,6 +87,11 @@ class Machine:
         if verb == "rm":
             assert last.endswith("-docker") and args == ["rm", last] and not self.containers[last]["running"], args
             del self.containers[last]
+            return "", "", 0
+        if verb == "compose":   # only ever for the private Docker of one project
+            assert args[-5:] == ["up", "-d", "--no-build", "--no-deps", "docker"], args
+            self.containers["hm-app-docker"] = {**self.containers["hm-app"], "running": True}
+            self.private_docker = True
             return "", "", 0
         if verb == "top":
             return "PID COMMAND\n1 sleep infinity\n" + self.tops.get(args[1], ""), "", 0
@@ -99,7 +108,8 @@ class Machine:
             volume = args[args.index("-v") + 1].removesuffix(":/from:ro")
             assert (self.root / volume).is_dir(), "docker run would make an empty volume"
             done = subprocess.run(["sh", *args[args.index("-c"):]], cwd=self.root / volume, capture_output=True)
-            self.while_copying()
+            if "tar" in args[args.index("-c") + 1]:
+                self.while_copying()
             return done.stdout, done.stderr.decode(), done.returncode
         raise AssertionError(args)
 
@@ -113,6 +123,7 @@ class MoveTest(HmTest):
         self.machine = Machine(self.temp / "volumes")
         self.real_rename, self.real_write, self.real_clean = config.rename, config.write_private, accounts.clean_stages
         self.steps, self.at, self.how, self.dead = [], None, None, False
+        self.v02_calls, self.compose_env = [], None
         (self.home / "profile").touch()
         for patch in (mock.patch.object(docker, "runner", self.docker_runner), mock.patch.object(config, "rename", self.step_of(config.rename)),
                       mock.patch.object(config, "write_private", self.step_of(config.write_private)),
@@ -157,6 +168,8 @@ class MoveTest(HmTest):
         self.step(" ".join(map(str, argv[3 if new else 1:])))
         if self.fail_now():
             return subprocess.CompletedProcess(argv, 1, b"", b"it is broken")
+        if argv[1:2] == ["compose"]:
+            self.compose_env = {k: v for k, v in kw["env"].items() if k in ("PROJECT_NAME", "PROJECT_DIR", "HM_MEM_LIMIT", "DOCKER_MEM_LIMIT")}
         done = self.docker.runner(argv, **kw) if new else self.machine.runner(argv, **kw)
         self.assertFalse(self.new_runs() and self.old_runs(), f"both sides run after {argv}")
         self.assertTrue(all(self.machine.containers[c]["running"] for c in ("hm-db", "hm-db-docker")), argv)
@@ -165,7 +178,7 @@ class MoveTest(HmTest):
     def v02(self, argv, **_):
         """What hm 0.2 does. up leaves containers alone that are there, and makes the others."""
         self.assertEqual(argv[0], str(old.V02))
-        self.v02_calls = [*getattr(self, "v02_calls", []), argv[1:]]
+        self.v02_calls.append(argv[1:])
         if argv[1] == "down":
             for name in ("hm-app", "hm-app-docker"):
                 self.machine.containers.pop(name, None)
@@ -281,6 +294,7 @@ class Moves(MoveTest):
         self.assertEqual(self.tree(self.machine.root), volumes)
         self.assertLessEqual(env.items(), self.tree(self.conf).items())
         self.assertLessEqual({c[0] for c in self.machine.calls}, {"ps", "inspect", "top", "exec", "volume", "stop", "run"})
+        self.assertNotIn("rm", [c[0] for c in self.machine.calls])
         self.assertEqual([c for c in self.machine.calls if c[0] == "stop"], [["stop", "-t", "60", "hm-app"], ["stop", "-t", "60", "hm-app-docker"]])
         self.assertRegex(text, r"Sign in once more, in the new setup: hm run app agy, hm run app claude, hm run app claude@work\n")
         self.assertIn("It has these volumes: pgdata.", text)
@@ -302,6 +316,7 @@ class Moves(MoveTest):
         self.assertLessEqual({c[0] for c in self.machine.calls}, {"ps", "inspect", "top", "exec"})
         self.assertFalse({c[0] for c in self.docker.calls} & {"create", "run", "volume", "network", "pull"})
         self.assert_old()
+        self.assertFalse([c for c in self.machine.calls if c[0] == "run"])   # not even to look how large something is
         for words in ("Your code. It is the same folder", "Sign-ins of Claude", "Databases, images", "No tool is running in it", "hm update --undo app",
                       "Port 8080 is open to your network", "localhost", "Nothing of it is deleted"):
             self.assertIn(words, self.said.getvalue())
@@ -317,6 +332,61 @@ class Moves(MoveTest):
         self.assertIn("stops, and with it what runs in it now: agy, bash, claude", self.said.getvalue())
         self.move(stop_running=True)
         self.assert_moved()
+
+    def test_a_tool_that_starts_after_the_question(self):
+        """The downloads can take minutes."""
+        def starts():
+            self.machine.tops["hm-app"] = "  7 claude\n"
+        with mock.patch.object(move.tools, "ensure_tools", starts):
+            with self.assertRaisesRegex(HmError, "In app since then: claude.*--stop-running. Nothing was changed"):
+                self.move()
+            self.assert_old()
+            self.assertIn("No tool is running in it", self.said.getvalue())
+            for typed, moved in (("y\nn\n", False), ("y\ny\n", True)):
+                self.machine.tops.clear()
+                self.terminal(typed)
+                with contextlib.nullcontext() if moved else self.assertRaisesRegex(HmError, "Nothing was changed"):
+                    self.hm(lambda: move.move("app"))
+                self.assertIn("since you were asked: claude", self.said.getvalue())
+                self.assert_moved() if moved else self.assert_old()
+
+    def test_the_old_one_can_be_used_during_the_downloads(self):
+        def look():
+            self.assertFalse(old.cut_off("app").exists())
+            self.assertEqual(len(self.old_runs()), 2)
+            with project.lock(Project("app", "", "")), self.assertRaises(Passed):
+                old.route(["enter", "app"])
+        with mock.patch.object(move.tools, "ensure_tools", look):
+            self.move()
+        self.assert_moved()
+
+    def test_a_download_that_fails(self):
+        self.docker.on("pull", code=1)
+        with self.assertRaisesRegex(HmError, "docker pull failed(?s:.*)app did not move, and goes on in the old setup as before"):
+            self.move()
+        self.assert_old()
+        self.assertEqual([c for c in self.machine.calls if c[0] in ("stop", "start")], [])
+
+    def test_room_for_the_accounts(self):
+        """They are packed and unpacked in your home folder, which can be on another disk than hm's Docker."""
+        self.machine.volume("hm-accounts", {"claude/default/big": "x" * (3 << 20), "agy/default/.cache/huge": "x" * (9 << 20)})
+        self.assertTrue(3 << 20 <= move._size("hm-accounts", "x") < 5 << 20)
+        with mock.patch.object(move, "_size", lambda *_: 7 << 30):
+            for where, words in ((self.data, "and about 14 GB for this"), (disk.DATA, "hm keeps 10 GB, because")):
+                with mock.patch.object(disk, "free", lambda path=disk.DATA: (9 if str(path) == str(where) else 100) << 30):
+                    with self.assertRaisesRegex(HmError, words):
+                        self.move()
+                self.assert_old()
+                self.assertEqual([c for c in self.machine.calls if c[0] in ("stop", "start")], [])
+            self.assertIn("conversations, 7.0 GB. The old app is stopped meanwhile", self.move())
+
+    def test_a_name_that_ends_in_docker(self):
+        folder = self.folder("ws/lab")
+        self.env("lab-docker", folder)
+        self.machine.project("lab-docker", folder)
+        self.machine.tops["hm-lab-docker"] = "  9 claude\n"
+        with self.assertRaisesRegex(HmError, "In lab-docker now: claude"):
+            self.hm(lambda: move.move("lab-docker", True))
 
     def test_refused_before_anything_changes(self):
         def no_setup():
@@ -339,7 +409,7 @@ class Moves(MoveTest):
                 self.machine.answers = True
                 self.assert_old()
         self.again()
-        with mock.patch.object(disk, "free", lambda: 5 << 30), self.assertRaisesRegex(HmError, "Too little disk space"):
+        with mock.patch.object(disk, "free", lambda *_: 5 << 30), self.assertRaisesRegex(HmError, "Too little disk space"):
             self.move()
         self.env("tools", self.folder("ws/tools"))
         for name, words in (("tools", "reserved. Pick another one.\nIt goes on in the old setup"), ("nothing", "No project called"), ("../x", "No project called")):
@@ -365,6 +435,7 @@ class Moves(MoveTest):
 
     def test_without_a_settings_file(self):
         old.env_file("app").unlink()
+        self.machine.containers["hm-app"]["sidecar"] = False
         del self.machine.containers["hm-app-docker"]
         self.assertIn("did not save which image", self.move())
         self.assertEqual((config.load("app").dir, config.load("app").docker), (self.app, False))
@@ -404,7 +475,10 @@ class Moves(MoveTest):
             found = real(path, **kw)
             return mock.Mock(st_uid=100999) if str(path).endswith(("pgdata", "base", "cache")) else found
         with mock.patch.object(move.os, "lstat", lstat):
-            self.assertEqual(move._strangers(self.app), ["pgdata", "src/cache"])
+            self.assertEqual(move._strangers(self.app), (["pgdata", "src/cache"], True))
+            with mock.patch.object(move, "LOOK", -1):
+                self.assertEqual(move._strangers(self.app), ([], False))
+                self.assertIn("did not look at the whole project folder", " ".join(move._nobody_can_open(self.app)))
             self.terminal("n\n")
             with self.assertRaises(HmError):
                 self.hm(lambda: move.move("app"))
@@ -578,9 +652,10 @@ class Undo(MoveTest):
         self.machine.private_docker = False
         self.machine.calls.clear()
         text = self.undo()
-        self.assertEqual(self.v02_calls, [["up", "app"]])
+        self.assertEqual(self.v02_calls, [])   # hm up of 0.2 could also make the project's own container again
         self.assertEqual([c for c in self.machine.calls if c[0] in ("start", "stop", "rm")],
                          [["start", "hm-app-docker"], ["start", "hm-app"], ["stop", "-t", "60", "hm-app-docker"], ["rm", "hm-app-docker"]])
+        self.assertEqual(self.compose_env, {"PROJECT_NAME": "app", "PROJECT_DIR": self.app, "HM_MEM_LIMIT": "8g", "DOCKER_MEM_LIMIT": "4g"})
         self.assertIn("makes its container again", text)
         self.assertTrue(self.machine.private_docker)
         self.assert_old()
@@ -588,23 +663,69 @@ class Undo(MoveTest):
     def test_the_private_docker_never_answers(self):
         self.move()
         self.machine.private_docker = False
-        with mock.patch.object(move, "runner", lambda argv, **_: subprocess.CompletedProcess(argv, 0)), \
-                self.assertRaisesRegex(HmError, "in the old setup again, but does not run as it should.*databases are not lost(?s:.*)hm update --undo app"):
+        real = self.machine.answer
+        self.machine.answer = lambda args: ("", "no space left", 1) if args[0] == "compose" else real(args)
+        with self.assertRaisesRegex(HmError, "in the old setup again, but does not run as it should.*could not be made again: no space left(?s:.*)"
+                                             "databases are not lost(?s:.*)hm update --undo app"):
             self.undo()
+        self.machine.answer = real
         self.undo()   # finishes it, although the container was removed
-        self.assertEqual(self.v02_calls, [["up", "app"]])
+        self.assertEqual(self.v02_calls, [])
         self.assert_old()
 
     def test_the_old_one_does_not_start(self):
         self.move()
         real = self.machine.answer
         self.machine.answer = lambda args: ("", "port is already allocated", 1) if args[0] == "start" else real(args)
-        with self.assertRaisesRegex(HmError, "does not start: port is already allocated(?s:.*)hm update --undo app(?s:.*)hm update app"):
-            self.undo()
+        for run in (self.undo, self.undo, lambda: self.hm(lambda: old.route(["up", "app"]))):
+            with self.assertRaisesRegex(HmError, "does not start: port is already allocated(?s:.*)hm down app, then hm up app. Its databases(?s:.*)by hand.*are lost"):
+                run()
+        self.assertIn("hm update app", self.said.getvalue() or "hm update app")
         self.assertEqual((self.old_runs(), self.new_runs()), ([], False))
         self.machine.answer = real
         self.move()   # and forward again from there
         self.assert_moved()
+
+    def test_the_way_out_when_it_never_starts(self):
+        """Such as after docker network prune. The two commands that the message names get by hm's own look at the old side."""
+        self.move()
+        real = self.machine.answer
+        self.machine.answer = lambda args: ("", "network 0123 not found", 1) if args[0] == "start" else real(args)
+        with self.assertRaises(HmError):
+            self.undo()
+        for command in ("down", "up"):
+            with self.assertRaises(Passed):
+                self.hm(lambda command=command: old.route([command, "app"]))
+            self.v02([str(old.V02), command, "app"])
+        self.assert_old()
+
+    def test_a_project_without_a_private_docker_gets_none(self):
+        """hm up app --no-docker of 0.2, while its settings say HM_DOCKER=1."""
+        self.machine.containers.clear()
+        self.machine.project("app", self.app, sidecar=False)
+        self.machine.project("db", self.folder("ws/db"))
+        self.move()
+        self.undo()
+        self.assert_old(["hm-app"])
+        self.assertNotIn("hm-app-docker", self.machine.containers)
+        self.assertEqual(self.v02_calls, [])
+
+    def test_only_the_container_of_the_private_docker_is_gone(self):
+        self.move()
+        del self.machine.containers["hm-app-docker"]
+        self.undo()
+        self.assert_old()
+        self.assertEqual(self.v02_calls, [])
+
+    def test_the_service_is_off_but_something_goes_on(self):
+        """hm setup --undo could not reach hm's Docker, so it only turned the service off."""
+        self.move()
+        self.docker.on("", err="Cannot connect", code=1)
+        (self.home / "enabled").unlink()
+        with mock.patch.object(setup, "still_running", lambda: True), self.assertRaisesRegex(HmError, "still runs(?s:.*)hm setup, or restart"):
+            self.undo()
+        self.assertTrue(config.exists("app"))
+        self.assertEqual(self.old_runs(), [])
 
     def test_hms_docker_is_down(self):
         self.move()
@@ -683,6 +804,144 @@ class OneSide(MoveTest):
         self.assertEqual(self.machine.calls, [])
 
 
+    def test_hms_docker_is_off_and_the_old_one_runs(self):
+        """You went back to hm 0.2 for a while, and installed this one again."""
+        self.move()
+        self.docker.containers["hm-app"]["State"] = "exited"
+        (self.home / "enabled").unlink()
+        self.machine.project("app", self.app)
+        self.docker.on("", err="Cannot connect", code=1)
+        words = "app runs in your old setup.*hm update --undo app"
+        with mock.patch.object(os, "getuid", return_value=1000):
+            self.assertEqual(self.hm(lambda: cli.main(["acp", "app", "claude"])), 1)
+            self.assertRegex(self.said.getvalue(), words)
+            self.hm(lambda: cli.main(["ls"]))
+            self.assertRegex(self.said.getvalue(), r"app +old one runs")
+        with self.assertRaisesRegex(HmError, words):
+            self.move()
+        self.assertEqual(len(self.old_runs()), 2)
+        self.undo()
+        self.assert_old()
+
+
+class Signals(MoveTest):
+    """Real ones, which arrive in the middle of something."""
+
+    def setUp(self):
+        super().setUp()
+        self.shown, real = [], os.write
+        patch = mock.patch.object(setup.os, "write", lambda fd, data: self.shown.append(data) if fd == 2 else real(fd, data))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def when(self, words, do):
+        """Does this at the first docker command with these words."""
+        real, done = self.docker_runner, []
+
+        def runner(argv, **kw):
+            hit = not done and words in " ".join(map(str, argv))
+            if hit:
+                done.append(kw.get("start_new_session"))
+            result = real(argv, **kw)
+            if hit:
+                do()
+            return result
+        patch = mock.patch.object(docker, "runner", runner)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return done
+
+    def ctrl_c(self):
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            os.kill(os.getpid(), number)
+
+    def test_while_it_goes_back(self):
+        for words in ("start hm-app-docker", "stop -t 30 hm-app", "exec hm-app timeout 5"):
+            self.again()
+            self.shown.clear()
+            self.machine.while_copying = lambda: None
+            self.docker.on("create --name hm-app", err="no", code=1) if "stop" not in words else self.docker.on("exec /opt/hm/setup.sh", code=1)
+            apart = self.when(words, self.ctrl_c)
+            with self.subTest(words), self.assertRaisesRegex(HmError, "The old one runs again"):
+                self.move()
+            self.assert_old()
+            self.assertEqual(apart, [True])   # the docker command did not get them either
+            self.assertIn(b"starting the old app again. Please wait", self.shown[0])
+        self.assertFalse(docker.apart)
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+    def test_while_undo_starts_the_old_one(self):
+        for words in ("stop -t 30 hm-app", "start hm-app-docker", "start hm-app"):
+            self.again(self.move)
+            self.when(words, self.ctrl_c)
+            with self.subTest(words):
+                self.assertIn("in the old setup again, and runs", self.undo())
+            self.assert_old()
+
+    def test_docker_goes_on_stopping(self):
+        """A Ctrl-C ends the docker command, and not what Docker does. So the container still runs for a while."""
+        for answers in (True, False):
+            self.again()
+            self.machine.calls.clear()
+            real, state = self.docker_runner, {"cut": False}
+
+            def runner(argv, **kw):
+                if "stop -t 60 hm-app-docker" in " ".join(map(str, argv)) and not state["cut"]:
+                    state["cut"] = True
+                    self.machine.private_docker = answers
+                    raise KeyboardInterrupt
+                if argv[1:3] == ["start", "hm-app-docker"]:
+                    self.machine.private_docker = True
+                return real(argv, **kw)
+            with mock.patch.object(docker, "runner", runner), self.subTest(answers=answers), self.assertRaisesRegex(HmError, "The old one runs again"):
+                self.move()
+            self.assertEqual([c[-1] for c in self.machine.calls if c[0] == "stop"], ["hm-app", "hm-app-docker"])   # this one waits for the end
+            self.assertEqual([c[-1] for c in self.machine.calls if c[0] == "start"], ["hm-app-docker", "hm-app"])
+            self.assertNotIn("rm", [c[0] for c in self.machine.calls])
+            self.assert_old()
+
+    def test_it_stops_again(self):
+        """Then hm does not say that it runs."""
+        self.move()
+        real = self.machine.answer
+
+        def answer(args):
+            result = real(args)
+            if args[0] == "exec":
+                self.machine.containers["hm-app"]["running"] = False
+            return result
+        self.machine.answer = answer
+        with self.assertRaisesRegex(HmError, "stopped again. To see why: docker logs hm-app\n"):
+            self.undo()
+        self.assertTrue(old.cut_off("app").exists())
+
+    def test_the_terminal_is_gone(self):
+        """A real one, whose other end goes away while hm copies. Everything that hm says after that fails."""
+        ready, tell = os.pipe()
+        pid, terminal = pty.fork()
+        if pid == 0:
+            end = "nothing"
+            try:
+                def gone():
+                    os.write(tell, b"ready\n")
+                    signal.sigtimedwait([], 5)   # until the hangup
+                self.machine.while_copying = gone
+                sys.stderr = open(2, "w", buffering=1)
+                move.move("app", yes=True)
+            except BaseException as e:
+                end = f"{type(e).__name__} {e}"
+            os.write(tell, json.dumps([end, self.old_runs(), self.new_runs(), old.cut_off("app").exists()]).encode())
+            os._exit(0)
+        os.close(tell)
+        with open(ready) as f:
+            self.assertEqual(f.readline(), "ready\n")
+            os.close(terminal)
+            end, old_runs, new_runs, cut_off = json.loads(f.read())
+        os.waitpid(pid, 0)
+        self.assertRegex(end, "HmError Interrupted(?s:.*)The old one runs again, as before")
+        self.assertEqual((old_runs, new_runs, cut_off), (["hm-app", "hm-app-docker"], False, False))
+
+
 class Interrupted(MoveTest):
     """Cut off at every step. self.steps has them all after a run without a cut."""
 
@@ -744,7 +1003,7 @@ class Interrupted(MoveTest):
 
     def test_killed_and_hm_down_instead(self):
         """That does not start the old one first."""
-        at = next(n for n, s in enumerate(self.count()) if s.startswith("run --rm"))
+        at = next(n for n, s in enumerate(self.count()) if s.startswith("run --rm") and "tar" in s)
         self.again()
         self.cut("kill", at, self.start)
         self.assertEqual(self.old_runs(), [])
@@ -851,7 +1110,7 @@ class Interrupted(MoveTest):
 class Settings(MoveTest):
     def test_marker(self):
         self.cut("kill", self.first("stop -t 60 hm-app"), lambda: move.move("app", yes=True))
-        self.assertEqual(json.loads(old.cut_off("app").read_text()), {"running": ["hm-app", "hm-app-docker"]})
+        self.assertEqual(json.loads(old.cut_off("app").read_text()), {"running": ["hm-app", "hm-app-docker"], "stopping": ["hm-app"]})
 
     def first(self, words):
         self.cut(None, None, lambda: move.move("app", yes=True))

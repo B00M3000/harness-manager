@@ -206,7 +206,7 @@ class Lists(OldTest):
         self.assertEqual(old.names(), ["app"])
 
     def test_little_disk_space(self):
-        with mock.patch("hmlib.disk.free", lambda: 3 << 30):
+        with mock.patch("hmlib.disk.free", lambda *_: 3 << 30):
             self.assertIn("Only 3.0 GB of disk space is free", self.hm("ls")[0])
 
 
@@ -267,7 +267,7 @@ class TheRealScripts(HmTest):
         self.log = self.home / "log"
         (self.home / "bin").mkdir()
         stand_in = self.home / "bin/docker"
-        stand_in.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$*" in *"harness-manager.version"*) echo {tag[1:]} ;; esac\n')
+        stand_in.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$*" in *"harness-manager.version"*) echo {tag[1:]} ;; *State.Running*) echo true ;; esac\n')
         stand_in.chmod(0o755)
 
     def test_with_a_new_project_beside_it(self):
@@ -285,6 +285,7 @@ class TheRealScripts(HmTest):
             self.assertEqual(done.returncode, 0, done.stderr)
             return done.stdout, self.log.read_text()
         self.assertIn("PROJECT_DIR=", run(["config", "app"])[0])
-        self.assertEqual(run(["acp", "app", "claude@work"]), ("", "exec -i hm-app harness --acp claude@work\n"))
+        said, ran = run(["acp", "app", "claude@work"])
+        self.assertEqual((said, ran.splitlines()[-1]), ("", "exec -i hm-app harness --acp claude@work"))
         self.assertIn(f"-f {self.v02}/compose.yaml up -d --no-build --remove-orphans", run(["up", "app"])[1])
-        self.assertIn("compose -p hm-app down", run(["down", "app"])[1])
+        self.assertIn("-p hm-app down", run(["down", "app"])[1])

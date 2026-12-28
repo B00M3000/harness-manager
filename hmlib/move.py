@@ -28,7 +28,7 @@ OLD_IMAGE = "node:24-trixie"      # what 0.2 used when nothing was chosen
 SMALL_IMAGE = "debian:13-slim"    # only when no image of 0.2 is left to read a volume with
 ACCOUNTS = "hm-accounts"
 STOP_SECONDS = "60"               # Docker's own 10 are short for a database in the private Docker
-WAIT = 60                         # seconds that the private Docker gets to answer
+WAIT = 90                         # seconds that the private Docker gets to answer
 LOOK = 10                         # seconds for looking through the project folder
 TOOL = re.compile(r"(^|/|\s)(claude|claude-agent-acp|qwen|agy)(\s|$)")
 SHELL = re.compile(r"-?(/\S*/)?(bash|zsh|fish)(\s|$)")
@@ -157,16 +157,16 @@ def _old_side(name):
     return there
 
 
-def _working(there):
+def _working(name, there):
     """["claude", "bash"]: what runs in the old project. One that Docker cannot look into counts as busy."""
+    if not there.get(f"hm-{name}", {}).get("running"):
+        return []
     found = []
-    for name, its in there.items():
-        if its["running"] and not name.endswith("-docker"):
-            code, out = docker.old_try(["top", name, "-eo", "pid,args"])
-            for line in out.splitlines()[1:] if code == 0 else ["0 something"]:
-                command = line.strip().partition(" ")[2].strip()
-                m, shell = TOOL.search(command), SHELL.match(command)
-                found += [m[2].removesuffix("-agent-acp")] if m else [shell[2]] if shell else ["something"] if code else []
+    code, out = docker.old_try(["top", f"hm-{name}", "-eo", "pid,args"])
+    for line in out.splitlines()[1:] if code == 0 else ["0 something"]:
+        command = line.strip().partition(" ")[2].strip()
+        m, shell = TOOL.search(command), SHELL.match(command)
+        found += [m[2].removesuffix("-agent-acp")] if m else [shell[2]] if shell else ["something"] if code else []
     return sorted(set(found))
 
 
@@ -179,10 +179,12 @@ def _old_volumes(name, there):
 
 
 def _strangers(folder):
-    """Files in the project folder that do not belong to you, such as ./pgdata. Containers of a project made
-    them, as a user that the other side does not have, so nothing there can open them."""
+    """(files, whether hm looked at all of them): files in the project folder that do not belong to you, such as ./pgdata.
+    Containers of a project made them, as a user that the other side does not have, so nothing there can open them."""
     found, until, me = [], time.monotonic() + LOOK, os.getuid()
     for at, dirs, files in os.walk(folder):
+        if len(found) > 100 or time.monotonic() > until:
+            return sorted(found), False
         for name in list(dirs) + files:
             path = os.path.join(at, name)
             with contextlib.suppress(OSError):
@@ -190,19 +192,20 @@ def _strangers(folder):
                     found.append(os.path.relpath(path, folder))
                     if name in dirs:
                         dirs.remove(name)   # the folder says it for all that is in it
-        if len(found) > 100 or time.monotonic() > until:
-            break
-    return sorted(found)
+    return sorted(found), True
 
 
 def _some(names, most=5):
     return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
-def _nobody_can_open(folder):
-    found = _strangers(folder)
-    return [f"  These in the project folder, because containers of the other side made them: {_some(found)}",
-            "  They stay where they are, but nothing here can open them. Export a database first, and use that."] if found else []
+def _nobody_can_open(folder, where="here"):
+    found, whole = _strangers(folder)
+    return ([f"  These in the project folder, because containers of the other side made them: {_some(found)}",
+             f"  They stay where they are, but nothing {where} can open them. Export a database first, and use that. "
+             "Of other files, sudo chown makes them yours."] if found else []) + (
+        [] if whole else ["  hm did not look at the whole project folder, because it is large. There may be more files that nothing "
+                          f"{where} can open."])
 
 
 # --- hm update PROJECT
@@ -219,15 +222,20 @@ def move(name, yes=False, stop_running=False):
         raise HmError("hm's own Docker service is not ready. Run: hm setup")
     project.check_profile(p, project.this_host(info))
     disk.check()
-    working = _working(there)
+    working = _working(name, there)
     lines = _lines(p, notes, again, there, working)
     if working and yes and not stop_running:
         for line in lines:
             say(line)
         raise HmError(f"In {name} now: {', '.join(working)}. Wait until that is finished, or add --stop-running. Nothing was changed.")
     project.confirm(lines, yes)
-    with setup.hangups(), project.lock(p):
-        moved = None if config.exists(name) else _move(p, again)
+    with setup.hangups():
+        size = _get_ready(p, there)
+        with project.lock(p):
+            moved = None
+            if not config.exists(name):
+                _ask_again(name, working, yes, stop_running)
+                moved = _move(p, again, size)
     if moved is None:   # another hm did it while this one waited
         return _is_there(config.load(name), yes)
     _done(p, *moved)
@@ -259,46 +267,85 @@ def _lines(p, notes, again, there, working):
     return lines
 
 
+def _get_ready(p, there):
+    """What takes long, while the old project goes on and all its commands work. Returns the size of the old accounts."""
+    say(f"Getting what the new {p.name} needs. The old one goes on meanwhile.")
+    try:
+        tools.ensure_tools()
+        if docker.inspect(p.image, "image") is None:
+            docker.run(["pull", p.image])
+        size = _size(ACCOUNTS, _image(p.name, there)) if _has_volume(ACCOUNTS) else 0
+        disk.check()   # again, after the downloads
+        disk.check(2 * size, config.paths().data_dir)   # packed and unpacked at the same time
+        return size
+    except (HmError, KeyboardInterrupt) as e:
+        problem = str(e).removesuffix(" Nothing was changed.") or "Interrupted."
+        raise HmError(f"{problem}\n{p.name} did not move, and goes on in the old setup as before.") from None
+
+
+def _size(volume, image):
+    leave_out = [f"--exclude=./{tool}/*/{path}" for tool in CACHES for path in CACHES[tool]]
+    out = _look_into(volume, image, 'du -sk "$@" .', leave_out)[1]   # it also fails when a file goes away meanwhile
+    m = re.search(r"(?m)^(\d+)\s+\.$", out)
+    if not m:
+        raise HmError(f"hm could not see how large the volume {volume} is: {out.strip()}")
+    return int(m[1]) << 10
+
+
+def _ask_again(name, asked, yes, stop_running):
+    """The downloads can take minutes. What was started since the question is not cut off without another one."""
+    new = [tool for tool in _working(name, _old_side(name)) if tool not in asked]
+    if not new or stop_running:
+        return
+    if yes or not sys.stdin.isatty():
+        raise HmError(f"In {name} since then: {', '.join(new)}. Wait until that is finished, or add --stop-running. Nothing was changed.")
+    project.confirm([f"This was started in {name} since you were asked: {', '.join(new)}. It stops as well, now."], False)
+
+
 def _is_there(p, yes):
     """It is in the new setup by its settings. Only the old side can be wrong, when someone started it by hand."""
     if not p.extra.get("from"):
         say(f"{p.name} is a project of the new setup. There is nothing to move.")
         return
-    _forget(p.name)
     if old.running(p.name):
-        working = _working(old.sides(p.name) or {})
+        project.ensure_reachable(p)   # before the question: without hm's Docker, neither side would run
+        working = _working(p.name, old.sides(p.name) or {})
         project.confirm([f"{p.name} is in the new setup, but the old one runs as well. Someone started it by hand.",
                          "This stops the old one" + (f", and with it: {', '.join(working)}." if working else ".")], yes)
         with setup.hangups(), project.lock(p):
             _stop_old(p.name)
+    _forget(p.name)
     project.ensure_running(p)
     say(f"{p.name} is in the new setup, and runs. To take it back: hm update --undo {p.name}")
 
 
-def _ran(name, there):
-    """The old containers that run, and those that ran when a move began that was cut off."""
-    was = [c for c in there if there[c]["running"]]
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
-        was += [c for c in json.loads(old.cut_off(name).read_text())["running"] if c in there and c not in was]
+def _before(name, there):
+    """How the old side was: the containers that ran, and those that hm began to stop. From now, and from the file of
+    a move that was cut off. A private Docker is in it also when only its container is gone."""
+    was = {"running": [c for c in there if there[c]["running"]], "stopping": []}
+    with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+        saved = json.loads(old.cut_off(name).read_text())
+        for key in was:
+            was[key] += [c for c in saved.get(key) or [] if (c in there or c == f"hm-{name}-docker") and c not in was[key]]
     return was
 
 
-def _move(p, again):
-    """Everything after the question, inside the lock. When a step fails, the old project starts again."""
+def _move(p, again, size):
+    """Everything after the questions, inside the lock. When a step fails, the old project starts again."""
     name, file = p.name, old.cut_off(p.name)
     there = _old_side(name)
-    was, new_runs = _ran(name, there), file.exists()
+    was, new_runs = _before(name, there), file.exists()
+
+    def remember(stopping=None):
+        was["stopping"] += [stopping] if stopping else []
+        config.write_private(file, json.dumps(was))
     try:
-        config.write_private(file, json.dumps({"running": was}))
+        remember()
         if new_runs:   # its setup may even go on: a kill ends only hm itself
             _stop_new(name)
-        say(f"Getting what the new {name} needs. The old one goes on meanwhile.")
-        tools.ensure_tools()
-        if docker.inspect(p.image, "image") is None:
-            docker.run(["pull", p.image])
         say(f"Stopping the old {name}")
-        _stop_old(name)
-        say("Copying settings and conversations")
+        _stop_old(name, remember)
+        say("Copying settings and conversations" + (f", {size / disk.GB:.1f} GB. The old {name} is stopped meanwhile." if size > disk.GB else ""))
         fresh = not again and (docker.inspect(p.container) is None or project._unfinished(p).exists())
         differ, sign_in = _copy(name, there, fresh)
         new_runs = True
@@ -315,7 +362,8 @@ def _move(p, again):
         if config.exists(name):
             say(f"{name} has moved. To see that all of it is done: hm update {name}")
             raise
-        _back_out(name, was, new_runs, e)
+        with setup.finishing(f"hm is starting the old {name} again. Please wait, this can take two minutes."):
+            _back_out(name, was, new_runs, e)
     _forget(name)
     return differ, sign_in
 
@@ -329,12 +377,12 @@ def _back_out(name, was, new_runs, e):
         if new_runs:
             _stop_new(name)
         _start_again(name, was)
-    except HmError as second:
-        raise HmError(f"{name} did not move, and the old one does not run as before: {second}\nNothing is lost. To start it when that is solved: hm up {name}") from None
+    except (HmError, KeyboardInterrupt) as second:
+        raise HmError(f"{name} did not move, and the old one does not run as before: {str(second) or 'this was interrupted.'}\nNothing is lost. To start it when that is solved: hm up {name}") from None
     _forget(name)
     if not isinstance(e, (HmError, OSError, ValueError, tarfile.TarError, KeyboardInterrupt)):
         raise e   # a mistake in hm
-    raise HmError(f"{problem}\n{name} did not move. " + ("The old one runs again, as before." if was else "It stays in the old setup, stopped as before.")
+    raise HmError(f"{problem}\n{name} did not move. " + ("The old one runs again, as before." if was["running"] else "It stays in the old setup, stopped as before.")
                   + f" To try again: hm update {name}") from None
 
 
@@ -346,7 +394,7 @@ def _done(p, differ, sign_in):
         say(f"Sign in once more, in the new setup: {', '.join(f'hm run {p.name} {account}' for account in sign_in)}")
     say(f"To work in it: hm window {p.name}\n"
         f"If something is wrong: hm update --undo {p.name}. The old one stays for that, stopped. Do not run docker volume prune -a: "
-        "it would delete the old databases.")
+        "it would delete the old databases. docker network prune and docker container prune make going back harder.")
 
 
 def _forget(name):
@@ -356,15 +404,21 @@ def _forget(name):
 
 # --- starting and stopping either side
 
-def _stop_old(name):
+def _stop_old(name, remember=lambda container: None):
+    """remember is told about each container before hm stops it."""
     for container in (f"hm-{name}", f"hm-{name}-docker"):   # what uses the private Docker stops before it
         its = _old_side(name).get(container)
         if its and its["running"]:
-            code, out = docker.old_change(["stop", "-t", STOP_SECONDS, container])
-            if code != 0:
-                raise HmError(f"The old {name} did not stop: {out.strip()}")
+            remember(container)
+            _stop_container(name, container)
     if any(its["running"] for its in _old_side(name).values()):
         raise HmError(f"The old {name} did not stop.")
+
+
+def _stop_container(name, container):
+    code, out = docker.old_change(["stop", "-t", STOP_SECONDS, container])
+    if code != 0:
+        raise HmError(f"The old {name} did not stop: {out.strip()}")
 
 
 def _stop_new(name):
@@ -372,10 +426,13 @@ def _stop_new(name):
     try:
         docker.info()
     except HmError:
-        if not os.path.islink(setup.ENABLED):
-            return   # hm setup --undo has stopped everything
-        raise HmError(f"hm's own Docker service does not answer, so hm cannot see whether the new {name} runs, and both must not. "
-                      "Try: sudo systemctl restart hm-docker") from None
+        if os.path.islink(setup.ENABLED):
+            raise HmError(f"hm's own Docker service does not answer, so hm cannot see whether the new {name} runs, and both must not. "
+                          "Try: sudo systemctl restart hm-docker") from None
+        if setup.still_running():   # hm setup --undo could not stop them, because that Docker did not answer
+            raise HmError(f"hm's own Docker service is off, but something in it still runs, maybe the new {name}, and both must not. "
+                          "Turn it on again with hm setup, or restart this machine. Then try again.") from None
+        return   # hm setup --undo has stopped everything
     names = project._labelled(config.Project(name, "", ""), "container")
     if names:
         docker.run(["stop", "-t", project.STOP_SECONDS, *names], quiet=True)
@@ -391,7 +448,7 @@ def stays_old(name, start=True, forget=True):
             say(f"Moving {name} was cut off, so it stays in the old setup. To move it: hm update {name}")
             _stop_new(name)
             if start:
-                _start_again(name, _ran(name, _old_side(name)))
+                _start_again(name, _before(name, _old_side(name)))
             if forget:
                 _forget(name)
             with accounts._staging(None, wait=False):   # removes the copies that were half done
@@ -410,12 +467,12 @@ def undo(name, yes=False):
         if not there and not old.env_file(name).is_file():
             raise HmError(f"The old {name} is gone: it has no containers and no settings file. Nothing was changed.")
         project.confirm(_undo_lines(p), yes)
-        with setup.hangups(), project.lock(p):
+        with setup.hangups(), project.lock(p), _going_back(name):
             if config.exists(name):
                 _forget(name)
                 _stop_new(name)
                 try:
-                    config.write_private(old.cut_off(name), json.dumps({"running": list(there)}))   # so that any command finishes this
+                    config.write_private(old.cut_off(name), json.dumps({"running": list(_old_side(name))}))   # so that any command finishes this
                     config.private_dir(config.aside_file(name).parent)
                     config.rename(config.settings_file(name), config.aside_file(name))   # from here on it is an old project
                 except OSError as e:
@@ -430,10 +487,14 @@ def undo(name, yes=False):
             return
         if not stays_old(name, start=False, forget=False):
             return undo(name, yes)
-    with setup.hangups(), project.lock(config.Project(name, "", "")):
+    with setup.hangups(), project.lock(config.Project(name, "", "")), _going_back(name):
         if not config.exists(name):
             _start_old(name)
             _forget(name)
+
+
+def _going_back(name):
+    return setup.finishing(f"hm is going back to the old {name}. Please wait, this can take two minutes.")
 
 
 def _began(name):
@@ -449,13 +510,12 @@ def _undo_lines(p):
         now = project.sessions(p)
     except HmError:
         now = []
-    strangers = _nobody_can_open(p.dir)
     return [f"This takes {p.name} back to the old setup (hm 0.2).", "",
             "  Your code is the same folder, so every change to it stays.",
             "  The old one starts with the databases, logins and settings that it had when it moved.",
             "  What you changed since then in the new one does not come along: settings, Git logins, databases and new conversations. "
             f"It is kept, and hm update {p.name} brings you back to it.",
-            *([line.replace("nothing here", "nothing in the old one") for line in strangers]), "",
+            *_nobody_can_open(p.dir, "in the old one"), "",
             f"The new {p.name} stops" + (f", and with it what runs in it now: {', '.join(now)}." if now else ". No tool or shell is running in it.")]
 
 
@@ -465,7 +525,8 @@ def _start_old(name):
     say(f"Starting the old {name}")
     try:
         if f"hm-{name}" in there:
-            _start_again(name, list(there))
+            was, all_of_it = _before(name, there), {*there, *([f"hm-{name}-docker"] if _uses_private_docker(name) else [])}
+            _start_again(name, {**was, "running": sorted({*was["running"], *all_of_it})})
         else:
             _v02("up", name, there)
     except HmError as e:
@@ -475,32 +536,57 @@ def _start_old(name):
         f"To go to the new setup again: hm update {name}")
 
 
-def _start_again(name, containers):
-    """Starts these old containers, and sees that the private Docker answers. Docker 28.0.4 uses the AppArmor profile of a
-    privileged container only when it is made. So on Ubuntu a private Docker that was stopped cannot start there."""
+def _uses_private_docker(name):
+    """hm up --no-docker of 0.2 made a project without one, also when its settings say otherwise."""
+    return "DOCKER_HOST=tcp://docker:" in docker.old_try(["inspect", "-f", "{{.Config.Env}}", f"hm-{name}"])[1]
+
+
+def _start_again(name, was):
+    """Starts the old containers that ran, and sees that the private Docker answers. Docker 28.0.4 uses the AppArmor profile
+    of a privileged container only when it is made. So on Ubuntu a private Docker that was stopped cannot start there."""
+    main, private = f"hm-{name}", f"hm-{name}-docker"
+    for container in was["stopping"]:   # when the docker command is cut off, Docker itself goes on stopping it. This waits for that
+        if _old_side(name).get(container, {}).get("running"):
+            _stop_container(name, container)
     there = _old_side(name)
-    for container in sorted(containers, reverse=True):   # its private Docker first
-        if not there[container]["running"]:
+    for container in (private, main):
+        if container in was["running"] and container in there and not there[container]["running"]:
             code, out = docker.old_change(["start", container])
             if code != 0:
-                raise HmError(f"it does not start: {out.strip()}")
-    private = f"hm-{name}-docker"
-    if f"hm-{name}" not in containers:
-        return
-    if private not in there and not (old.env_file(name).is_file() and old.read_env(old.env_file(name)).get("HM_DOCKER") == "1"):
-        return
-    if private in there:
-        if _private_docker_answers(name):
-            return
-        say(f"The private Docker of the old {name} does not start again, so hm makes its container again. That one holds nothing: databases, "
-            "images and logins are in volumes, and stay.")
-        for args in (["stop", "-t", STOP_SECONDS, private], ["rm", private]):
-            code, out = docker.old_change(args)
-            if code != 0:
-                raise HmError(f"its private Docker does not answer: {out.strip()}")
-    _v02("up", name, there)   # also when this was cut off after the rm
-    if not _private_docker_answers(name):
-        raise HmError(f"its private Docker does not answer. Its databases are not lost. To see why: docker logs {private}")
+                raise HmError(f"it does not start: {out.strip()}\nIf that cannot be solved, 0.2 can make its containers again: hm down {name}, then "
+                              f"hm up {name if old.env_file(name).is_file() else there[container]['folder']}. Its databases, images and logins stay. "
+                              "Programs that you installed by hand in the old container are lost.")
+    if main in was["running"] and private in was["running"]:
+        if private in there and not _private_docker_answers(name):
+            say(f"The private Docker of the old {name} does not start again, so hm makes its container again. That one holds nothing: databases, "
+                "images and logins are in volumes, and stay.")
+            for args in (["stop", "-t", STOP_SECONDS, private], ["rm", private]):
+                code, out = docker.old_change(args)
+                if code != 0:
+                    raise HmError(f"its private Docker does not answer: {out.strip()}")
+            del there[private]
+        if private not in there:   # also when this was cut off after the rm
+            _make_private_docker(name, there[main]["folder"])
+            if not _private_docker_answers(name):
+                raise HmError(f"its private Docker does not answer. Its databases are not lost. To see why: docker logs {private}")
+    there = _old_side(name)
+    if not all(there.get(container, {}).get("running") for container in was["running"]):
+        raise HmError("it stopped again. To see why: docker logs " + (main if there.get(private, {}).get("running") else private))
+
+
+def _make_private_docker(name, folder):
+    """With the files of 0.2, as hm up does it. But hm up could also make the project's own container again, when its image or its
+    settings are newer than that, and everything outside of its volumes would be lost."""
+    values = old.read_env(old.env_file(name)) if old.env_file(name).is_file() else {}
+    files = ["compose.yaml", "compose.docker.yaml"]
+    with contextlib.suppress(OSError):
+        if open("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read().strip() == "1":
+            files.append("compose.apparmor.yaml")
+    limits = {f"{key}_LIMIT": values.get(key) if values.get(key) not in (None, "", "none") else "0" for key in ("HM_MEM", "DOCKER_MEM")}
+    code, out = docker.old_change(["compose", "--progress", "quiet", *(word for file in files for word in ("-f", str(old.V02.parent / file))),
+                                   "up", "-d", "--no-build", "--no-deps", "docker"], env={"PROJECT_NAME": name, "PROJECT_DIR": folder, **limits})
+    if code != 0:
+        raise HmError(f"its private Docker could not be made again: {out.strip()}\nIts databases are not lost.")
 
 
 def _private_docker_answers(name):
@@ -517,7 +603,10 @@ def _private_docker_answers(name):
 def _v02(command, name, there):
     """The scripts of hm 0.2 know how its containers are made. Without a settings file they know a project by its folder."""
     what = name if old.env_file(name).is_file() else there.get(f"hm-{name}", {}).get("folder", name)
-    if runner([str(old.V02), command, what], stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode != 0:
+    # Not straight to the terminal: when that is gone, the script would end at its first message.
+    done = runner([str(old.V02), command, what], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    say(docker._text(done.stdout).strip())
+    if done.returncode != 0:
         raise HmError(f"hm {command} of 0.2 failed, see above.")
 
 

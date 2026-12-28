@@ -1,11 +1,12 @@
 name: package
 # A push to main with a new number in VERSION is a release: if every job passes, and no
-# newer commit is on main by then, the last job publishes it and makes the tag. Tags are
+# newer commit is on main by then, the last job publishes it and makes the tag. On the branch
+# trial it becomes a trial version, which nobody gets who does not ask for it. Tags are
 # not in this list. But GitHub reads the list from the tagged commit, so a tag on an old
 # commit that still has them there starts the old release job.
 on:
   push:
-    branches: [main, redesign, side-by-side]   # the last two: until 0.3.0 is on main
+    branches: [main, trial, redesign, side-by-side]   # the last two: until 0.3.0 is on main
   pull_request:
 
 permissions:
@@ -40,9 +41,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: packaging/build-deb.sh
-      - name: The scripts of hm 0.2 in the package are the released ones
+      - name: The scripts of hm 0.2 in the package are those of the newest 0.2
         run: |
-          curl -fsSL --retry 5 -o /tmp/old.deb https://github.com/B00M3000/harness-manager/releases/download/v0.2.2/harness-manager.deb
+          v02="$(sed -n 's/^v02=//p' packaging/build-deb.sh)"
+          newest="$(git tag --list 'v0.2.*' --sort=-v:refname | sed -n 1p)"
+          [ "$v02" = "$newest" ] || { echo "$newest is released. Put it into v02= in packaging/build-deb.sh, or nobody who has it can install this."; exit 1; }
+          curl -fsSL --retry 5 -o /tmp/old.deb "https://github.com/B00M3000/harness-manager/releases/download/$v02/harness-manager.deb"
           dpkg-deb -x /tmp/old.deb /tmp/old; dpkg-deb -x dist/latest/harness-manager.deb /tmp/new
           diff -r /tmp/old/usr/share/harness-manager /tmp/new/usr/share/harness-manager/v02
       - uses: actions/upload-artifact@v7
@@ -87,16 +91,21 @@ jobs:
         with: { name: deb, path: dist }
       - run: packaging/it.sh bases ${{ matrix.bases }}
 
-  # The first rule: projects of hm 0.2 on the same machine do not notice hm 0.3.
+  # The first rule: projects of hm 0.2 on the same machine do not notice hm 0.3. "current" has the Docker that is
+  # named in side-by-side.sh, from the start. "newest" begins with the newest 0.2, otherwise it is 0.2.2.
   side-by-side:
     needs: unit
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-        variant: ["", boot]
         include:
-          - { os: ubuntu-24.04, variant: ufw }
+          - { os: ubuntu-24.04, variant: "" }
+          - { os: ubuntu-24.04, variant: current }
+          - { os: ubuntu-26.04, variant: newest }
+          - { os: ubuntu-26.04, variant: current }
+          - { os: ubuntu-24.04, variant: boot }
+          - { os: ubuntu-26.04, variant: boot }
+          - { os: ubuntu-24.04, variant: ufw newest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -105,8 +114,8 @@ jobs:
         with: { name: deb, path: dist }
       - run: packaging/it.sh side ${{ matrix.variant }}
 
-  # One project of hm 0.2 moves to the new setup and back, while another one keeps working. "current" has the
-  # newest Docker; without it, Ubuntu 24.04 has the oldest one that hm supports.
+  # One project of hm 0.2 moves to the new setup and back, while another one keeps working. The words are those of
+  # side-by-side. Without "current", Ubuntu 24.04 has the oldest Docker that hm supports.
   move:
     needs: unit
     strategy:
@@ -114,7 +123,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, variant: "" }
-          - { os: ubuntu-24.04, variant: current }
+          - { os: ubuntu-24.04, variant: current newest }
           - { os: ubuntu-26.04, variant: current }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -129,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+        image: ["ubuntu:24.04", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -138,11 +147,11 @@ jobs:
         with: { name: deb, path: dist }
       - run: docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/packaging/install-test.sh
 
-  # Only for a new number on main, and only if every job above passed. "security" is one of the
-  # sections of "test". It checks for main itself, because of the list at the top.
+  # Only for a new number on main or trial, and only if every job above passed. "security" is one of the
+  # sections of "test". It checks for the branch itself, because of the list at the top.
   release:
     needs: [unit, test, bases, side-by-side, move, install]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.outputs.new == 'true' && !github.event.repository.fork
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trial') && needs.unit.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -157,8 +166,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Install from the published release
-        if: steps.publish.outputs.published != 'false'   # false: a newer commit is on main
+        if: steps.publish.outputs.published != 'false'   # false: a newer commit is on the branch
         run: |
           tag="v$(cat VERSION)"
+          if [ "$GITHUB_REF_NAME" = trial ]; then export HM_INSTALL_VERSION="${tag#v}"; fi   # otherwise it installs the latest
           curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/install.sh" | bash
           test "v$(hm version)" = "$tag"

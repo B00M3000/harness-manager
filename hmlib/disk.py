@@ -12,20 +12,20 @@ RESERVE = 10 * GB   # stays free
 IMAGES = 5 * GB     # about what hm's own images and tools take
 
 
-def free():
-    """Bytes that are free where hm's Docker keeps its data, or will keep them."""
-    path = DATA
+def free(path=DATA):
+    """Bytes that are free there, or where that folder will be. DATA: where hm's Docker keeps its data."""
+    path = str(path)
     while not os.path.exists(path):
         path = os.path.dirname(path)
     return shutil.disk_usage(path).free
 
 
-def check(need=0):
+def check(need=0, path=DATA):
     """Raises when this would leave less than the reserve."""
-    now = free()
+    now = free(path)
     if now < RESERVE + need:
-        wanted = f"{RESERVE // GB} GB" + (f", and about {need // GB} GB for this" if need else "")
-        raise HmError(f"Too little disk space: {now / GB:.1f} GB is free. hm keeps {wanted}, because a full disk stops the databases in all of "
+        wanted = f"{RESERVE // GB} GB" + (f", and about {need / GB:.0f} GB for this" if need >= GB else "")
+        raise HmError(f"Too little disk space: {now / GB:.1f} GB is free for {path}. hm keeps {wanted}, because a full disk stops the databases in all of "
                       "your projects. Free some space, such as with: hm rm PROJECT. Nothing was changed.")
 
 

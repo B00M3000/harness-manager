@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 src="$PWD" t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 fail() { echo "FAILED: $1" >&2; [ ! -s "$t/out" ] || sed 's/^/  /' "$t/out" >&2; exit 1; }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
-export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com GITHUB_REPOSITORY=example/repo HM_PUBLISH_WAIT=0 YES=1
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com GITHUB_REPOSITORY=example/repo GITHUB_REF_NAME=main HM_PUBLISH_WAIT=0 YES=1
 export PATH="$t/bin:$PATH" GH_STATE="$t/github" ORIGIN="$t/origin.git"
 unset GITHUB_OUTPUT GH_FAIL GH_READ_ONLY
 
@@ -39,8 +39,8 @@ while [ $# -gt 0 ]; do
     --paginate) ;;
     --jq) shift ;;
     -X) method="$2"; shift ;;
-    -F) case "$2" in draft=*) fields+="$2"$'\n' ;; body=@*) cp "${2#body=@}" "$g/body" ;; *) fail "should be text: $2" ;; esac; shift ;;
-    -f) case "$2" in draft=*) fail "should not be text: $2" ;; *) fields+="$2"$'\n' ;; esac; shift ;;
+    -F) case "$2" in draft=*|prerelease=*) fields+="$2"$'\n' ;; body=@*) cp "${2#body=@}" "$g/body" ;; *) fail "should be text: $2" ;; esac; shift ;;
+    -f) case "$2" in draft=*|prerelease=*) fail "should not be text: $2" ;; *) fields+="$2"$'\n' ;; esac; shift ;;
     -*) fail "unexpected: gh api $1" ;;
     *) path="$1" ;;
   esac
@@ -52,19 +52,20 @@ id="${path#"$api/"}"
 case "$method $path" in
 "GET $api?per_page=100")
   ! broken list || { echo '{"message":"Bad Gateway"}'; fail "HTTP 502"; }
-  for r in $(cd "$g" && ls -d [0-9]* | sort -rn); do ! visible "$r" || echo "$(cat "$g/$r/tag") $(cat "$g/$r/draft") $r"; done ;;
+  for r in $(cd "$g" && ls -d [0-9]* | sort -rn); do ! visible "$r" || echo "$(cat "$g/$r/tag") $(cat "$g/$r/draft") $r $(cat "$g/$r/trial")"; done ;;
 "GET $api/latest") cat "$g/latest" ;;
 "GET $api/"*) visible "$id" || fail "HTTP 404"; for f in "$g/$id"/files/*; do echo "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; done ;;
 "POST $api")
   ! broken create || fail "HTTP 502"
   [ "$(field draft)" = true ] || fail "not made as a draft"
   id="$(($(cd "$g" && ls -d [0-9]* | sort -n | tail -n1) + 1))"; mkdir -p "$g/$id/files"; mv "$g/body" "$g/$id/notes"
-  field tag_name > "$g/$id/tag"; echo true > "$g/$id/draft"; echo "$id" ;;
+  field tag_name > "$g/$id/tag"; echo true > "$g/$id/draft"; field prerelease > "$g/$id/trial"; echo "$id" ;;
 "PATCH $api/"*)
   ! broken publish || fail "HTTP 502"
-  visible "$id" || fail "HTTP 404"; [ "$(field draft) $(field make_latest)" = "false true" ] || fail "not published as the latest"
+  visible "$id" || fail "HTTP 404"; case "$(field draft) $(field prerelease) $(field make_latest)" in "false false true"|"false true false") ;; *) fail "odd fields: $fields" ;; esac
   tag="$(field tag_name)"; [ -n "$tag" ] || fail "the draft lost its tag"
-  echo "$tag" > "$g/$id/tag"; echo false > "$g/$id/draft"; echo "$tag" > "$g/latest"
+  echo "$tag" > "$g/$id/tag"; echo false > "$g/$id/draft"; field prerelease > "$g/$id/trial"
+  [ "$(field make_latest)" = false ] || echo "$tag" > "$g/latest"
   git -C "$ORIGIN" rev-parse -q --verify "refs/tags/$tag" >/dev/null || git -C "$ORIGIN" tag "$tag" "$(field target_commitish)"
   ! broken answer || fail "connection lost" ;;
 "DELETE $api/"*) visible "$id" || fail "HTTP 404"; rm -r "${g:?}/$id" ;;
@@ -73,7 +74,7 @@ esac
 S
 chmod +x "$t/bin/gh"
 
-on_gh() { mkdir -p "$GH_STATE/$1/files"; echo "$2" > "$GH_STATE/$1/tag"; echo "$3" > "$GH_STATE/$1/draft"; }   # NUMBER TAG DRAFT
+on_gh() { mkdir -p "$GH_STATE/$1/files"; echo "$2" > "$GH_STATE/$1/tag"; echo "$3" > "$GH_STATE/$1/draft"; echo "${4:-false}" > "$GH_STATE/$1/trial"; }   # NUMBER TAG DRAFT [TRIAL]
 fresh() {   # a repository on GitHub with 0.1.0 released, and a clone of it, which is the current folder
   cd "$t"; rm -rf origin.git work github; on_gh 1 v0.1.0 false; echo v0.1.0 > github/latest
   git init -q --bare -b main origin.git; git clone -q origin.git work 2>/dev/null; cd work; git checkout -q -B main
@@ -132,9 +133,9 @@ refuses "Pull first" packaging/release.sh patch   # diverged
 git reset -q --hard origin/main~1; refuses "Pull first" packaging/release.sh patch   # behind
 is VERSION "$(cat VERSION)" 0.1.0
 
-# The workflow publishes from main only, and only that job can write.
+# The workflow publishes from main and trial only, and only that job can write.
 yml="$src/.github/workflows/package.yml"
-is "jobs limited to main" "$(grep -c "^    if: .*github.ref == 'refs/heads/main' &&" "$yml")" 1; is "jobs that can write" "$(grep -c ': write' "$yml")" 1
+is "jobs limited to these" "$(grep -cF "    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trial') &&" "$yml")" 1; is "jobs that can write" "$(grep -c ': write' "$yml")" 1
 
 # publish.sh --check
 fresh; is "new for a released number" "$(new)" new=false
@@ -159,6 +160,21 @@ works "already released, from this commit" packaging/publish.sh dist   # run aga
 first="$commit"; note "too late"; git push -q origin main; build
 refuses "is NOT in it" packaging/publish.sh dist; published v0.1.1 "$first"
 git checkout -q "$first"; build; works "already released, from this commit" packaging/publish.sh dist; git checkout -q main
+
+# A trial version comes from its own branch. It never becomes the latest release, and main goes on with lower numbers.
+on_trial() { git checkout -q "$1"; export GITHUB_REF_NAME="$1"; }
+fresh; git checkout -q -b trial; git push -q origin trial; on_trial trial; note "a trial"
+works "Trial version v0.2.0" packaging/release.sh minor; build; commit="$(git rev-parse HEAD)"
+is "main on GitHub" "$(on_github main)" "$(git rev-parse v0.1.0^{commit})"; is "new on trial" "$(new)" new=true
+works "It is a trial version: v0.1.0 is still the latest" packaging/publish.sh dist
+r="$(dirname "$(grep -lx v0.2.0 "$GH_STATE"/*/tag)")"
+is "trial" "$(cat "$r/draft" "$r/trial" "$GH_STATE/latest" | xargs) $(on_github v0.2.0)" "false true v0.1.0 $commit"
+works "already released, from this commit" packaging/publish.sh dist
+note "more"; packaging/release.sh patch >/dev/null 2>&1; is "a second trial" "$(cat VERSION) $(new)" "0.2.1 new=true"
+on_trial main; note "a fix"; packaging/release.sh patch >/dev/null 2>&1; is "main after a trial" "$(cat VERSION) $(new)" "0.1.1 new=true"
+build; works "v0.1.1 is published" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.1
+on_trial trial; build; works "v0.1.1 is still the latest" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.1
+on_trial main; GITHUB_REF_NAME=redesign refuses "Only main and trial" packaging/publish.sh dist
 
 # Only the newest commit on main is published: a fix under the same number is not left
 # out, also if the first commit passes before it, or is run again after it.

@@ -205,6 +205,14 @@ def version():
     return (ROOT / "VERSION").read_text().strip()
 
 
+def look_at(have):
+    """Raises when hm 0.2 is newer here than the scripts in this package: old projects would go back to older ones."""
+    brings = old.scripts()
+    if number(have) and number(brings) and number(brings) < number(have) < (0, 3, 0):
+        raise HmError(f"You have hm {have}, and hm {version()} brings the commands of {brings} for your old projects. That would be a step back for them. "
+                      f"Wait for a newer hm 0.3. Your hm {have} goes on.")
+
+
 def next_steps():
     """What an update means for the projects. Nothing in them changes, so there is nothing to ask."""
     waiting = old.names()
@@ -255,6 +263,8 @@ def update(argv):
         return move.undo(args.undo, args.yes)
     if args.project:
         return move.move(args.project, args.yes, args.stop_running)
+    if args.plan:
+        look_at(args.plan)
     if args.plan is not None or args.finish is not None:
         return show(*next_steps())
     have = version()

@@ -4,7 +4,7 @@ import os
 import re
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 
 from . import config, disk, docker, old, plan
@@ -47,7 +47,8 @@ def clean(text):
 
 def say(text):
     """hm's own messages go to stderr: stdout belongs to the command that runs, or to an editor."""
-    print(clean(text), file=sys.stderr, flush=True)
+    with suppress(OSError):   # the terminal can be gone, and what hm is doing then has to go on
+        print(clean(text), file=sys.stderr, flush=True)
 
 
 def confirm(lines, yes):
@@ -104,8 +105,19 @@ def create(p):
         _ensure(p)
 
 
+def ensure_reachable(p):
+    """What docker.inspect says about its container."""
+    try:
+        return docker.inspect(p.container)
+    except HmError:
+        if p.extra.get("from") and old.running(p.name):   # you went back to hm 0.2 for a while
+            raise HmError(f"{p.name} runs in your old setup (hm 0.2), and hm's own Docker does not answer. To use the old one: hm update --undo {p.name}") from None
+        raise
+
+
 def ensure_running(p):
-    if _running(docker.inspect(p.container)) and not _unfinished(p).exists():
+    found = ensure_reachable(p)
+    if _running(found) and not _unfinished(p).exists():
         return
     with lock(p):
         _ensure(p)
@@ -242,19 +254,13 @@ def _saved_packages(p):
 
 
 def _unpack_moved(p):
-    """Git logins and settings from 0.2.1, which hm update packed."""
+    """Git logins and settings from hm 0.2, which move.py packed for this new container. When it was cut off, it runs again."""
     tar = config.paths().data_dir / "moving" / f"{p.name}.tar"
     if p.isolated or not tar.exists():
         return
-    # There are newer ones when you moved to 0.3 before and went back to 0.2 in between. Keep a copy of
-    # those. A new project has nothing but an empty file from setup.sh. Every move has its own copy, named
-    # after the time of its tar, so when this runs again after a crash the copy stays the first one.
-    keep = ".config-before-update-" + time.strftime("%Y%m%d-%H%M%S", time.localtime(tar.stat().st_mtime))
-    unpack = (f'cd /home/dev && mkdir -p .config && if [ -n "$(find .config -type f -size +0 -print -quit)" ] && [ ! -e {keep} ]; then '
-              f'rm -rf {keep}.part && cp -a .config {keep}.part && mv {keep}.part {keep} && '
-              f'echo "The Git logins and settings that {p.name} had until now are kept in it, in ~/{keep}"; fi && tar -xf - -C .config')
     with open(tar, "rb") as f:
-        if docker.call(plan.exec_args(p, ["sh", "-c", unpack], tty=False, cwd="/"), stdin=f, stdout=sys.stderr) != 0:
+        if docker.call(plan.exec_args(p, ["sh", "-c", "mkdir -p /home/dev/.config && tar -xf - -C /home/dev/.config"], tty=False, cwd="/"),
+                       stdin=f, stdout=sys.stderr) != 0:
             raise HmError(f"Could not unpack the old Git logins from {tar}. To try again, run: hm start {p.name}")
     tar.unlink()
     # 0.2 did not do this for SSH addresses. It asks the servers, which may be down, and then it stays undone.

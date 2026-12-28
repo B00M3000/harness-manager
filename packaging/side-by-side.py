@@ -4,9 +4,15 @@
   hold LOG NAME HOST PORT      opens one connection, uses it all the time, and never connects again
   serve PORT                   what the two above talk to: a web server that also answers line by line
   inside LOG                   runs in the old project: its private Docker, and the internet
+  terminal hangup|ctrl-c TEXT... -- COMMAND...
+                               runs it on a terminal. When TEXT appears, the terminal goes away or gets a Ctrl-C.
+                               Ends when the command has ended, with its exit code
   summary FOLDER               failures by phase, from *.probe and the file phases. Exit code 1 if there are any"""
 import collections
+import contextlib
+import os
 import pathlib
+import pty
 import socket
 import socketserver
 import subprocess
@@ -84,6 +90,40 @@ def inside(file):
         time.sleep(2)
 
 
+def terminal(do, *words):
+    at = words.index("--")
+    pid, screen = pty.fork()
+    if pid == 0:
+        os.execvp(words[at + 1], words[at + 1:])
+    shown, seen = b"", 0
+
+    def more():
+        nonlocal shown
+        try:
+            new = os.read(screen, 1 << 16)
+        except OSError:   # it has ended
+            new = b""
+        shown += new
+        return new
+    for text in words[:at]:
+        while (found := shown.find(text.encode(), seen)) < 0 and more():
+            pass
+        if found < 0:
+            break
+        seen = found + 1
+        time.sleep(1)   # so it is in the middle of what it said
+        if do == "hangup":
+            os.close(screen)
+        else:
+            with contextlib.suppress(OSError):   # it has ended by itself
+                os.write(screen, b"\x03")
+    while do != "hangup" and more():
+        pass
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    print(shown.decode(errors="replace").replace("\r", ""))
+    return 2 if found < 0 else code
+
+
 def summary(folder):
     folder = pathlib.Path(folder)
     phases = [(float(line.split()[0]), line.split()[1]) for line in (folder / "phases").read_text().splitlines()]
@@ -106,4 +146,4 @@ def summary(folder):
     return bad or not total
 
 
-sys.exit({"probe": probe, "hold": hold, "serve": serve, "inside": inside, "summary": summary}[sys.argv[1]](*sys.argv[2:]))
+sys.exit({"probe": probe, "hold": hold, "serve": serve, "inside": inside, "terminal": terminal, "summary": summary}[sys.argv[1]](*sys.argv[2:]))
