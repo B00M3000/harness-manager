@@ -34,7 +34,7 @@ packaging/init-test.sh
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
 named `tty1`, `gh1`, `gitea1`, `forgejo1`, `iso1`, `iso2` and `base-*`. It creates and
 removes `/isolated` with `sudo`. It removes containers but
-leaves volumes and some files in `~/.config/harness-manager`. The GitHub part runs only
+leaves volumes, `~/ws/demo` and some files in `~/.config/harness-manager`. The GitHub part runs only
 if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 
 ## CI
@@ -44,7 +44,7 @@ if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run and `hm` without a new login; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount |
+| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run and `hm` without a new login; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10; logins stay in their project and survive `down`/`up`; isolated projects; the Python, Go, Rust, Java and Ubuntu bases |
 | `release` | `v*` tags, after `package` | Creates or fills in the GitHub release, then installs from it |
 

@@ -33,4 +33,10 @@ printf 'FROM busybox\nRUN echo built > /ok\nCMD ["cat","/ok"]\n' > "$p/Dockerfil
 in_c docker build -q -t t .
 [ "$(in_c docker run --rm t)" = built ]
 [ "$(in_c docker run --rm -v "$p:$p" busybox head -1 "$p/Dockerfile")" = "FROM busybox" ]
+
+echo "== memory"
+mem() { docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' hm-smoke hm-smoke-docker | sort -u; }
+[ "$(mem)" = "0 0" ] || { echo "capped by default: $(mem)"; exit 1; }
+HM_MEM=2g DOCKER_MEM=2g hm up "$p"
+[ "$(mem)" = "2147483648 2147483648" ] || { echo "2g cap not applied: $(mem)"; exit 1; }
 echo "all passed"
