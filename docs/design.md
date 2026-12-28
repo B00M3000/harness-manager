@@ -354,6 +354,9 @@ option or a word of it: `hm setup --check`, `hm update tools`, `hm set app port+
 - Results go to stdout, and questions and messages to stderr.
 - The commands of 0.2 are in `hmlib/old.py` until at least 1.0. They name the new command only when
   stderr is a terminal, so scripts see no difference.
+- **`hm ls`** asks the Docker of every running project at the same time, each for at most 5 seconds. Only the
+  exit code counts, because root in a project can print anything. Without an answer in the project's first
+  minute it says `starting`, after that `not answering`.
 - **Tab:** the shell files in `completion/` only ask `hm __complete LINE` and show its answer, so all
   three shells know the same. `hmlib/complete.py` reads files and never asks Docker, because it has to
   answer at once. So it does not know the accounts of an isolated project. It passes on only names

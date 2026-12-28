@@ -23,7 +23,7 @@ Docker's settings on your machine change too, so all of its containers stop and 
 |---|---|
 | Your code: it stays where it is | Databases, volumes, images and containers in a project's private Docker |
 | Logins, settings and history of Claude, Qwen and Antigravity | Agents that are running: they are stopped |
-| Git logins and Git settings of each project | Packages you installed by hand in a container |
+| Git logins and Git settings of each project, and the conversations of its `acpx` workers | Packages you installed by hand in a container |
 | Project settings: folder, base image, packages, ports, memory | Files in a container outside the project folder, `~/.config` and the tool logins |
 
 Containers of your own, outside hm, are hidden as well. `hm update` lists them before it asks.

@@ -41,7 +41,8 @@ never started. The break-out tests below replace it.
   busy. A problem with Antigravity is only a warning, because it is not pinned
 - New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
   plain `qwen` in `hm enter`, and as a worker with its own key
-- The move from 0.1.0, 0.2.1 and 0.2.4, back with `hm update --undo`, and forward again
+- The move from 0.1.0, 0.2.1, 0.2.4, and 0.2.5 as it was before its release, with conversations of workers that go on
+  afterwards; back with `hm update --undo`, and forward again
 - Releases with the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
   has other test jobs before `release`, and has not published anything yet
 
