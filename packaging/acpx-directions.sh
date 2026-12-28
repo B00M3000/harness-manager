@@ -12,13 +12,16 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)" port=18765 log="${TMPDIR:-/tmp}/acpx-model-$1${2:-}.log" bad=0
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
+# With its usual settings from the internet, Claude's auto mode asks its model whether a command is safe. The
+# made-up one cannot answer that, so Claude gets none and asks the editor.
 for a in default work; do
   mkdir -p "$HOME"/.accounts/{claude,qwen,agy}/$a
   for f in "$HOME"/.accounts/{claude,qwen}/$a/settings.json; do
     [ ! -e "$f" ] || grep -q "127.0.0.1:$port" "$f" || { echo "$f is a real account" >&2; exit 1; }
   done
   cat > "$HOME/.accounts/claude/$a/settings.json" <<EOF
-{"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:$port/claude-$a", "ANTHROPIC_AUTH_TOKEN": "key-claude-$a"}}
+{"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:$port/claude-$a", "ANTHROPIC_AUTH_TOKEN": "key-claude-$a",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"}}
 EOF
   cat > "$HOME/.accounts/qwen/$a/settings.json" <<EOF
 // Qwen Code accepts comments here.
