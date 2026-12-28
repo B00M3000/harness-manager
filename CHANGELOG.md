@@ -9,7 +9,10 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   new version say what it would change in your projects, and asks before installing.
   Use it for every upgrade from now on. `hm update --check` only looks.
 - Coming from 0.1.0, 0.2.0 or 0.2.1, run the install command once more to get it.
-  Projects, code and logins need no changes.
+  Projects, code and logins need no changes. A GitHub login made in 0.1.0 or 0.2.0
+  needs `hm auth PROJECT github` once.
+- The installer says so when an older `hm`, linked by hand, would run instead.
+- A [quick start](docs/quickstart.md) and a [cheat sheet](docs/cheatsheet.md).
 
 ## 0.2.1 - 2026-12-28
 

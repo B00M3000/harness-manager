@@ -8,7 +8,9 @@ from="$1" P="$HOME/ws/old" conf="$HOME/.config/harness-manager/old.env"
 fail() { echo "FAILED: $1" >&2; exit 1; }
 inside() { docker exec -w "$P" hm-old bash -c "$1"; }
 
-HM_INSTALL_VERSION="$from" HM_SKIP_SETUP=1 bash install.sh
+# Built from its tag, because v0.1.0 was published without files. Needs the tags in the clone.
+old="$(mktemp -d)"; git archive "v$from" | tar -x -C "$old"; (cd "$old" && packaging/build-deb.sh)
+HM_DOWNLOAD_URL="file://$old/dist/latest" HM_SKIP_SETUP=1 bash install.sh
 [ "$(hm version)" = "$from" ] || fail "$from is not installed"
 mkdir -p "$P" "$(dirname "$conf")"; echo code > "$P/file"
 printf '%s\n' "PROJECT_DIR=$P" HM_BASE_IMAGE=node:24-trixie HM_PACKAGES= HM_MEM=3g DOCKER_MEM=3g HM_DOCKER=1 HM_PORTS=3000 > "$conf"

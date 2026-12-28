@@ -32,13 +32,17 @@ main() {
   $sudo apt-get update -qq || true
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades "$tmp/harness-manager.deb" </dev/null >"$tmp/log" 2>&1 \
     || { cat "$tmp/log" >&2; exit 1; }
-  echo "harness-manager $(hm version) is installed."
+  echo "harness-manager $(/usr/bin/hm version) is installed."
+  # An hm linked by hand, from a cloned repository, would keep running the old version.
+  local first; first="$(command -v hm || echo /usr/bin/hm)"
+  [ "$(readlink -f "$first")" = /usr/share/harness-manager/hm ] \
+    || echo "Careful: your shell finds another hm first, at $first. To use this one: sudo rm $first"
 
   if [ -n "$before" ]; then
-    [ "$before" = "$(hm version)" ] || echo "It was $before. Your projects, code and logins are kept."
+    [ "$before" = "$(/usr/bin/hm version)" ] || echo "It was $before. Your projects, code and logins are kept."
     if [ -f /usr/share/harness-manager/update.sh ]; then echo "From now on, upgrade with: hm update"; fi
   elif [ "$(id -u)" -eq 0 ]; then echo "Next, as your normal user: hm setup, then hm init"
   elif [ -n "${HM_SKIP_SETUP:-}" ]; then echo "Next: hm setup, then hm init"
-  else hm setup </dev/null; fi
+  else /usr/bin/hm setup </dev/null; fi
 }
 main "$@"

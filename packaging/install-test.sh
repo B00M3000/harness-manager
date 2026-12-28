@@ -34,25 +34,12 @@ sudo -V 2>&1 | sed -n 1p
 rm /usr/local/bin/docker
 run /srv/ok            # running it again must be harmless
 
-# From the first release to this one: nothing to convert, and no hm update needed first.
 fail() { echo "FAILED: $1"; exit 1; }
-apt-get purge -y -qq harness-manager >/dev/null
-su dev -c "cat /repo/install.sh | HM_INSTALL_VERSION=0.1.0 HM_SKIP_SETUP=1 bash"
-[ "$(hm version)" = 0.1.0 ] || fail "0.1.0 is not installed"
-su dev -c 'mkdir -p ~/.config/harness-manager ~/code/old && cat > ~/.config/harness-manager/old.env' <<'S'
-PROJECT_DIR=/home/dev/code/old
-HM_BASE_IMAGE=python:3.13
-HM_PACKAGES=redis-server
-HM_MEM=8g
-DOCKER_MEM=8g
-HM_DOCKER=1
-HM_PORTS=3000
-S
-cp /home/dev/.config/harness-manager/old.env /tmp/old.env
-run /srv/ok | tee /tmp/out
-grep -q 'It was 0.1.0. Your projects, code and logins are kept' /tmp/out || fail "upgrade from 0.1.0"
-cmp /tmp/old.env /home/dev/.config/harness-manager/old.env || fail "0.1.0 settings were changed"
-out="$(su dev -c 'hm config old')"; grep -qx 'HM_BASE_IMAGE=python:3.13' <<<"$out" || fail "0.1.0 settings are not read"
+# A copy linked by hand hides the package, so the installer has to say so.
+ln -s /repo/hm /usr/local/bin/hm
+run /srv/ok > /tmp/out; grep -q 'finds another hm first, at /usr/local/bin/hm' /tmp/out || fail "a hidden install was not reported"
+rm /usr/local/bin/hm
+run /srv/ok > /tmp/out; ! grep -q 'another hm' /tmp/out || fail "false warning about another hm"
 
 # hm update, with a made-up newer release
 have="$(hm version)"

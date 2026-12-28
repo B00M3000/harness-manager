@@ -6,7 +6,7 @@ accounts. Each project can have its own rootless Docker daemon. Editors connect
 over ACP (Agent Client Protocol) through `docker exec`. It ships as a `.deb` for
 Debian and Ubuntu; the repo is public.
 
-Read `README.md` for the user's view, then this file. Read `docs/design.md` before
+Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
 
 ## File map
@@ -29,6 +29,7 @@ changing how containers, logins or Docker work.
 | `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
+| `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
 | `packaging/release.sh` | Bumps the version, commits, tags and pushes |
 | `.github/workflows/package.yml` | CI and release publishing |
@@ -60,14 +61,19 @@ Behaviour:
 When you add something:
 
 - **A command:** add it to the `case` in `hm` and to the comment block at the top.
-  `usage` prints lines 2-22, so change that range if the block grows.
+  `usage` prints lines 2-21, so change that range if the block grows.
 - **A setting:** add it to the `settings` array and `finish_settings` in `hm`,
   export it if Compose needs it, then add the option, question, summary line and
   help in `init.sh`. Values are single lines.
 - **A file needed at run time:** add it to the `install` lines in
   `packaging/build-deb.sh`, or the `.deb` will not contain it.
-- **User-visible changes:** update `README.md` and `## Unreleased` in
-  `CHANGELOG.md`, and add a check to a test script.
+- **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and
+  `## Unreleased` in `CHANGELOG.md`, and `docs/quickstart.md` if the first steps
+  change. Add a check to a test script. `packaging/docs-test.sh` must pass.
+- **A change to stored settings, logins or volumes:** the new version converts them
+  in `hm update --plan OLD` (before the install, changes nothing) and
+  `hm update --finish OLD` (after it). Keep both in every version, and test the
+  upgrade with `packaging/upgrade-test.sh`.
 
 Keep the code plain Bash with short comments that say why.
 
@@ -78,6 +84,7 @@ Without Docker, from the repo root:
 ```bash
 for f in hm init.sh update.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
 shellcheck -s bash -S error hm init.sh update.sh harness install.sh packaging/*.sh
+packaging/docs-test.sh
 packaging/build-deb.sh
 ```
 

@@ -33,7 +33,7 @@ hm_update() {
   done
   not_root
   [ "$here" = /usr/share/harness-manager ] && command -v dpkg >/dev/null \
-    || die "This hm runs from $here, not from the package. Update it there with: git pull"
+    || die "This hm runs from $here, not from the package. Update it there with git pull, or switch to the package with the install command in the README."
 
   # HM_DOWNLOAD_URL and HM_LATEST are used by the tests.
   new="${HM_LATEST:-}"

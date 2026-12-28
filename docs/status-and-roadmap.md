@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, while 0.2.0 was being released. Check the releases page and the
+Written on 2026-12-28, last changed for 0.2.2. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -27,6 +27,12 @@ Added in 0.2.1, on Ubuntu 26.04:
 - The `package` job on a 26.04 runner: image build, accounts, ACP, and Docker inside a
   project. Nobody checked that this runner restricts user namespaces, which is when the
   AppArmor profile is used. `hm init` and Git logins are tested on 24.04 only
+
+Added in 0.2.2:
+
+- `hm update` in clean containers, against a made-up newer release: damaged, missing
+  and mismatched downloads, no terminal, and a new version that refuses
+- A running 0.1.0 project upgraded to the current build
 
 ## Not verified
 
@@ -146,4 +152,5 @@ Goal: remove everything except the code. `hm down` leaves volumes and settings.
 
 The maintainer considered this and put it off. If it is picked up later, use a signed
 apt repository with unattended-upgrades. Never restart containers automatically: that
-cuts off running agents. Until then, users run the installer again.
+cuts off running agents. `hm update`
+(since 0.2.2) is started by hand.

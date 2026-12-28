@@ -4,6 +4,9 @@ One container per project with Claude Code, Qwen Code and Antigravity CLI
 installed. Run the same tool twice on different accounts, build Docker images
 inside, and connect editors over ACP.
 
+**[Quick start](docs/quickstart.md)**: from nothing to a working agent.
+**[Cheat sheet](docs/cheatsheet.md)**: every command on one page.
+
 ## Setup
 
 Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.

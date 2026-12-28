@@ -193,7 +193,7 @@ only when there is one.
 A `.deb` puts everything in `/usr/share/harness-manager` and links `/usr/bin/hm`.
 Images are built on the user's machine because they depend on its UID, base image and
 packages. The `.deb` cannot install Docker from `postinst`, since apt holds its lock
-then, so `hm setup` does it. `install.sh` checks a SHA-256 file from the same release:
+then, so `hm setup` does it. `install.sh` and `hm update` check a SHA-256 file from the same release:
 that catches damaged downloads, not a compromised release.
 
 ## Docker group without a new login

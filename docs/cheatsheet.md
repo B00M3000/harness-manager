@@ -1,0 +1,76 @@
+# Cheat sheet
+
+`app` is your project's name. New here? See the [quick start](quickstart.md).
+
+## Every day
+
+| I want to | Command |
+|---|---|
+| Start an agent | `hm run app claude`, `hm run app qwen`, `hm run app agy` |
+| Use another account | `hm run app claude@work` |
+| Continue the last Claude conversation | `hm run app claude --continue` |
+| Open a shell in the project | `hm enter app`, or just `hm enter` in its folder |
+| Run one command inside | `hm enter app -- npm test` |
+| See what is running | `hm ls` |
+| See the accounts used | `hm accounts app` |
+
+## Projects
+
+| I want to | Command |
+|---|---|
+| Set one up | `hm init` |
+| Set one up without questions | `hm init ~/ws/app --yes --repo URL --image python` |
+| See its settings | `hm config app` |
+| Change its settings | Edit `~/.config/harness-manager/app.env`, then `hm build app` and `hm up app` |
+| Start it, or apply new settings | `hm up app` |
+| Remove its containers | `hm down app`. Code, logins and images stay |
+
+`hm up` can restart the project and `hm down` removes its containers. Both end agents
+that are running in it.
+
+## Git logins
+
+| Server | Command |
+|---|---|
+| GitHub | `hm auth app github` |
+| Gitea | `hm auth app gitea https://git.example.com` |
+| Forgejo | `hm auth app forgejo https://git.example.com` |
+
+GitHub signs you in through your browser; the others ask for a token. Never put a token
+on the command line. Scripts pass it in `HM_GIT_TOKEN`.
+
+## Services and ports
+
+| From | How to reach it |
+|---|---|
+| Inside, a server an agent started | `localhost:3000` |
+| Inside, a container an agent started | `docker:5432`, not `localhost` |
+| The machine | Add `HM_PORTS=127.0.0.1:3000:3000` to the settings, then `hm up app` |
+| Your laptop | The same, then `ssh -L 3000:localhost:3000 your-server` |
+
+## Upgrades
+
+| I want to | Command |
+|---|---|
+| See if there is a new version | `hm update --check` |
+| Upgrade `hm` | `hm update` |
+| Read how upgrades work | `hm update --help` |
+| Get newer tools in a project | `hm build app`, then `hm up app` |
+| See the version | `hm version` |
+
+## Setup and editors
+
+| I want to | Command |
+|---|---|
+| Install or repair Docker access | `hm setup` |
+| Connect an editor over ACP | `hm acp app claude`; see [zed-settings.json](../zed-settings.json) |
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Your code | The project folder on the machine, `~/ws/NAME` by default |
+| Settings | `~/.config/harness-manager/app.env` |
+| Tool logins, all projects | Docker volume `hm-accounts` |
+| Git logins, one project | Docker volume `hm-app_git-auth` |
+| The project's own Docker images and data | Docker volume `hm-app_docker-data` |

@@ -21,6 +21,7 @@ jobs:
       - name: Check that the tag matches VERSION
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - run: packaging/docs-test.sh
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
       - name: Test install.sh on clean systems
@@ -55,6 +56,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }   # the test builds the old version from its tag
       - run: packaging/build-deb.sh
       - run: packaging/upgrade-test.sh 0.1.0
 

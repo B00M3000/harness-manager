@@ -5,8 +5,9 @@
 No Docker needed:
 
 ```bash
-for f in hm init.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh harness install.sh packaging/*.sh
+for f in hm init.sh update.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
+shellcheck -s bash -S error hm init.sh update.sh harness install.sh packaging/*.sh
+packaging/docs-test.sh
 packaging/build-deb.sh
 dpkg-deb -c dist/latest/harness-manager.deb
 ```
@@ -15,7 +16,7 @@ dpkg-deb -c dist/latest/harness-manager.deb
 shellcheck 0.9 reports known noise: SC1007 (`local x= y=`), SC2034 and SC2154
 (variables shared between `hm` and `init.sh`), SC2155, SC1091, SC2015, SC2016 and
 SC2086 (`$sudo` in `install.sh`). Look at any other code, or a new place for these.
-CI runs neither check, so run them yourself.
+CI runs `docs-test.sh` but not the first two, so run them yourself.
 
 With Docker, `./hm` runs from the checkout; it finds its files beside itself. On
 Ubuntu, the sidecar also needs the AppArmor profile from the `.deb`, or use
@@ -29,6 +30,7 @@ sudo apt-get install -y ./dist/*.deb
 docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash /repo/packaging/install-test.sh
 packaging/smoke-test.sh
 packaging/init-test.sh
+packaging/upgrade-test.sh 0.1.0   # installs that version first; needs the git tags
 ```
 
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
@@ -43,12 +45,13 @@ if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run and `hm` without a new login; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; docs match the code; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
+| `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade |
 | `release` | `v*` tags, after `package` | Creates or fills in the GitHub release, then installs from it |
 
-`release` does not wait for `init`, so that slow tests do not hold it up. Check that
-`init` passed on `main` before you tag.
+`release` does not wait for `init` and `upgrade`, so that slow tests do not hold it up.
+Check that both passed on `main` before you tag.
 
 ## Release
 
@@ -63,7 +66,7 @@ options, saved settings, or stored logins that existing users would have to fix.
 
 1. List the changes under `## Unreleased` in `CHANGELOG.md`; they become the release
    notes. Commit and push to `main`.
-2. Wait for `package` and `init` to pass.
+2. Wait for `package`, `init` and `upgrade` to pass.
 3. On a clean `main` that matches GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
    `CHANGELOG.md`, commits, tags, and pushes both together.
@@ -100,7 +103,7 @@ git push origin v1.2.3
 ACP adapter together, then let the ACP test confirm that they work.
 
 Docker caches layers, so `gh` is refreshed only when its layer is rebuilt. Users get
-new tools by upgrading `hm`, then running `hm build` and `hm up PROJECT`.
+new tools with `hm update`, then running `hm build` and `hm up PROJECT`.
 
 ## Gotchas
 
@@ -118,7 +121,7 @@ new tools by upgrading `hm`, then running `hm build` and `hm up PROJECT`.
   the pipe early. This caused a false CI failure. Use `sed -n 1p`.
 - **Releases made on the GitHub website** work: the workflow adds the files to a
   release that already exists. Before v0.2.0 it did not, so v0.1.0 has no files and
-  should be ignored. Bump `VERSION` and `CHANGELOG.md` on `main` first.
+  should be ignored; `upgrade-test.sh` builds it from its tag. Bump `VERSION` and `CHANGELOG.md` on `main` first.
 - **A `.env` edited by hand** skips the checks in `hm init`. Write ports in full, such
   as `127.0.0.1:3000:3000`. A bare `3000` gets a random host port on every interface.
 - **A project name ending in `-docker`** can clash with another project's sidecar:
