@@ -82,8 +82,8 @@ dpkg-deb --root-owner-group --build "$root" "dist/$deb"
 cp "$tmp/rpm/RPMS/noarch/$rpm" dist/
 cp "dist/$deb" dist/latest/harness-manager.deb
 cp "dist/$rpm" dist/latest/harness-manager.rpm
-# hm 0.2.2 updates only if checking this file gives one line, for its .deb. So the other
-# files are comments, which sha256sum skips. Whoever needs them removes the "# " first.
+# hm 0.2.2 to 0.2.4 update only if checking this file gives one line, for the .deb. So the
+# other files are comments, which sha256sum skips. Whoever needs them removes the "# ".
 cd dist
 (cd latest && sha256sum harness-manager.deb && sha256sum harness-manager.rpm | sed 's/^/# /') > latest/SHA256SUMS
 sha256sum "$deb" "$rpm" | sed 's/^/# /' >> latest/SHA256SUMS

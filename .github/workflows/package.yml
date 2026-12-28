@@ -1,15 +1,43 @@
 name: package
+# A push to main with a new number in VERSION is a release: if every job passes, and no
+# newer commit is on main by then, the last job publishes it and makes the tag. Tags are
+# not in this list. But GitHub reads the list from the tagged commit, so a tag on an old
+# commit that still has them there starts the old release job.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
+  # Quick checks, and the one .deb and .rpm that the other jobs test and that get published.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/docs-test.sh
+      - run: packaging/release-test.sh
+      - run: packaging/git-login-test.sh
+      - name: Check that VERSION has release notes, and whether it is new
+        id: version
+        run: packaging/publish.sh --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: packaging/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist
+          if-no-files-found: error
+          overwrite: true   # when the whole run is started again
+
   package:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -18,22 +46,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - name: Check that the tag matches VERSION
-        if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
-      - run: packaging/docs-test.sh
-      - run: packaging/git-login-test.sh
-      - run: packaging/build-deb.sh
-      - run: sudo apt-get install -y ./dist/*.deb
-      - run: packaging/smoke-test.sh
-      - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-24.04'
+      - uses: actions/download-artifact@v4
         with:
           name: deb
           path: dist
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: packaging/smoke-test.sh
 
   # install.sh and hm update on clean systems. Debian is tested, but not promised.
   install:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -42,11 +64,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
       - run: packaging/install-test.sh ${{ matrix.image }}
 
   # The .rpm in a real Fedora with SELinux enforcing. moby is Fedora's own Docker, which
   # also confines the containers; ce is the one that "hm setup" installs.
   fedora:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -57,19 +84,26 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
       - run: |
           sudo chmod 666 /dev/kvm
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
       - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} install build project enter tools acp inner port downup update moved reboot kept
 
-  # Slower checks run alongside, so they do not hold up a release.
   init:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - run: packaging/build-deb.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
       - run: sudo apt-get install -y ./dist/*.deb
       - run: packaging/init-test.sh
         env:
@@ -78,38 +112,41 @@ jobs:
 
   # A running project made by the first release keeps everything.
   upgrade:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }   # the test builds the old version from its tag
-      - run: packaging/build-deb.sh
-      - run: packaging/upgrade-test.sh 0.1.0
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: [package, install, fedora]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
       - uses: actions/download-artifact@v4
         with:
           name: deb
+          path: dist
+      - run: packaging/upgrade-test.sh 0.1.0
+
+  # Only for a new number on main, and only if every job above passed. It checks for
+  # main itself, in case someone adds a branch to the list at the top.
+  release:
+    needs: [build, package, install, fedora, init, upgrade]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.new == 'true' && !github.event.repository.fork
+    concurrency: release   # one at a time; the next one sees what this one published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
         with:
-          path: repo
-      - name: Publish with the changelog entry as notes
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$1=="##"{on=($2==v)} on && $1!="##"' repo/CHANGELOG.md > notes.md
-          # The release may already exist, if it was made on the website.
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" *.deb *.rpm latest/* --repo "$GITHUB_REPOSITORY" --clobber
+          name: deb
+          path: dist
+      - id: publish
+        run: packaging/publish.sh dist
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Install from the published release
+        if: steps.publish.outputs.published != 'false'   # false: a newer commit is on main
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | bash
-          test "v$(hm version)" = "$GITHUB_REF_NAME"
+          tag="v$(cat VERSION)"
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/install.sh" | bash
+          test "v$(hm version)" = "$tag"

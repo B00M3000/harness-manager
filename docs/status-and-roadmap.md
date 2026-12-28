@@ -41,7 +41,12 @@ Added in 0.2.3:
 - With a stand-in server: an `fj` login for https is never sent over http, a server cannot
   claim another's SSH addresses, and removed address settings stay removed
 
-Added in 0.2.4, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
+Changed after 0.2.3: a release is published by the CI run that tested it, and gets its
+tag last. `packaging/release-test.sh` covers `release.sh` and `publish.sh` with a
+stand-in for `gh`: failures half way, a second run, left-over drafts, two commits with one
+number, and taking a number back.
+
+Added after 0.2.4, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
 
 - In the regular CI, on 44 with Fedora's `moby-engine` and on 45 with Docker from get.docker.com:
   installing the `.rpm` with `install.sh`; Tab completion; `hm setup`; image build; tool versions;
@@ -52,12 +57,14 @@ Added in 0.2.4, on Fedora 44 and 45 in a virtual machine with SELinux enforcing 
 - SELinux denied nothing, except reading a file that was moved into the project, which is
   described in the README
 
-Added in 0.2.4, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
+Added after 0.2.4, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
 checksum, a package that cannot be installed, going back to an older version, and (not on
 Fedora) an update from the published 0.2.2.
 
 ## Not verified
 
+- The first release published this way on GitHub itself. Remove this line once a
+  `release` job has passed for a new number
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
@@ -65,6 +72,7 @@ Fedora) an update from the published 0.2.2.
 - Zed, or any other real editor
 - Systems other than Ubuntu (24.04, 26.04) and Fedora (44, 45). They are not supported.
   Debian 13 is tested for `install.sh` and `hm update` only, and not promised
+- A published release with an `.rpm`. CI tests the same files and scripts before they are published
 - Fedora Workstation and Server: the tests use the Cloud image. Atomic is not supported
 - arm64
 - The sidecar writing to the project with a UID other than the CI runner's

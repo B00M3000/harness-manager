@@ -22,7 +22,7 @@ The installer checks the download, installs the `.deb` on Ubuntu or the `.rpm` o
 and runs `hm setup`. To do it by hand, download the package from the releases page, install
 it with `sudo apt install ./FILE` or `sudo dnf install ./FILE`, then run `hm setup`.
 To go back to an older version, put `HM_INSTALL_VERSION=1.2.3` before `bash` in the command
-above. The `.rpm` exists from 0.2.4 on.
+above. Releases up to 0.2.4 have no `.rpm`.
 
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
 to the `docker` group. That group is equivalent to root access on the machine.
@@ -31,7 +31,8 @@ On Fedora, leave SELinux on. Docker from get.docker.com does not use it for cont
 and `hm` does not change that. Fedora's own Docker does: before you install `hm`, run
 `sudo dnf install moby-engine docker-compose docker-buildx`. Then an agent cannot read a
 file that you *moved* into the project, only copied ones. To correct that, run
-`chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`.
+`chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`. Never use your
+home folder as a project there: Docker would change the SELinux label of everything in it.
 
 ### Upgrade
 
@@ -40,10 +41,10 @@ hm update           # shows what is new, asks, then installs it
 hm update --check   # only looks
 ```
 
-Use `hm update` for every upgrade of the package. Before installing, it asks the new version what it
-would change in your projects, and stops if something is in the way. If a new version
-stores things differently, this command converts your projects, and says first what
-is kept and what is not.
+Use `hm update` for every upgrade of the package. Before installing, it asks the new
+version what it would change in your projects, and stops if something is in the way. If a
+new version stores things differently, this command converts your projects, and says first
+what is kept and what is not.
 
 Versions before 0.2.2 do not have it: run the install command once more instead.
 Projects, code and logins from 0.1.0 and later work as they are.
@@ -149,8 +150,11 @@ Versions follow [semantic versioning](https://semver.org).
 
 1. Change the tool versions in `Dockerfile` if needed. Antigravity and `gh` have
    no pinned version; each build takes the latest.
-2. List the changes under `## Unreleased` in `CHANGELOG.md`, commit and push.
-3. Run `packaging/release.sh patch`, `minor` or `major`.
+2. List the changes under `## Unreleased` in `CHANGELOG.md` and commit.
+3. Run `packaging/release.sh patch`, `minor` or `major`. It pushes your commits and the
+   new number to `main` together.
 
-GitHub Actions builds the image, tests it, and publishes the `.deb` and the `.rpm`. To build
+GitHub Actions tests that commit. If every test passes, it publishes the `.deb` and the
+`.rpm` it tested and makes the tag. If one fails, there is no tag and no release. Push
+nothing else to `main` until it is out: only the newest commit is published. To build
 both locally, run `packaging/build-deb.sh`.

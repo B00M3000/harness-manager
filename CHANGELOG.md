@@ -5,6 +5,23 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
+  `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
+  it from a clone, run the install command, then remove your link as it says.
+- The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
+  work with the `.deb`, but that is not promised.
+
+## 0.2.4 - 2026-12-28
+
+- `hm ls` lists projects, not containers: one line each, with the state, whether its
+  private Docker is ready, and the folder. Projects that are not started are listed too.
+- Tab completes commands, project names, tools and accounts in bash. Open a new
+  terminal after the upgrade.
+- Clear messages instead of Docker's own when a project is stopped or does not exist.
+  `hm up` and `hm down` no longer print container names.
+
+## 0.2.3 - 2026-12-28
+
 - Git logins just work. After `hm init`, `hm auth`, or a login with `fj`, `gt` or `gh`
   itself inside the project, plain `git` can clone, fetch and push. Before, a login made
   with `fj auth add-token` was only known to `fj`.
@@ -21,17 +38,6 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   make SSH addresses work. An older `fj` login to a server without https needs
   `hm auth PROJECT forgejo http://...` once: `fj` does not say that it was for `http://`, and a
   token is never sent over plain http on a guess.
-- `hm ls` lists projects, not containers: one line each, with the state, whether its
-  private Docker is ready, and the folder. Projects that are not started are listed too.
-- Tab completes commands, project names, tools and accounts in bash. Open a new
-  terminal after the upgrade.
-- Clear messages instead of Docker's own when a project is stopped or does not exist.
-  `hm up` and `hm down` no longer print container names.
-- Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
-  `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
-  it from a clone, run the install command, then remove your link as it says.
-- The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
-  work with the `.deb`, but that is not promised.
 
 ## 0.2.2 - 2026-12-28
 

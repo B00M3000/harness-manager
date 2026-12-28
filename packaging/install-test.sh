@@ -2,7 +2,7 @@
 # Tests install.sh, hm update and going back, in a clean container:
 #   packaging/install-test.sh IMAGE        such as ubuntu:24.04 or fedora:45
 #   packaging/install-test.sh --releases   only make the made-up releases, in dist/test
-# Needs what build-deb.sh needs, and Docker.
+# Tests the packages in dist/, if they are there. Needs what build-deb.sh needs, and Docker.
 set -euo pipefail
 have="$(cat "$(dirname "$0")/../VERSION")"
 if [ "${1:-}" != --inside ]; then
@@ -14,7 +14,9 @@ if [ "${1:-}" != --inside ]; then
     (cd "$w" && packaging/build-deb.sh >/dev/null); mv "$w/dist/latest" "dist/test/$1"; rm -rf "$w"
     printf '# Changelog\n\n## Unreleased\n\nnot yet\n\n## %s - 2030-01-01\n\nnew thing \033[31m\n\n## %s - 2029-01-01\n\nold thing\n' "$2" "$have" > "dist/test/$1/CHANGELOG.md"
   }
-  release ok "$have"
+  # The packages in dist/, which CI publishes if they pass. Without them, new ones.
+  [ -f "dist/harness-manager_${have}_all.deb" ] || packaging/build-deb.sh >/dev/null
+  cp -r dist/latest dist/test/ok
   release new 99.0.0
   # Its answer to "hm update --plan" is no.
   release blocked 99.0.0 '$a hm_update() { echo "an agent is running ($1 $2)"; exit 3; }' update.sh

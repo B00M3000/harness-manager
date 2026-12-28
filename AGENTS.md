@@ -38,8 +38,10 @@ changing how containers, logins or Docker work.
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
 | `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM, installs the `.rpm` and runs `fedora-test.sh` in it |
 | `packaging/fedora-test.sh` | Tests `hm` on Fedora with SELinux enforcing, and lists what SELinux denied |
-| `packaging/release.sh` | Bumps the version, commits, tags and pushes |
-| `.github/workflows/package.yml` | CI and release publishing |
+| `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |
+| `packaging/publish.sh` | Run by CI only: publishes the tested packages, which makes the tag |
+| `packaging/release-test.sh` | Tests those two with throwaway repositories and a stand-in `gh` |
+| `.github/workflows/package.yml` | CI, and publishing when `VERSION` on `main` is new |
 
 On a user's machine: settings are in `~/.config/harness-manager/PROJECT.env`,
 containers are `hm-PROJECT` and `hm-PROJECT-docker`, harness logins are in the
@@ -66,7 +68,7 @@ Behaviour:
 - Do not restart containers automatically: that cuts off running agents.
 - Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.
 - Keep the plain line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in
-  0.2.2 refuses the file otherwise.
+  0.2.2 to 0.2.4 refuses the file otherwise.
 
 When you add something:
 
@@ -96,6 +98,7 @@ Without Docker, from the repo root:
 for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do bash -n "$f"; done
 shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
+packaging/release-test.sh
 packaging/git-login-test.sh   # needs jq and python3
 packaging/build-deb.sh        # needs dpkg-deb and rpmbuild
 ```
@@ -116,12 +119,29 @@ tested.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `package`, `install`,
-`fedora`, `init` and `upgrade`. A `v*` tag also runs `release`, which publishes both
-packages. To release: list changes under `## Unreleased`, push, wait for all of them to pass, then run
-`packaging/release.sh patch|minor|major`. Release only when the maintainer asks.
-Some agent sessions cannot push tags; then the
-maintainer pushes the tag, or publishes the release on the GitHub website.
+Pushes to `main` and pull requests run the CI jobs `build`, `package`, `install`,
+`fedora`, `init` and `upgrade`.
+
+**A new number in `VERSION` on `main` publishes a release**, whether you push it or
+merge it. If every job passes, the same run publishes the packages it tested and
+makes the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
+release, and only with `packaging/release.sh`.
+
+**Only the newest commit on `main` is published.** While a new number waits for its tests,
+do not push anything else to `main`: the earlier commit is then not published, and the
+tests start over for yours. A fix for the release is the exception.
+
+**To stop a release** before its tag exists, put the last released number back in `VERSION`
+and push `main`. Cancelling the run on the Actions page stops it only until the next push.
+
+To release: list the changes under `## Unreleased`, commit, and run
+`packaging/release.sh patch|minor|major`. It pushes your commits and the number
+together. If a test fails there is no tag and no release: push a fix, the number stays.
+
+Never push a `v*` tag or make a release on the GitHub website. A tag blocks that number.
+On a commit from before releases worked this way, it also starts the old release job, which
+publishes after fewer tests. Sessions that cannot push tags can release, because only `main`
+is pushed. If you cannot push `main` either, see `docs/development.md`.
 
 ## Read more
 

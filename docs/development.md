@@ -8,6 +8,7 @@ No Docker needed:
 for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do bash -n "$f"; done
 shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
+packaging/release-test.sh   # needs only git
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
 packaging/build-deb.sh   # needs dpkg-deb and rpmbuild: the package rpm on Ubuntu, rpm-build and dpkg on Fedora
 dpkg-deb -c dist/latest/harness-manager.deb
@@ -18,7 +19,8 @@ rpm -qlp dist/latest/harness-manager.rpm
 shellcheck 0.9 reports known noise: SC1007 (`local x= y=`), SC2034 and SC2154
 (variables shared between `hm` and `init.sh`), SC2155, SC1091, SC2015, SC2016 and
 SC2086 (`$sudo` in `install.sh`). Look at any other code, or a new place for these.
-CI runs the two tests but not `bash -n` and `shellcheck`, so run those yourself.
+CI runs `docs-test.sh`, `release-test.sh` and `git-login-test.sh`, but not `bash -n` and
+`shellcheck`, so run those yourself.
 
 With Docker, `./hm` runs from the checkout; it finds its files beside itself. On
 Ubuntu, the sidecar also needs the AppArmor profile from the `.deb`, or use
@@ -47,7 +49,7 @@ packaging/fedora-vm.sh 45-1.4 ce-selinux install init   # or smoke
 The numbers such as `45-1.4` are a release and its compose, from the file names in
 `fedora/linux/releases/45/Cloud/x86_64/images` on dl.fedoraproject.org. Fedora supports a
 release for about 13 months and later moves it to an archive, so the job then fails to
-download it. Change the numbers in `package.yml` for each new release, and the supported
+download it, and no release is published until that is changed. Change the numbers in `package.yml` for each new release, and the supported
 ones in the README, quick start, cheat sheet and `AGENTS.md`.
 
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
@@ -57,20 +59,26 @@ if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 
 ## CI
 
-`.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. All jobs run at the same time. The token is read-only except in
-`release`.
+`.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. The token is read-only except in
+`release`. `build` makes one `.deb` and one `.rpm`; the other jobs install those files, and `release`
+publishes them.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; both packages build and the `.deb` installs; docs match the code; `git-login` against a stand-in server; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` against a stand-in server; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; both packages build |
+| `package` | same, after `build` | The `.deb` installs; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `install` | same | In clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: `install.sh`, with a damaged download, a missing checksum, a package that cannot be installed, and a second run; Tab completion is found; `hm` without a new login; `hm update`, with the same failures and a new version that refuses; back to an older version; and from the published 0.2.2 (`.deb` only) |
 | `fedora` | same | The `.rpm` in a virtual machine with SELinux enforcing: Fedora 44 with its own `moby-engine`, Fedora 45 with Docker from get.docker.com. Image build, `hm init` with options, `hm enter`, tools, ACP, Docker inside, ports and the firewall, `hm down` and `hm up`, `hm update` and back next to a running project, a reboot |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container |
-| `release` | `v*` tags, after `package`, `install` and `fedora` | Creates or fills in the GitHub release, then installs from it |
+| `release` | `main`, if `VERSION` is new and every job above passed | If the commit is still the newest on `main`: publishes the release, then installs from it |
 
-`release` does not wait for `init` and `upgrade`, so that slow tests do not hold it up.
-Check that both passed on `main` before you tag.
+Forks and other branches never publish.
+
+`v*` tags start nothing on commits that have this workflow. GitHub reads the workflow from
+the tagged commit, so on an older commit, or a branch that was not updated since, a tag
+still starts the old `release` job. That one waits for `package` only and publishes before
+the files are there. To close this for a branch, merge `main` into it.
 
 ## Release
 
@@ -84,31 +92,50 @@ options, saved settings, or stored logins that existing users would have to fix.
 | `major` | Breaking changes |
 
 1. List the changes under `## Unreleased` in `CHANGELOG.md`; they become the release
-   notes. Commit and push to `main`.
-2. Wait for all jobs to pass.
-3. On a clean `main` that matches GitHub, run `packaging/release.sh minor` (or
+   notes. Commit to `main`. You do not have to push first.
+2. On a clean `main` that is not behind GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
-   `CHANGELOG.md`, commits, tags, and pushes both together.
-4. Check that the `release` job passed and that the release has
-   `harness-manager_VERSION_all.deb`, `harness-manager-VERSION-1.noarch.rpm`,
-   `harness-manager.deb`, `harness-manager.rpm` and `SHA256SUMS`.
+   `CHANGELOG.md`, commits, and pushes `main` with everything you had not pushed yet.
+3. CI tests that commit once. If every job passes, `release` publishes it by itself.
+   Follow it on the Actions page, or with `gh run list --commit COMMIT`. Until it is out,
+   push nothing else to `main`.
+
+`release` runs `packaging/publish.sh`. It makes a draft, adds
+`harness-manager_VERSION_all.deb`, `harness-manager-VERSION-1.noarch.rpm`,
+`harness-manager.deb`, `harness-manager.rpm` and `SHA256SUMS`, and publishes the draft last.
+GitHub makes the tag at that moment, at the tested commit. So
+a tag always means that the tests passed, and "latest", which `install.sh` and
+`hm update` read, always has its files.
 
 To check all of a release's files at once: `sed 's/^# //' SHA256SUMS | sha256sum --check`.
-Only `harness-manager.deb` has a plain line, because `hm update` in 0.2.2 accepts no other.
+Only `harness-manager.deb` has a plain line, because `hm update` in 0.2.2 to 0.2.4 accepts no other.
 
-`release.sh current` releases the number already in `VERSION`, but still needs notes
-under `## Unreleased`. If a release commit is on `main` without its tag, tag that
-commit by hand instead.
+**If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 
-**If you cannot push tags:** the push is atomic, so neither the commit nor the tag
-arrives. Run `git push origin main`, then ask the maintainer to run this, with the real
-version and commit:
+| What failed | Do this |
+|---|---|
+| A test, because of the change | Push a fix to `main`. The number is still new, so that push is published if it passes. To add notes for the fix, put them under `## Unreleased` and run `packaging/release.sh current`, which moves them under the same number |
+| A test, because of an outage | Run the failed jobs again on the Actions page, or `gh run rerun RUN --failed` |
+| `release`, because of an outage | The same. It replaces a draft that was left behind, or sees that the release is out and only installs from it |
+| `release`, and it says that the commit is NOT in the release | The commit was pushed in the seconds in which the one before it was published. Move its notes back under `## Unreleased` and release a new number |
 
-```bash
-git fetch origin
-git tag -a v1.2.3 -m v1.2.3 COMMIT
-git push origin v1.2.3
-```
+**Only the newest commit on `main` is published.** If you push while a number is waiting,
+the earlier commit is not published, even if it passes. Its `release` job says so and stays
+green. The tests start over for your commit, and that one is published if it passes. So a
+fix under the same number is never left out, but every push delays the release. Running the
+jobs of the earlier commit again publishes nothing.
+
+**To stop a release**, put the last released number back in `VERSION` and push `main`
+before the tag exists. The notes can stay where they are; the next `release.sh` moves them.
+Cancelling the run stops it too, but the next push to `main` starts it again.
+
+`release` jobs run one at a time, and GitHub keeps only one waiting: another one shows as
+cancelled. If that is the job of the newest commit, run it again.
+
+**If you cannot push tags:** you do not need to. **If you cannot push `main`:** ask the
+maintainer to run `release.sh`, or open a pull request that changes `VERSION` and gives
+`CHANGELOG.md` a heading like `## 1.2.3 - 2030-01-31` below `## Unreleased`. Merging it
+publishes the release if the tests pass, so say that in the pull request.
 
 ## Updating tools
 
@@ -145,9 +172,14 @@ new tools with `hm update`, then running `hm build` and `hm up PROJECT`.
 - **`postinst` cannot install Docker**: apt is locked while it runs.
 - **`x | head -1` under `pipefail`** can fail with exit code 141, because `head` closes
   the pipe early. This caused a false CI failure. Use `sed -n 1p`.
-- **Releases made on the GitHub website** work: the workflow adds the files to a
-  release that already exists. Before v0.2.0 it did not, so v0.1.0 has no files and
-  should be ignored; `upgrade-test.sh` builds it from its tag. Bump `VERSION` and `CHANGELOG.md` on `main` first.
+- **Do not make a release on the GitHub website, or push a `v*` tag.** Nothing adds the
+  files, so "latest" would point to a release that `install.sh` and `hm update` cannot
+  download. A tag without a release makes `release` stop, unless it is at the commit
+  that was tested. To repair either, delete the release and the tag, then run all jobs
+  of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it. `upgrade-test.sh`
+  builds it from its tag.
+- **Release tags are made by GitHub**, so they are not in your clone until you run
+  `git fetch --tags`. `release.sh` does that itself.
 - **A `.env` edited by hand** skips the checks in `hm init`. Write ports in full, such
   as `127.0.0.1:3000:3000`. A bare `3000` gets a random host port on every interface.
 - **A project name ending in `-docker`** can clash with another project's sidecar:

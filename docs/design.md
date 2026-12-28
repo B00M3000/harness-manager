@@ -229,7 +229,7 @@ packages. The `.deb` cannot install Docker from `postinst`, since apt holds its 
 then, so `hm setup` does it, on both systems. `install.sh` and `hm update` check a SHA-256 file from the same release:
 that catches damaged downloads, not a compromised release. In that file, every line but the
 one for `harness-manager.deb` starts with `# `. `sha256sum` skips those, and `hm update` in
-0.2.2 stops unless the check gives exactly that one line.
+0.2.2 to 0.2.4 stops unless the check gives exactly that one line.
 
 - **Supported systems:** Ubuntu and Fedora, no more, so that CI can test all of them.
   `install.sh` stops on systems without `apt` that are not Fedora. It does not stop on
