@@ -56,6 +56,41 @@ HM_GIT_TOKEN=... hm init ~/code/app --yes \
 
 `hm up DIR` still works without `init` and uses the defaults.
 
+### Isolated projects
+
+For code you do not fully trust, keep it off this machine's folders:
+
+```bash
+hm init --isolated --no-docker --repo https://github.com/someone/something
+```
+
+The code lives in the Docker volume `hm-NAME_code`, at `/isolated/NAME` in the
+container. Nothing from this machine's filesystem is mounted, and the project has
+its own harness logins, so you log in again there. `hm init` also asks about this
+if you give no folder. All other commands work by name, such as `hm enter NAME`.
+
+- **Edit:** use `hm enter NAME`, or attach an editor to the container `hm-NAME`
+  (not tested). VS Code shares your Git logins and SSH agent with containers it
+  attaches to, which defeats the purpose. ACP entries in an editor that opens
+  folders on this machine do not fit, because the code is not there.
+- **Get changes out:** push with git from inside, or copy with
+  `docker cp hm-NAME:/isolated/NAME COPY` while the container exists. The copy is still
+  untrusted: do not run its code, or `git` in it, on this machine.
+- **Keep or delete:** `hm down` keeps the code. Deleting the volume deletes unpushed
+  work, and so does `docker volume prune -a` while the project is down. To remove
+  everything, run `hm down NAME`, delete the volumes that `docker volume ls` lists as
+  `hm-NAME_...`, and delete the settings file.
+
+This lowers the risk; it does not remove it:
+
+- The network is open. The code can reach the internet, your local network, and
+  services on this machine that listen on the network.
+- It can use the Git login you give the project and everything that token can reach,
+  and any harness login you make there. Use a token for one repository, or none.
+- The Docker sidecar is still a privileged container, so use `--no-docker` unless the
+  project needs Docker. Even without it, containers share this machine's kernel. For
+  code you expect to be hostile, use a separate VM.
+
 ## Use
 
 ```bash
@@ -99,8 +134,9 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 
 ## Limits
 
-- All projects share the `hm-accounts` volume, so code in one container can
-  read every saved harness login. Do not use this for code you do not trust.
+- All projects except [isolated ones](#isolated-projects) share the `hm-accounts`
+  volume, so code in one container can read every saved harness login. Do not use a
+  normal project for code you do not trust.
 - The Docker sidecar needs `privileged: true`, although its daemon is not root.
 - The sidecar runs as UID 1000. With another UID, inner containers may not be
   able to write to the project folder.

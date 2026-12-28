@@ -10,7 +10,7 @@ share="$root/usr/share/harness-manager"
 
 install -d "$root/DEBIAN" "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
 install -m 755 hm harness "$share/"
-install -m 644 VERSION init.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
+install -m 644 VERSION init.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml compose.isolated.yaml compose.isolated-docker.yaml zed-settings.json "$share/"
 install -m 644 README.md "$root/usr/share/doc/harness-manager/"
 install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"
 echo /etc/apparmor.d/harness-manager > "$root/DEBIAN/conffiles"

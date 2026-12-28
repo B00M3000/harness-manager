@@ -2,12 +2,17 @@
 init_help() {
   cat <<'H'
 hm init [DIR] [options]
+hm init --isolated [options]
 
 Asks step by step. Anything you pass as an option is not asked. With --yes it
 asks nothing and uses defaults.
 
+  --isolated          for code you do not fully trust: keep it in a Docker volume,
+                      mount nothing from this machine, and share no harness
+                      logins with other projects. Takes no DIR
   --repo URL          clone this repository into the project
-  --name NAME         project name (default: folder name)
+  --name NAME         project name (default: folder name, or repository
+                      name with --isolated)
   --image IMAGE       node, python, go, rust, java, ubuntu, or any Debian or
                       Ubuntu based image (default: node)
   --packages "A B"    extra apt packages
@@ -23,6 +28,11 @@ asks nothing and uses defaults.
 
 Tokens are never options, because those end up in shell history. For --yes,
 put the token in the HM_GIT_TOKEN environment variable.
+
+The code of an isolated project is in the volume hm-NAME_code, at /isolated/NAME in
+the container. "hm down" keeps it. Deleting the volume deletes unpushed work. The
+network stays open, and the private Docker daemon needs a privileged container, so
+add --no-docker unless the project needs it.
 H
 }
 preset_image() {
@@ -64,13 +74,14 @@ https_url() {
 }
 
 hm_init() {
-  local dir= repo= name= image= packages= host= server= gname= gemail= mem= ports= docker= yes=
+  local dir= repo= name= image= packages= host= server= gname= gemail= mem= ports= docker= yes= isolated=
   local s_repo= s_pack= s_ports=
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) init_help; exit 0 ;;
       -y|--yes) yes=1 ;;
       --no-docker) docker=0 ;;
+      --isolated) isolated=1 ;;
       --repo|--name|--image|--packages|--git-host|--git-url|--git-name|--git-email|--memory|--ports)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
@@ -85,6 +96,8 @@ hm_init() {
     esac
     shift
   done
+  [ -z "$isolated" ] || [ -z "$dir" ] \
+    || die "--isolated keeps the code in a Docker volume, not in a folder. Leave out $dir, or leave out --isolated."
   not_root; need_docker
   [ -n "$yes" ] || [ -t 0 ] || die "No terminal to ask questions on. Add --yes and pass options."
   local def_name def_email; def_name="$(git config --global user.name 2>/dev/null || true)"
@@ -96,18 +109,37 @@ hm_init() {
   [ "$clean" = "$repo" ] || echo "Using $clean, because the container has no SSH keys."
   repo="$clean"
   [ -z "$repo" ] || [[ "$repo" =~ ^https?://[^@[:space:]]+$ ]] || die "Use an https:// repository address without a login in it."
-  if [ -z "$dir" ]; then
-    local def="$PWD"; [ -z "$repo" ] || def="$HOME/code/$(basename "${repo%/}" .git)"
-    if [ -n "$yes" ]; then dir="$def"; else ask dir "Project folder" "$def"; fi
+  if [ -z "$isolated$dir$yes" ] && yes_no "Isolate it from this machine (for code you do not fully trust)?" n; then isolated=1; fi
+  if [ -n "$isolated" ]; then
+    if [ -z "$name" ]; then
+      [ -z "$repo" ] || name="$(slug "$(basename "${repo%/}" .git)")"
+      [ -n "$yes" ] || ask name "Project name" "$name"
+      [ -n "$name" ] || die "--isolated needs --name or --repo."
+    fi
+    dir="/isolated/$name"
+  else
+    if [ -z "$dir" ]; then
+      local def="$PWD"; [ -z "$repo" ] || def="$HOME/code/$(basename "${repo%/}" .git)"
+      if [ -n "$yes" ]; then dir="$def"; else ask dir "Project folder" "$def"; fi
+    fi
+    dir="${dir/#\~/$HOME}"; dir="$(realpath -m "$dir")"
+    case "$dir" in /|"$HOME") die "Pick a project folder, not $dir: agents can edit everything in it." ;; esac
+    [[ "$dir" != *[$'\n\t:"$\\']* ]] || die "The folder path has a character Docker cannot mount."
+    name="${name:-$(slug "$dir")}"
   fi
-  dir="${dir/#\~/$HOME}"; dir="$(realpath -m "$dir")"
-  case "$dir" in /|"$HOME") die "Pick a project folder, not $dir: agents can edit everything in it." ;; esac
-  [[ "$dir" != *[$'\n\t:"$\\']* ]] || die "The folder path has a character Docker cannot mount."
-  name="${name:-$(slug "$dir")}"
   [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Bad project name '$name': use a-z, 0-9, - and _ (or pass --name)."
   local had; had="$(sed -n 's/^PROJECT_DIR=//p' "$conf_dir/$name.env" 2>/dev/null || true)"
-  [ -z "$had" ] || [ "$had" = "$dir" ] || die "Project '$name' already exists for $had. Pass a different --name."
-  [ -z "$repo" ] || [ -z "$(ls -A "$dir" 2>/dev/null)" ] || die "$dir is not empty, so $repo cannot be cloned there."
+  if [ -n "$isolated" ]; then
+    if grep -qx HM_ISOLATED=1 "$conf_dir/$name.env" 2>/dev/null; then had=
+    # A code volume without settings was isolated before, so it can be picked up again.
+    elif [ -z "$had" ] && has_volume "hm-${name}_git-auth" && ! has_volume "hm-${name}_code"; then
+      die "An earlier project '$name' left its Git login in the volume hm-${name}_git-auth. Pass a different --name."
+    fi
+  elif grep -qx HM_ISOLATED=1 "$conf_dir/$name.env" 2>/dev/null || has_volume "hm-${name}_code"; then
+    die "'$name' is an isolated project. Pass a different --name."
+  fi
+  [ -z "$had" ] || { [ -z "$isolated" ] && [ "$had" = "$dir" ]; } || die "Project '$name' already exists for $had. Pass a different --name."
+  [ -n "$isolated" ] || [ -z "$repo" ] || [ -z "$(ls -A "$dir" 2>/dev/null)" ] || die "$dir is not empty, so $repo cannot be cloned there."
 
   if [ -z "$image" ] && [ -z "$yes" ]; then
     menu image "Base image:" "node|Node 24" "python|Python 3.14" "go|Go" "rust|Rust" "java|Java 21" \
@@ -137,7 +169,9 @@ hm_init() {
   if [ -n "$yes" ]; then gname="${gname:-$def_name}"; gemail="${gemail:-$def_email}"; else
     [ -n "$gname" ] || ask gname "Commit author name" "$def_name"
     [ -n "$gemail" ] || ask gemail "Commit author email" "$def_email"
-    [ -n "$docker" ] || { if yes_no "Let agents build and run Docker images (private daemon)?" y; then docker=1; else docker=0; fi; }
+    local q="(private daemon)" d=y
+    [ -z "$isolated" ] || { q="(adds a privileged container, so better not for untrusted code)"; d=n; }
+    [ -n "$docker" ] || { if yes_no "Let agents build and run Docker images $q?" $d; then docker=1; else docker=0; fi; }
     [ -n "$mem" ] || ask mem "Memory cap" 8g
     [ -n "$s_ports" ] || ask ports "Ports to open, such as 3000 (blank for none)"
   fi
@@ -149,10 +183,12 @@ hm_init() {
     list="${list:+$list }$p"
   done
 
+  local where="$dir"
+  [ -z "$isolated" ] || where="Docker volume hm-${name}_code, at $dir in the container"
   cat <<S
 
   Project    $name
-  Folder     $dir
+  $([ -n "$isolated" ] && echo "Code  " || echo Folder)     $where
   Clone      ${repo:-nothing}
   Image      $image${packages:+ plus $packages}
   Git login  $host${server:+ ($server)}
@@ -162,23 +198,33 @@ hm_init() {
   Ports      ${list:-none}
 
 S
+  [ -z "$isolated" ] || cat <<S
+Isolated: no folder of this machine is mounted, and harness logins are its own.
+"hm down" keeps the code. Deleting the volume deletes any work you have not pushed.
+The network stays open, including your local network.
+
+S
   [ -n "$yes" ] || yes_no "Create it?" y || die "Nothing was changed."
 
   # --- actions
-  mkdir -p "$dir"
+  [ -n "$isolated" ] || mkdir -p "$dir"
   PROJECT_NAME="$name" PROJECT_DIR="$dir" HM_BASE_IMAGE="$image" HM_PACKAGES="$packages"
-  HM_MEM="$mem" DOCKER_MEM="$mem" HM_DOCKER="$docker" HM_PORTS="$list"
+  HM_MEM="$mem" DOCKER_MEM="$mem" HM_DOCKER="$docker" HM_PORTS="$list" HM_ISOLATED="${isolated:-0}"
   finish_settings; save_config "$name"
   [ "$(image_version || true)" = "$version" ] || build_image
   start_project "$name"
   [ -z "$gname" ] || in_project git config --global user.name "$gname"
   [ -z "$gemail" ] || in_project git config --global user.email "$gemail"
   case "$host" in github) auth_github ;; gitea|forgejo) auth_server "$host" "$server" ;; esac
-  [ -z "$repo" ] || in_project git clone "$repo" .
+  if [ -n "$repo" ]; then
+    [ -z "$isolated" ] || in_project sh -c '[ -z "$(ls -A)" ]' || die "The volume hm-${name}_code already has files, so nothing was cloned."
+    in_project git clone "$repo" .
+  fi
   cat <<S
 
 $name is ready.
   hm run $name claude          (or qwen, agy; add @work for another account)
   hm enter $name               (a shell, like distrobox)
 S
+  [ -z "$isolated" ] || echo "The code is only in the volume hm-${name}_code. Push it, or copy it out: docker cp hm-$name:$dir COPY"
 }

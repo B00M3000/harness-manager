@@ -27,7 +27,13 @@ Added in 0.2.1, on Ubuntu 26.04:
 - The `package` job on a 26.04 runner: image build, accounts, ACP, and Docker inside a
   project with the AppArmor profile. `hm init` and Git logins are tested on 24.04 only
 
+Added with isolated projects, on Ubuntu 24.04: no host mounts in either container, code
+and logins that survive `down`/`up`, separate harness logins, private clone and push,
+nested Docker build and bind mount, and every command by name.
+
 ## Not verified
+
+- Attaching an editor to an isolated project
 
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
@@ -46,9 +52,10 @@ had a GitHub login need `hm auth PROJECT github` once.
 
 ## Known security limits
 
-Do not use this for code you do not trust.
+Do not use a normal project for code you do not trust. An isolated project avoids the
+first two limits below, but not the others.
 
-- **Shared harness logins.** Every project can read all of `hm-accounts`.
+- **Shared harness logins.** Every normal project can read all of `hm-accounts`.
 - **Git on the host can run agent code.** Agents can edit `.git/hooks` and
   `.git/config`. Use git inside `hm enter` for projects where agents work unattended.
 - **Tokens are plain text** in Docker volumes.
@@ -85,8 +92,8 @@ Goal: a project can keep its logins to itself.
 
 - Add a setting such as `HM_ACCOUNTS=shared|project`, default `shared`, so existing
   logins keep working.
-- `compose.yaml` fixes the volume name to `hm-accounts`; make it a variable. Create the
-  chosen volume in `start_project`, where `hm-accounts` is created now.
+- Isolated projects do this already, through `HM_ACCOUNTS_VOLUME` in `finish_settings`.
+  Extend that to normal projects.
 - Test: a login file in one project is absent from another.
 
 ### 3. Worktrees in one command
@@ -135,6 +142,8 @@ Goal: `hm init` can run something like `npm ci` once the clone is done.
 
 Goal: remove everything except the code. `hm down` leaves volumes and settings.
 
+- For an isolated project, the code is in a volume: keep `hm-PROJECT_code` unless asked,
+  and say that deleting it deletes unpushed work.
 - Remove the containers, the volumes `hm-PROJECT_git-auth`, `hm-PROJECT_docker-certs`
   and `hm-PROJECT_docker-data`, and `PROJECT.env` and `PROJECT.ports.yaml`.
 - Never remove the project folder or the shared `hm-accounts`.

@@ -16,7 +16,7 @@ host:  hm ── docker exec ──► hm-PROJECT          (dev user; harness, g
                              hm-PROJECT-docker   (rootless dockerd; optional)
 
 project folder            mounted in both, at its host path
-hm-accounts               harness logins, shared by all projects
+hm-accounts               harness logins, shared by all projects but isolated ones
 hm-PROJECT_git-auth       Git identity and logins, one project
 hm-PROJECT_docker-certs   TLS client certificates (read-only in the project container)
 hm-PROJECT_docker-data    images and containers built by agents
@@ -49,6 +49,29 @@ The project is mounted at its host path in both containers.
 
 The mounts use `selinux: z` so that both containers can use the folder on SELinux
 systems (inferred; not tested on Fedora).
+
+## Isolated projects
+
+`hm init --isolated` is for code the owner does not fully trust. The code is in the
+volume `hm-PROJECT_code`, mounted at `/isolated/PROJECT` in both containers, so nested
+bind mounts work as usual. Harness logins are in `hm-PROJECT_accounts`.
+
+- **Why a volume:** no host path is mounted, so there is no folder in which the host's
+  git, editor or shell could run something an agent left behind.
+- **Why separate logins:** untrusted code could read every login in `hm-accounts`.
+- **`PROJECT_DIR` is saved empty** and worked out from the name. A host folder with the
+  same path never matches, and an older `hm` refuses the project instead of mounting one.
+- **Names are not reused.** A normal project cannot take the name of an isolated one
+  while its code volume exists, or the reverse, because the Git settings and Docker images
+  left in the other volumes would come along.
+- `compose.isolated.yaml` relies on Compose replacing a mount with the same target.
+  `init-test.sh` checks that both containers have only volumes.
+- The mounts use `nocopy`, and `start_project` gives the volume to `dev` first. Otherwise
+  Docker makes a new, empty volume belong to root.
+- `dev` always has UID 1000 here, like the sidecar's daemon, so nested containers can
+  write to the code. Users with another UID get a separate image for this.
+- **Not covered:** outbound network, the privileged sidecar, the shared kernel, and
+  whatever the project's Git token can reach.
 
 ## Tools stage in `/opt/hm`
 
@@ -90,9 +113,9 @@ account is `default`. Each tool is pointed at that folder in its own way:
 - Changing `HOME` would hide the Git config, so the image sets
   `GIT_CONFIG_GLOBAL`, and wrappers for `gh`, `gt` and `fj` set `HOME` back to
   `/home/dev`. See the known `gh` bug in `status-and-roadmap.md`.
-- The `hm-accounts` volume is shared by all projects, so you log in once (inferred).
-  The cost is that every project can read every harness login. Per-project logins
-  are on the roadmap.
+- The `hm-accounts` volume is shared by all projects except isolated ones, so you log in once (inferred).
+  The cost is that every such project can read every harness login. Per-project logins
+  for normal projects are on the roadmap.
 - Accounts are chosen by `harness`. Typing plain `claude` inside `hm enter` skips
   it and stores the login in the container, where `hm down` deletes it. Use
   `harness claude@work` there.
@@ -165,7 +188,8 @@ stdin and stdout.
 ## Image tags
 
 The default base with no extra packages is `harness-manager:latest`. Other
-combinations are tagged with the first 12 digits of a SHA-256 of base plus packages.
+combinations are tagged with the first 12 digits of a SHA-256 of base plus packages, plus
+the UID for an isolated project whose owner's UID is not 1000.
 
 - **Why:** projects with the same choices share one image, and different choices
   never overwrite each other.

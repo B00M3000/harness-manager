@@ -19,6 +19,7 @@ changing how containers, logins or Docker work.
 | `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
 | `compose.yaml` | The project container |
 | `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
+| `compose.isolated.yaml`, `compose.isolated-docker.yaml` | Replace the project folder with a volume, for `hm init --isolated` |
 | `compose.apparmor.yaml` | Adds the AppArmor profile to the sidecar, where the host needs it |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` |
 | `zed-settings.json` | Example ACP entries for the Zed editor |
@@ -33,7 +34,9 @@ changing how containers, logins or Docker work.
 
 On a user's machine: settings are in `~/.config/harness-manager/PROJECT.env`,
 containers are `hm-PROJECT` and `hm-PROJECT-docker`, harness logins are in the
-`hm-accounts` volume, and Git logins are in the project's `git-auth` volume.
+`hm-accounts` volume, and Git logins are in the project's `git-auth` volume. Isolated
+projects have no folder: `hm-PROJECT_code` holds the code and `hm-PROJECT_accounts` the
+harness logins.
 
 ## Rules for changes
 
@@ -41,6 +44,8 @@ Security, do not weaken these without the maintainer's agreement:
 
 - Never mount the host's Docker socket into a container.
 - Keep `cap_drop: [ALL]` and `no-new-privileges` on the project container.
+- Never mount anything from the host into an isolated project, or share a volume with
+  it. A new mount in `compose.yaml` or `compose.docker.yaml` reaches isolated projects too.
 - Read saved settings as data. Never `source` or `eval` them.
 - Never accept a token as a command option or put one in a process argument. Use
   `HM_GIT_TOKEN` or a hidden prompt, and pass it on stdin.
@@ -58,7 +63,7 @@ Behaviour:
 When you add something:
 
 - **A command:** add it to the `case` in `hm` and to the comment block at the top.
-  `usage` prints lines 2-21, so change that range if the block grows.
+  `usage` prints lines 2-22, so change that range if the block grows.
 - **A setting:** add it to the `settings` array and `finish_settings` in `hm`,
   export it if Compose needs it, then add the option, question, summary line and
   help in `init.sh`. Values are single lines.

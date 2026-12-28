@@ -1,0 +1,8 @@
+# The same replacement for the private Docker daemon, when the project has one.
+services:
+  docker:
+    volumes:
+      - type: volume
+        source: code
+        target: ${PROJECT_DIR}
+        volume: { nocopy: true }

@@ -1,0 +1,16 @@
+# Added by "hm up" for isolated projects (hm init --isolated). The code is in a
+# volume, not a host folder. Compose replaces a mount that has the same target, so
+# this takes the place of the folder in compose.yaml.
+services:
+  agent:
+    labels:
+      harness-manager.isolated: "1"
+    volumes:
+      - type: volume
+        source: code
+        target: ${PROJECT_DIR}
+        # Otherwise Docker gives an empty volume the owner of the new mount point, root.
+        volume: { nocopy: true }
+
+volumes:
+  code: { name: "hm-${PROJECT_NAME}_code", external: true }

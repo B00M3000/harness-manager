@@ -5,6 +5,11 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- `hm init --isolated` keeps the code in a Docker volume instead of a folder, mounts
+  nothing from the host, and gives the project its own harness logins. For code you do
+  not fully trust; the README lists what it does not protect. Existing projects do not
+  change.
+
 ## 0.2.1 - 2026-12-28
 
 - `hm` works right after the install. No `newgrp docker` or logging out. On systems

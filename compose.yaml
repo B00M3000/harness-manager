@@ -29,11 +29,12 @@ services:
         target: ${PROJECT_DIR}
         bind:
           selinux: z
-      # Every login, kept as harness/account. Shared by all project containers.
+      # Every login, kept as harness/account. Shared by all project containers, except
+      # isolated ones, which have their own volume.
       - accounts:/home/dev/.accounts
       # Git identity and gh/gt logins, for this project only.
       - git-auth:/home/dev/.config
 
 volumes:
   git-auth:
-  accounts: { name: hm-accounts, external: true }
+  accounts: { name: "${HM_ACCOUNTS_VOLUME:-hm-accounts}", external: true }
