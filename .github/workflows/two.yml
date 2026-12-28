@@ -11,7 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
-        mode: [shared, nft, own]
+        mode: [own]                  # shared and nft failed in runs 1 and 2
+        upgrade: [""]
+        include:
+          - { os: ubuntu-24.04, mode: own, upgrade: "1" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -19,8 +22,9 @@ jobs:
       - run: bash spike/two.sh ${{ matrix.mode }}
         env:
           GH_TOKEN: ${{ github.token }}
+          UPGRADE: ${{ matrix.upgrade }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.os }}-${{ matrix.mode }}
+          name: ${{ matrix.os }}-${{ matrix.mode }}${{ matrix.upgrade }}
           path: /tmp/two

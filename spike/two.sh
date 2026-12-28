@@ -152,6 +152,13 @@ started="$($ND inspect -f '{{.State.StartedAt}}' hm-new)"; sleep 3
 new_checks; apart; old_checks; same; rules new
 
 phase both-steady; sleep 15
+if [ -n "${UPGRADE:-}" ]; then   # Docker's packages get an update while both sides run
+  phase docker-upgrade; curl -fsSL https://get.docker.com | sudo sh >$T/upgrade.log 2>&1 || tail -5 $T/upgrade.log
+  note "machine's Docker $(docker version -f '{{.Server.Version}}'), hm's Docker still $($ND version -f '{{.Server.Version}}')"
+  new_checks; old_back; sleep 3; old_checks; new_checks
+  phase upgrade-second; check "restart hm's Docker" start hm-docker; sleep 6; note "hm's Docker now $($ND version -f '{{.Server.Version}}')"; new_checks; apart; old_checks; same
+  phase both-upgraded; sleep 10; exit
+fi
 phase restart-second; check "restart hm's Docker" start hm-docker; sleep 6; new_checks; apart; old_checks; same
 phase restart-machine; check "restart the machine's Docker" start docker; new_checks; old_back; sleep 3; old_checks; new_checks; apart
 phase steady-again; sleep 10; same
@@ -168,7 +175,7 @@ check "start hm's Docker" start hm-docker start; sleep 2; new_checks; start dock
 phase steady-4; sleep 6; same; rules both-end
 if [ $mode = own ]; then   # other software, such as Kubernetes, turns this on: bridged packets then pass through iptables as well
   phase br-netfilter; sudo modprobe br_netfilter; note "bridge-nf-call-iptables $(cat /proc/sys/net/bridge/bridge-nf-call-iptables)"; sleep 4; new_checks; apart; old_checks; same
-  sudo modprobe -r br_netfilter
+  sudo rmmod br_netfilter   # not modprobe -r: that takes the bridge module along, and every bridge with it
 fi
 
 phase remove
@@ -177,7 +184,7 @@ $ND rm -f hm-new hm-two hm-new-port-8200 >/dev/null; $ND network rm hm-new hm-tw
 sudo systemctl disable --now hm-docker 2>/dev/null
 sudo hm-fw down
 [ $mode != nft ] || for f in ip ip6; do sudo nft delete table $f docker-bridges; done
-sudo sh -c "umount /run/hm-docker*/netns/* /var/lib/hm-docker/*/overlay2/*/merged" 2>/dev/null; sudo rm -rf /var/lib/hm-docker /run/hm-docker /run/hm-docker.* /etc/hm /etc/systemd/system/hm-docker.service /usr/local/sbin/hm-fw; sudo systemctl daemon-reload
+note "mounts to clean up: $(mount | grep -c hm-docker)"; sudo sh -c "umount /run/hm-docker*/netns/* /var/lib/hm-docker/*/overlay2/*/merged" 2>/dev/null; sudo rm -rf /var/lib/hm-docker /run/hm-docker /run/hm-docker.* /etc/hm /etc/systemd/system/hm-docker.service /usr/local/sbin/hm-fw; sudo systemctl daemon-reload
 for i in hm hm-plugins; do sudo ctr ns rm $i 2>/dev/null; done; sudo sed -i '/^hm-remap:/d' /etc/subuid /etc/subgid; sudo userdel hm-remap
 sleep 6; rules after; old_checks; same
 check "iptables-save is as before" diff <(sort $T/before.ipt) <(sort $T/after.ipt)
