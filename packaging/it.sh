@@ -137,7 +137,7 @@ C
   same "nested memory limit" 67108864 hm run proj -- docker run --rm --memory 64m busybox cat /sys/fs/cgroup/memory.max
   same "nested container writes to the project" n hm run proj -- sh -c 'docker run --rm -v "$PWD:/app" busybox sh -c "echo n > /app/nested.txt" && cat nested.txt'
   # Without the project's own /sys it does not start. The documents say so.
-  note "plain docker run --privileged" "$(hm run proj -- docker run --rm --privileged busybox echo starts 2>&1 </dev/null | tail -n 1)"
+  note "plain docker run --privileged" "$(hm run proj -- docker run --rm --privileged busybox echo starts 2>&1 </dev/null | grep -oE 'error mounting.*|^starts$' | cut -c1-120)"
   same "docker run --privileged with -v /sys:/sys" starts hm run proj -- docker run --rm --privileged -v /sys:/sys busybox echo starts
   mkdir "$P/priv"; printf 'services:\n  p: { image: busybox, privileged: true, volumes: ["/sys:/sys"], command: echo starts }\n' > "$P/priv/compose.yaml"
   check "the same in a Compose file" bash -c "cd '$P/priv' && hm run -- docker compose up --exit-code-from p | grep starts"
