@@ -83,13 +83,15 @@ load_project() {  # PROJECT or DIR: sets PROJECT_NAME and settings
 finish_settings() {
   HM_BASE_IMAGE="${HM_BASE_IMAGE:-$default_base}"; HM_PACKAGES="${HM_PACKAGES:-}"
   HM_DOCKER="${HM_DOCKER:-1}"; HM_PORTS="${HM_PORTS:-}"
-  HM_MEM="${HM_MEM:-8g}"; DOCKER_MEM="${DOCKER_MEM:-8g}"
+  HM_MEM="${HM_MEM:-none}"; DOCKER_MEM="${DOCKER_MEM:-none}"
+  # Compose and Docker use 0 for no limit.
+  HM_MEM_LIMIT="${HM_MEM/#none/0}" DOCKER_MEM_LIMIT="${DOCKER_MEM/#none/0}"
   # Projects with the same base and packages share one image.
   local tag=latest
   [ "$HM_BASE_IMAGE|$HM_PACKAGES" = "$default_base|" ] \
     || tag="$(printf '%s' "$HM_BASE_IMAGE|$HM_PACKAGES" | sha256sum | cut -c1-12)"
   HM_IMAGE="harness-manager:$tag"
-  export PROJECT_DIR PROJECT_NAME HM_BASE_IMAGE HM_PACKAGES HM_IMAGE HM_MEM DOCKER_MEM
+  export PROJECT_DIR PROJECT_NAME HM_BASE_IMAGE HM_PACKAGES HM_IMAGE HM_MEM_LIMIT DOCKER_MEM_LIMIT
 }
 # The project whose folder contains the current one: saved projects, then containers.
 project_here() {

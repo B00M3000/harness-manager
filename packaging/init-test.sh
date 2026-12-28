@@ -20,6 +20,11 @@ script -qec "hm init" /dev/null < "$t/answers" | tail -25
 [ "$(docker exec hm-tty1 git config --global user.email)" = test@example.com ] || fail "commit email"
 docker port hm-tty1 | grep -q '127.0.0.1:3456' || fail "port"
 [ -z "$(docker ps -q --filter name=hm-tty1-docker)" ] || fail "Docker daemon started"
+mem() { docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' "hm-$1"; }
+[ "$(mem tty1)" = "2147483648 2147483648" ] || fail "2g memory cap: $(mem tty1)"
+sed -i 's/^HM_MEM=.*/HM_MEM=none/' ~/.config/harness-manager/tty1.env
+hm up tty1 >/dev/null 2>&1
+[ "$(mem tty1)" = "0 0" ] || fail "memory cap not removed: $(mem tty1)"
 
 echo "== enter"
 mkdir -p "$t/tty1/a/b"
@@ -48,8 +53,13 @@ server() {   # KIND IMAGE BINARY PORT
   docker exec -u git "srv-$kind" "$3" admin user create --admin --username tester --password 'Passw0rd!x' --email t@example.com --must-change-password=false >/dev/null
   tok="$(docker exec -u git "srv-$kind" "$3" admin user generate-access-token --username tester --token-name t --scopes write:repository,write:user --raw | tail -1)"
   curl -fsS -H "Authorization: token $tok" -H 'Content-Type: application/json' -d '{"name":"demo","private":true,"auto_init":true}' "$url/api/v1/user/repos" >/dev/null
-  HM_GIT_TOKEN="$tok" hm init "$t/${kind}1" --yes --no-docker --image python --packages "file" \
+  # Gitea tests the default folder and --memory none; Forgejo a given folder and no --memory.
+  local where=("$t/${kind}1") folder="$t/${kind}1"
+  if [ "$kind" = gitea ]; then where=(--name gitea1 --memory none) folder="$HOME/ws/demo"; fi
+  HM_GIT_TOKEN="$tok" hm init "${where[@]}" --yes --no-docker --image python --packages "file" \
     --git-host "$kind" --git-url "$url" --repo "$url/tester/demo.git" --git-name T --git-email t@example.com | tee "$t/log" | tail -8
+  [ -d "$folder/.git" ] || fail "$kind: not cloned into $folder"
+  [ "$(mem "${kind}1")" = "0 0" ] || fail "$kind: memory is capped: $(mem "${kind}1")"
   if [ "$kind" = forgejo ] && ! docker exec hm-forgejo1 sh -c 'command -v fj' >/dev/null; then echo "::warning::fj not tested"
   elif grep -q '^Note: git works' "$t/log"; then docker exec "hm-${kind}1" sh -c 'gt auth login --help; fj auth add-token --help' || true; fail "$kind CLI login"; fi
   docker exec "hm-${kind}1" bash -ec 'date > new.txt; git add .; git commit -qm test; git push -q; python3 --version; command -v file'

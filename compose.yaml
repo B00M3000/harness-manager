@@ -17,8 +17,8 @@ services:
     init: true
     restart: unless-stopped
     working_dir: ${PROJECT_DIR:?}
-    mem_limit: ${HM_MEM:-8g}
-    memswap_limit: ${HM_MEM:-8g}
+    mem_limit: ${HM_MEM_LIMIT:-0}   # 0 is no limit
+    memswap_limit: ${HM_MEM_LIMIT:-0}   # 0 is no limit
     pids_limit: 2048
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
