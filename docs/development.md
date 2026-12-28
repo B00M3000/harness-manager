@@ -47,7 +47,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm auth` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
-| `security` | How containers are made; root in a project against the VM, also from privileged nested containers that are shown to have started; one project against another; no project without user namespaces |
+| `security` | Nothing yet: it fails on purpose, so that nothing is released before it has break-out tests. The maintainer decides about those |
 | `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
 
 Every check is recorded, none stops the others, and one failure fails the run. When you add one:

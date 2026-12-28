@@ -80,7 +80,9 @@ core() {
   local P="$HOME/priv/ws/proj" b n; mkdir -p "$P"; chmod 750 "$HOME/priv"
   sudo sysctl -q fs.inotify.max_user_instances=128
   install_hm
-  same "file watcher limit was raised" 1024 cat /proc/sys/fs/inotify/max_user_instances
+  # The package only raises it. A system file with a higher number wins, as on GitHub's Ubuntu 26.04.
+  note "file watcher limit is set in" "$(grep -rs '^[^#]*max_user_instances' /etc/sysctl.conf /etc/sysctl.d /run/sysctl.d /usr/lib/sysctl.d | tr '\n' ' ')"
+  check "file watcher limit was raised" bash -c 'n="$(cat /proc/sys/fs/inotify/max_user_instances)"; echo "$n"; [ "$n" -ge 1024 ]'
   check "hm setup again changes nothing" hm setup --yes
 
   echo "== init"

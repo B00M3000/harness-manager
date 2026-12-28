@@ -16,16 +16,29 @@ Ubuntu 26.04 with Docker 29.4.2). It did not use `hm` itself:
 - Docker, services and installed packages are back after the project restarts
 
 Its test of an escape from a privileged nested container proved nothing, because that container
-never started. `packaging/it.sh security` replaces it.
+never started. No test replaces it yet, see below.
 
-**0.3.0 itself: nothing on real Docker yet.** `docs/development.md` lists what the CI jobs cover.
-Move an item here once its job has passed.
+**0.3.0 itself, on real Docker in CI.** `docs/development.md` lists the jobs:
+
+- A whole life of a project on Ubuntu 24.04 (Docker 28.0.4) and 26.04 (Docker 29.4.2): `hm init`,
+  Docker and Compose inside, `sudo apt install`, two accounts at once, ACP with all three tools,
+  ports and memory without a restart, a restart of Docker, a container removed by hand, `hm rm`
+- Isolated projects: no host mount except `hm`'s guest folder, their own accounts, with and without
+  Docker inside
+- Git logins with real Gitea and Forgejo servers, for https and SSH addresses, also when `gt` or `fj`
+  made the login. On GitHub only the login of `gh` and a clone
+- `hm window` with the tmux of `node` and of Debian 12: chooser, splits, two devices, a lost
+  connection, a restart, the usage bar with made-up numbers
+- All base images in the menu, and Debian 12
+- `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
+- The move from 0.1.0, 0.2.1 and 0.2.2, back with `hm update --undo`, and forward again
 
 ## Not verified
 
 - Real harness logins and prompts, and real numbers in the usage bar. CI has no accounts
 - Continuing a real conversation after a restart
-- That root in a project cannot change the shared tools. `packaging/it.sh security` tries it
+- Break-out attempts: that root in a project cannot reach the machine, other projects or the shared
+  tools. `packaging/it.sh security` has no such tests yet and fails on purpose, which blocks a release
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
 - `hm window` from a phone, or over a bad connection
