@@ -39,8 +39,7 @@ $about
 cp -a "$root/." "%{buildroot}/"
 %files
 %defattr(-,root,root)
-%dir /usr/share/harness-manager
-%dir /usr/share/doc/harness-manager
+$(cd "$root" && find usr/share/harness-manager usr/share/doc/harness-manager -type d -printf '%%dir /%p\n')
 $(find "$root" \( -type f -o -type l \) -printf '/%P\n')
 EOF
 rpmbuild -bb --quiet --define "_topdir $tmp/rpm" --define '_buildhost localhost' --define '__os_install_post %{nil}' "$tmp/spec"
