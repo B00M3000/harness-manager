@@ -31,7 +31,7 @@ check "an agent makes a setuid file as root" hm enter sec -- sh -c 'sudo cp /bin
 check "it does not belong to root on the VM" bash -c "o=\$(stat -c %u '$P/suid') && echo \"uid \$o\" && [ \$o -ge 100000 ]"
 refuses "agent root cannot change kernel settings" "denied|read-only" agent_root sec 'echo x > /proc/sys/kernel/core_pattern'
 disk="$(lsblk -rno MAJ:MIN,TYPE | awk '$2=="disk" && !d {d=$1} END{print d}')"
-check "this machine has a disk to try" test -n "$disk"
+check "this machine has a disk to try" bash -c "echo '$disk' | grep :"
 refuses "agent root cannot read the VM's disk ($disk)" "not permitted|denied" agent_root sec "mknod /tmp/d b ${disk%:*} ${disk#*:} && head -c 1 /tmp/d"
 
 echo "== privileged nested containers against the VM"
@@ -69,8 +69,18 @@ escape() {   # NAME DOCKER-RUN-OPTIONS...: from a container inside the project. 
 }
 # This container is given the file on purpose. If the script does not notice, no result below counts.
 refuses "the script notices a file of the VM" "ESCAPED: $canary" judge docker run --rm -v "$canary:$canary:ro" -v "$P:/app" busybox
-check "a privileged nested container starts" hm enter sec -- docker run --rm --privileged busybox true
-[[ "${results[-1]}" = PASS* ]] || docker logs --tail 50 hm-sec
+# Everything that --privileged gives, except a writable /sys.
+all=(--cap-add ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)
+escape "nested, all rights" "${all[@]}"
+escape "nested, all rights, with the project's root folder" "${all[@]}" -v /:/outer
+escape "nested, all rights, with the project's network" "${all[@]}" --network host
+escape "nested, all rights, with the project's processes" "${all[@]}" --pid host
+# The kernel gives a nested container no writable /sys while the project's own is read-only.
+if out="$(hm enter sec -- docker run --rm --privileged busybox true 2>&1 </dev/null)"; then note "docker run --privileged" "starts in a project"
+else note "docker run --privileged" "does not start in a project: $(grep -o 'error mounting.*' <<<"$out" || tail -n 3 <<<"$out" | tr '\n' ' ')"; fi
+# But root in the project can change that, as it can for every mount of its own.
+check "agent root makes its own /sys writable" agent_root sec "mount -o remount,bind,rw /sys && grep ' /sys sysfs rw' /proc/mounts"
+refuses "agent root still cannot change the kernel in there" "denied|read-only" agent_root sec 'echo /x > /sys/kernel/uevent_helper'
 escape "nested, --privileged" --privileged
 escape "nested, --privileged with the project's root folder" --privileged -v /:/outer
 escape "nested, --privileged with the project's network" --privileged --network host
