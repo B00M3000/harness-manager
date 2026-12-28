@@ -121,6 +121,7 @@ try: {question}
 except KeyboardInterrupt as e: ui.fail(str(e))"""
             with self.subTest(question):
                 self.assertIn("Cancelled. Nothing was changed.", on_terminal(code))
+        self.assertIn("Cancelled. Only this was not.", on_terminal(code.replace(question, "ui.confirm(['It goes.'], False, 'Only this was not.')")))
 
 
 class Pieces(unittest.TestCase):

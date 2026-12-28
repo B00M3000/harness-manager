@@ -285,16 +285,16 @@ def lines():
 
 # --- questions. They are on stderr, so stdout has only results.
 
-CANCELLED = "\nCancelled. Nothing was changed."
+NOTHING = "Nothing was changed."
 
 
 @contextlib.contextmanager
-def _asking():
-    """All questions come before hm changes something, so Ctrl-C at one can say so."""
+def _asking(no=NOTHING):
+    """Ctrl-C at a question says what a no says. Commands ask before they change something."""
     try:
         yield
     except KeyboardInterrupt:
-        raise KeyboardInterrupt(CANCELLED) from None
+        raise KeyboardInterrupt(f"\nCancelled. {no}") from None
 
 
 def _question(text, default="", end=": "):
@@ -314,7 +314,7 @@ def line(question, default=""):
     with _asking():
         answer = sys.stdin.readline()
     if not answer:
-        raise HmError(CANCELLED)
+        raise HmError(f"\nCancelled. {NOTHING}")
     return answer.strip()
 
 
@@ -356,18 +356,19 @@ def hidden(question):
         return getpass.getpass(f"{question} (hidden): ")
 
 
-def confirm(text, yes):
-    """Shows what will happen (a list of lines) and asks, default No. Raises unless the answer is yes."""
+def confirm(text, yes, no=NOTHING):
+    """Shows what will happen (a list of lines) and asks, default No. Raises unless the answer is yes.
+    no is for a question that comes after a change: what a no leaves as it is."""
     _message("\n".join(text), "warn")
     if yes:
         return True
     if not sys.stdin.isatty():
         raise HmError("There is no terminal to ask on, so nothing was changed. Add --yes to go on.")
     _question("Continue?", "y/N")
-    with _asking():
+    with _asking(no):
         answer = sys.stdin.readline()
     if answer.strip().lower() not in ("y", "yes"):
-        raise HmError("Nothing was changed.")
+        raise HmError(no)
     return True
 
 

@@ -5,7 +5,6 @@ and what you can start. It runs the tool itself and comes back when the tool end
     manager.py [--new] TOOL[@ACCOUNT] | --continue ID | --shell    starts with that, without a question
     manager.py --popup                                             opens what you choose in a new window"""
 import os
-import re
 import select
 import signal
 import subprocess

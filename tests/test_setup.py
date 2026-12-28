@@ -184,7 +184,7 @@ class Setup(Machine):
         before = self.files()
         with self.assertRaisesRegex(HmError, "nothing was changed"):
             self.setup()
-        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: True, readline=lambda: "\n")), self.assertRaisesRegex(HmError, "Nothing was changed"):
+        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: True, readline=lambda: "\n")), self.assertRaisesRegex(HmError, "Docker.s settings were not changed.*hm setup"):
             self.setup()
         self.assertEqual(self.files(), before)
         self.assertFalse([c for c in self.sudo if c[0] == "sudo"])

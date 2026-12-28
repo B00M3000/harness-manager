@@ -229,7 +229,8 @@ def setup(argv):
     migrations.start_new()   # stops when there is something of an older hm: the change below would hide it
     lines = docker_plan()
     if lines:
-        ui.confirm(lines, args.yes)
+        # Docker itself may have been installed just before this.
+        ui.confirm(lines, args.yes, "Docker's settings were not changed. hm needs them. When you are ready: hm setup")
         change_docker()
     ui.done("Docker is ready. Next: hm init")
 
