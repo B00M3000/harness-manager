@@ -21,7 +21,8 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
 - Going back altogether: `hm setup --undo`, then install 0.2 again. That is refused while the new setup is on.
 - Your old projects get the commands of the newest 0.2, also if you come from an older one.
 - Needs Ubuntu 24.04 or 26.04. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
-  firewalld does not work with it yet, so a normal Fedora does not either. Fedora follows before the normal 0.3.0.
+  New projects do not work on Fedora yet, because of firewalld and SELinux. `hm setup` says so there and changes nothing, and
+  your 0.2 projects go on. The rest follows before the normal 0.3.0.
 
 What works differently in new projects:
 
@@ -83,6 +84,14 @@ What works differently in new projects:
 ### For contributors
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
+
+## 0.2.6 - not released yet
+
+- Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
+  `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
+  it from a clone, run the install command, then remove your link as it says.
+- The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
+  work with the `.deb`, but that is not promised.
 
 ## 0.2.5 - not released yet
 

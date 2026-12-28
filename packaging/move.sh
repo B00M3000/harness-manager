@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by it.sh for "it.sh move [current] [newest|next]", after side-by-side.sh. A real project of hm 0.2 moves to the
+# Sourced by it.sh for "it.sh move [current] [newest|0.2.X]", after side-by-side.sh. A real project of hm 0.2 moves to the
 # new setup and back, with "hm update app" and "hm update --undo app", cut off on the way too. Meanwhile
 # another one, called old, keeps working, and everything of it is watched as in the section "side".
 APP="$HOME/ws/app" DATA="$HOME/.local/share/harness-manager"

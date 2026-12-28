@@ -13,13 +13,14 @@ unset GITHUB_OUTPUT GH_FAIL GH_READ_ONLY
 # The stand-in keeps GitHub's rules: a draft has no tag and only writers see it, two drafts
 # can have the same tag, publishing makes the tag at the draft's commit unless the tag
 # exists, and "latest" is never a draft. Every release is a folder, named by its number.
-# It does not run the --jq filters. It answers what they make of GitHub's reply.
+# It does not run the --jq filters. It answers what they make of GitHub's reply, and says
+# whether a release is a trial (a pre-release) only if the filter asks.
 mkdir "$t/bin"; cat > "$t/bin/gh" <<'S'
 #!/usr/bin/env bash
 set -euo pipefail
 fail() { echo "$1" >&2; exit 1; }
 broken() { [ "${GH_FAIL:-}" = "$1" ]; }
-g="$GH_STATE" api=repos/example/repo/releases method='' path='' fields='' tag='' files=()
+g="$GH_STATE" api=repos/example/repo/releases method='' path='' fields='' tag='' filter='' files=()
 visible() { [ -d "$g/$1" ] && { [ -z "${GH_READ_ONLY:-}" ] || [ "$(cat "$g/$1/draft")" = false ]; }; }
 field() { sed -n "s/^$1=//p" <<<"$fields"; }
 case "$1 ${2:-}" in
@@ -37,7 +38,7 @@ esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --paginate) ;;
-    --jq) shift ;;
+    --jq) filter="$2"; shift ;;
     -X) method="$2"; shift ;;
     -F) case "$2" in draft=*|prerelease=*) fields+="$2"$'\n' ;; body=@*) cp "${2#body=@}" "$g/body" ;; *) fail "should be text: $2" ;; esac; shift ;;
     -f) case "$2" in draft=*|prerelease=*) fail "should not be text: $2" ;; *) fields+="$2"$'\n' ;; esac; shift ;;
@@ -52,7 +53,7 @@ id="${path#"$api/"}"
 case "$method $path" in
 "GET $api?per_page=100")
   ! broken list || { echo '{"message":"Bad Gateway"}'; fail "HTTP 502"; }
-  for r in $(cd "$g" && ls -d [0-9]* | sort -rn); do ! visible "$r" || echo "$(cat "$g/$r/tag") $(cat "$g/$r/draft") $r $(cat "$g/$r/trial")"; done ;;
+  for r in $(cd "$g" && ls -d [0-9]* | sort -rn); do ! visible "$r" || echo "$(cat "$g/$r/tag") $(cat "$g/$r/draft") $r$([[ "$filter" != *'(.prerelease)'* ]] || echo " $(cat "$g/$r/trial")")"; done ;;
 "GET $api/latest") cat "$g/latest" ;;
 "GET $api/"*) visible "$id" || fail "HTTP 404"; for f in "$g/$id"/files/*; do echo "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; done ;;
 "POST $api")
@@ -78,7 +79,7 @@ on_gh() { mkdir -p "$GH_STATE/$1/files"; echo "$2" > "$GH_STATE/$1/tag"; echo "$
 fresh() {   # a repository on GitHub with 0.1.0 released, and a clone of it, which is the current folder
   cd "$t"; rm -rf origin.git work github; on_gh 1 v0.1.0 false; echo v0.1.0 > github/latest
   git init -q --bare -b main origin.git; git clone -q origin.git work 2>/dev/null; cd work; git checkout -q -B main
-  mkdir packaging; cp "$src"/packaging/{release,publish}.sh packaging/; echo dist > .gitignore; echo 0.1.0 > VERSION
+  mkdir packaging; cp "$src"/packaging/{release,publish}.sh packaging/; echo v02=v0.0.9 > packaging/build-deb.sh; echo dist > .gitignore; echo 0.1.0 > VERSION
   printf '# Changelog\n\nIntro.\n\n## Unreleased\n\n## 0.1.0 - 2020-01-01\n\n- first\n' > CHANGELOG.md
   git add .; git commit -qm start; git tag -a v0.1.0 -m v0.1.0; git push -q origin main v0.1.0
 }
@@ -86,7 +87,9 @@ note() { sed -i "s/^## Unreleased\$/## Unreleased\n\n- $1/" CHANGELOG.md; git co
 build() {   # what build-deb.sh leaves, different for every commit
   local v; v="$(cat VERSION)"; rm -rf dist; mkdir -p dist/latest
   echo "$v from $(git rev-parse HEAD)" > "dist/harness-manager_${v}_all.deb"; cp "dist/harness-manager_${v}_all.deb" dist/latest/harness-manager.deb
-  (cd dist/latest && sha256sum harness-manager.deb > SHA256SUMS)
+  echo "rpm $v from $(git rev-parse HEAD)" > "dist/harness-manager-$v-1.noarch.rpm"; cp "dist/harness-manager-$v-1.noarch.rpm" dist/latest/harness-manager.rpm
+  (cd dist/latest && sha256sum harness-manager.deb && sha256sum harness-manager.rpm | sed 's/^/# /') > dist/latest/SHA256SUMS
+  (cd dist && sha256sum ./*.deb ./*.rpm | sed 's/^/# /; s/ \.\// /') >> dist/latest/SHA256SUMS
 }
 works() { local text="$1"; shift; "$@" > "$t/out" 2>&1 </dev/null || fail "'$*' failed"; grep -qF -- "$text" "$t/out" || fail "'$*' did not say: $text"; }
 refuses() { local text="$1"; shift; if "$@" > "$t/out" 2>&1 </dev/null; then fail "'$*' should have failed"; fi; grep -qF -- "$text" "$t/out" || fail "'$*' did not say: $text"; }
@@ -97,7 +100,7 @@ nothing_published() { is "tag $1" "$(on_github "$1")" none; is latest "$(cat "$G
 published() {   # TAG COMMIT: from this commit, with exactly its own files, and nothing else has this tag
   r="$(dirname "$(grep -lx "$1" "$GH_STATE"/*/tag)")"; is "releases and drafts for $1" "$(wc -l <<<"$r")" 1
   is "$1 draft" "$(cat "$r/draft")" false; is "$1 commit" "$(on_github "$1")" "$2"; is latest "$(cat "$GH_STATE/latest")" "$1"
-  is "$1 files" "$(LC_ALL=C ls "$r/files" | tr '\n' ' ')" "SHA256SUMS harness-manager.deb harness-manager_${1#v}_all.deb "
+  is "$1 files" "$(LC_ALL=C ls "$r/files" | tr '\n' ' ')" "SHA256SUMS harness-manager-${1#v}-1.noarch.rpm harness-manager.deb harness-manager.rpm harness-manager_${1#v}_all.deb "
   (cd "$r/files" && sha256sum --check --quiet SHA256SUMS && grep -q "$2" harness-manager.deb && cmp harness-manager.deb harness-manager_*) || fail "$1 has mixed files"
 }
 
@@ -150,6 +153,22 @@ on_gh 2 v0.10.0 true; works "is not released yet" packaging/publish.sh --check  
 on_gh 2 v0.10.0 false; is "new for an old number" "$(new)" new=false
 build; refuses "v0.10.0 came out while" packaging/publish.sh dist; is "tag" "$(on_github v0.1.1)" none
 
+# A trial with a higher number, made from another branch, is on GitHub. main goes on with lower
+# numbers, and they become the latest release. Only the trial's own number is taken.
+fresh; git tag v0.2.0; git push -q origin v0.2.0; git tag -d v0.2.0 >/dev/null; on_gh 2 v0.2.0 false true; on_gh 3 v0.3.0 true true
+is "new for a released number next to a trial" "$(new)" new=false
+note "a change"; works "v0.1.1 is not released yet" packaging/release.sh patch; is "new next to a trial" "$(new)" new=true
+build; works "is published" packaging/publish.sh dist; published v0.1.1 "$(git rev-parse HEAD)"; is "new once released" "$(new)" new=false
+note "more"; packaging/release.sh patch >/dev/null 2>&1; build; on_gh 5 v0.2.1 false true   # another trial during the tests
+works "is published" packaging/publish.sh dist; published v0.1.2 "$(git rev-parse HEAD)"
+note "a feature"; before="$(git rev-parse HEAD)"; refuses "v0.2.0 is already released" packaging/release.sh minor
+is "commit after that" "$(git rev-parse HEAD) $(cat VERSION)" "$before 0.1.2"
+printf '\n## 0.2.0 - 2020-01-01\n\n- by hand\n' >> CHANGELOG.md; echo 0.2.0 > VERSION; git commit -qam "by hand"; git push -q origin main; build
+is "new for a trial's number" "$(new)" new=false; refuses "v0.2.0 is already released" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.2
+# A normal release with a higher number still counts, also with trials around it.
+on_gh 9 v0.10.0 false; echo 0.1.3 > VERSION; sed -i 's/^## 0.2.0 /## 0.1.3 /' CHANGELOG.md; git commit -qam "by hand"; git push -q origin main; build
+works "v0.1.3 is older than v0.10.0" packaging/publish.sh --check; refuses "v0.10.0 came out while" packaging/publish.sh dist
+
 # publish.sh DIR, and again after each kind of failure
 start_release() { fresh; note "a change"; packaging/release.sh patch >/dev/null 2>&1; build; commit="$(git rev-parse HEAD)"; }
 start_release; works "is published" packaging/publish.sh dist; published v0.1.1 "$commit"
@@ -178,6 +197,29 @@ on_trial main; note "a fix"; packaging/release.sh patch >/dev/null 2>&1; is "mai
 build; works "v0.1.1 is published" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.1
 on_trial trial; build; works "v0.1.1 is still the latest" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.1
 on_trial main; GITHUB_REF_NAME=redesign refuses "Only main and trial" packaging/publish.sh dist
+
+# The first trial, with its real numbers: the branch is from before 0.2.5 and 0.2.6 came out on main.
+fresh; echo 0.2.4 > VERSION; sed -i 's/^## 0.1.0 /## 0.2.4 /' CHANGELOG.md; git commit -qam "0.2.4"; git push -q origin main; on_gh 2 v0.2.4 false; git checkout -q -b trial; note "all new"; git push -q origin trial; git checkout -q main
+for v in 0.2.5 0.2.6; do note "in $v"; packaging/release.sh patch >/dev/null 2>&1; build; works "v$v is published" packaging/publish.sh dist; done; published v0.2.6 "$(git rev-parse HEAD)"
+on_trial trial
+# It took the scripts of 0.2.6 from a commit until now. The number does not even go out like that, and CI stops before its tests.
+echo "v02=v0.2.6=$(git rev-parse main)" > packaging/build-deb.sh; git commit -qam "scripts from a commit"; before="$(git rev-parse HEAD)"
+refuses "Write v02=v0.2.6 in packaging/build-deb.sh" packaging/release.sh minor; is "commit after that" "$(git rev-parse HEAD) $(cat VERSION)" "$before 0.2.4"
+is "new, but only tested" "$(new)" new=false
+echo "v02=v0.2.9=$before" > packaging/build-deb.sh; git commit -qam "one that is not out"; refuses "v0.2.9, which is not released yet" packaging/release.sh minor
+sed -i 's/^## Unreleased$/&\n\n## 0.3.0 - 2030-01-01/' CHANGELOG.md; echo 0.3.0 > VERSION; git commit -qam "by hand"; build
+refuses "Release v0.2.9 first" packaging/publish.sh --check; git push -q origin trial
+refuses "Release v0.2.9 first" packaging/publish.sh dist; is "tag" "$(on_github v0.3.0)" none; git reset -q --hard "$before"; git push -q -f origin trial
+echo v02=v0.2.6 > packaging/build-deb.sh; git commit -qam "the released scripts"
+works "Trial version v0.3.0" packaging/release.sh minor; build; commit="$(git rev-parse HEAD)"; is "new" "$(new)" new=true
+works "It is a trial version: v0.2.6 is still the latest" packaging/publish.sh dist
+r="$(dirname "$(grep -lx v0.3.0 "$GH_STATE"/*/tag)")"; is "the trial 0.3.0" "$(cat "$r/draft" "$r/trial" "$GH_STATE/latest" | xargs) $(on_github v0.3.0)" "false true v0.2.6 $commit"
+is "its files" "$(LC_ALL=C ls "$r/files" | xargs)" "SHA256SUMS harness-manager-0.3.0-1.noarch.rpm harness-manager.deb harness-manager.rpm harness-manager_0.3.0_all.deb"
+# Normal releases go on, also with fixes for 0.2, and later with 0.3 itself under a number that no trial had.
+on_trial main; note "a fix"; packaging/release.sh patch >/dev/null 2>&1; build; works "v0.2.7 is published" packaging/publish.sh dist; published v0.2.7 "$(git rev-parse HEAD)"
+note "more"; refuses "v0.3.0 is already released" packaging/release.sh minor
+git merge -q -s ours trial -m "Merge the trial"; git checkout -q trial -- VERSION packaging; git commit -qm "0.3"
+works "v0.3.1 is not released yet" packaging/release.sh patch; build; works "v0.3.1 is published" packaging/publish.sh dist; published v0.3.1 "$(git rev-parse HEAD)"
 
 # Only the newest commit on main is published: a fix under the same number is not left
 # out, also if the first commit passes before it, or is run again after it.
@@ -226,6 +268,8 @@ refuses "already exists" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/
 start_release; echo x >> dist/latest/harness-manager.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
 start_release; echo x | tee -a dist/harness-manager_0.1.1_all.deb >> dist/latest/harness-manager.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
 start_release; echo x >> dist/harness-manager_0.1.1_all.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; echo x | tee -a dist/harness-manager-0.1.1-1.noarch.rpm >> dist/latest/harness-manager.rpm; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; rm dist/latest/harness-manager.rpm; refuses "is missing" packaging/publish.sh dist; nothing_published v0.1.1
 start_release; mv dist/harness-manager_0.1.1_all.deb dist/harness-manager_0.1.0_all.deb; refuses "is missing" packaging/publish.sh dist; nothing_published v0.1.1
 (unset GITHUB_REPOSITORY; refuses "Only CI publishes" packaging/publish.sh dist)
 echo "release test passed"

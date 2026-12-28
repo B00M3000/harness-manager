@@ -411,7 +411,7 @@ class Others(CliTest):
         with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", files), mock.patch.object(setup.os.path, "islink", return_value=True), \
                 mock.patch.object(setup, "_sh", return_value=("hm's rules are there\n", 0)), mock.patch.object(setup, "_your_rules", return_value=[]), \
                 mock.patch.object(setup, "_saved_net", return_value="10.213"), mock.patch.object(setup, "_others", return_value=[]), \
-                mock.patch.object(setup, "_firewall_problem", return_value=""), mock.patch.object(setup, "_installed_docker", return_value=""):
+                mock.patch.object(setup, "_host_problem", return_value=""), mock.patch.object(setup, "_installed_docker", return_value=""):
             self.hm("setup", "--check", code=code)
         return self.out.getvalue()
 

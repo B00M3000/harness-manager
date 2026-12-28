@@ -29,15 +29,21 @@ gh api --paginate "$api?per_page=100" --jq '.[] | "\(.tag_name) \(.draft) \(.id)
   || die "Could not ask GitHub about its releases. Nothing was changed."
 released="$(awk -v t="$tag" '$1==t && $2=="false"' "$tmp/releases")"
 drafts="$(awk -v t="$tag" '$1==t && $2=="true" {print $3}' "$tmp/releases")"
-# A normal release does not wait for a trial with a higher number: 0.2.6 can come after the trial 0.3.0.
+# A normal release does not wait for a trial with a higher number: 0.2.7 can come after the
+# trial 0.3.0. GitHub calls a trial a pre-release and never makes it "latest".
 if $trial; then counts='(true|false)'; else counts=false; fi
 newest="$({ echo "$version"; sed -nE "s/^v([0-9]+\.[0-9]+\.[0-9]+) false [^ ]+ $counts\$/\1/p" "$tmp/releases"; } | sort -V | tail -n1)"
+
+# The package has the scripts of the newest 0.2. Before that 0.2 is released, build-deb.sh takes them from a commit, for
+# the tests. Published, it would claim to have a release that can still change.
+v02="$(sed -n 's/^v02=\(.*\)=.*/\1/p' packaging/build-deb.sh)"
+need_02() { [ -z "$v02" ] || die "$tag has the scripts of $v02 from a commit, not from its release. Release $v02 first. Then write v02=$v02 in packaging/build-deb.sh and push that."; }
 
 if [ "$1" = --check ]; then
   new=false
   if [ -n "$released" ]; then echo "$tag is already released. This commit is only tested."
   elif [ "$newest" != "$version" ]; then echo "$tag is older than v$newest, which is released. This commit is only tested."
-  else new=true; echo "$tag is not released yet. If this is the newest commit on $branch, it is published when every test passes."; fi
+  else need_02; new=true; echo "$tag is not released yet. If this is the newest commit on $branch, it is published when every test passes."; fi
   echo "new=$new" >> "${GITHUB_OUTPUT:-/dev/null}"
   exit
 fi
@@ -59,12 +65,16 @@ if [ "$head" != "$commit" ]; then
 fi
 # Only if this commit was pushed in the seconds in which the earlier one was published.
 [ -z "$released" ] || die "$tag is already released, from ${at:-a commit without a tag}. This commit, $commit, is NOT in it. Move its notes back under '## Unreleased' and release it with a new number."
+need_02
 [ "$newest" = "$version" ] || die "v$newest came out while $tag was being tested, so $tag is not published."
 [ -z "$at" ] || [ "$at" = "$commit" ] \
   || die "The tag $tag already exists, at $at. The tests passed for $commit. Remove the tag if it is a mistake, or use a new number."
-files=("$dir/harness-manager_${version}_all.deb" "$dir/latest/harness-manager.deb" "$dir/latest/SHA256SUMS")
+files=("$dir/harness-manager_${version}_all.deb" "$dir/latest/harness-manager.deb" "$dir/harness-manager-$version-1.noarch.rpm" "$dir/latest/harness-manager.rpm" "$dir/latest/SHA256SUMS")
 for f in "${files[@]}"; do [ -s "$f" ] || die "$f is missing."; done
-(cd "$dir/latest" && sha256sum --check --quiet SHA256SUMS) && cmp "${files[0]}" "${files[1]}" || die "The files in $dir do not belong together."
+for f in "${files[@]:0:4}"; do   # only the line of harness-manager.deb is not a comment; see build-deb.sh
+  sed 's/^# //' "$dir/latest/SHA256SUMS" | grep -xF "$(sha256sum < "$f" | cut -d' ' -f1)  $(basename "$f")" >/dev/null || die "The files in $dir do not belong together."
+done
+cmp "${files[0]}" "${files[1]}" && cmp "${files[2]}" "${files[3]}" || die "The files in $dir do not belong together."
 
 # GitHub can need a moment before it shows what was just done.
 wait_for() { for _ in 1 2 3 4 5 6; do "$@" && return; sleep "${HM_PUBLISH_WAIT:-5}"; done; return 1; }   # shorter in the tests

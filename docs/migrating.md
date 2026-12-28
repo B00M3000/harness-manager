@@ -44,7 +44,8 @@ Until all is well: do not run `docker volume prune -a`, see below.
 
 ## 1. Install the trial version and set up
 
-0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04. Fedora follows before the normal 0.3.0.
+0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04. Fedora follows before the normal 0.3.0: until then `hm setup`
+stops there without a change, and your 0.2 projects go on, also with 0.3 installed.
 The normal installer and `hm update` do not offer the trial, so name its number:
 
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash
@@ -64,7 +65,7 @@ date, and that makes their containers again. If you have a newer 0.2 than the pa
 It shows everything that it would add, and asks first. It needs `sudo`, Docker 28 or newer, and
 about 15 GB of free disk space. New projects and their images come on top of that.
 
-It stops without a change if something does not fit, such as firewalld or an older Docker. Updating Docker
+It stops without a change if something does not fit, such as firewalld, SELinux or an older Docker. Updating Docker
 restarts the containers of your old projects, so do that when no agent works.
 
 ## 2. Try it with a second clone
@@ -261,7 +262,7 @@ What is only in a new project, such as a commit that was not pushed or a databas
 
 To have hm 0.2 again as well:
 
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.4 bash
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.6 bash
 
 Any other 0.2 works too. Best is the one you had, or a newer one. This is refused while the new setup is on, because 0.2 does not have files
 that your new projects start with.

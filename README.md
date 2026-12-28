@@ -10,7 +10,8 @@ memory change without a restart.
 
 ## Install
 
-Needs Ubuntu 24.04 or 26.04. Run `hm` as your normal user, not with sudo.
+Needs Ubuntu 24.04 or 26.04. On Fedora 44 and 45, 0.3 only keeps projects of 0.2 going so far, see below. No other system is
+supported; Debian may work with the `.deb`, but that is not promised. Run `hm` as your normal user, not with sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
@@ -28,9 +29,18 @@ hm init        # asks a few questions, then makes your first project
 **The Docker you already have stays as it is.** It does not restart, and its containers, images and
 volumes stay where they are. `hm setup --undo` turns the second service off again and keeps its data.
 
-It needs Ubuntu 24.04 or 26.04, Docker 28 or newer, and about 15 GB of free disk space. It does not work
-together with firewalld, so not on a normal Fedora yet. That follows before the normal 0.3.0. Use a machine
-or VM that is mainly for this, with one `hm` user.
+It needs Docker 28 or newer and about 15 GB of free disk space. Use a machine or VM that is mainly for this, with
+one `hm` user.
+
+**On Fedora, use 0.2 for now.** `hm setup` of 0.3 stops there without a change, because it does not work together with
+firewalld and SELinux yet. That follows before the normal 0.3.0. If you install 0.3 anyway, your 0.2 projects go on.
+Leave SELinux on. With Fedora's own Docker, an agent cannot read a file that you *moved* into an 0.2 project, only
+copied ones: `chcon -R --reference=. .` in the project folder corrects that. Never make your home folder an 0.2 project
+there: Docker would change the SELinux label of everything in it.
+
+The installer checks the download, and installs the `.deb` on Ubuntu or the `.rpm` on Fedora. To do it by hand, download
+the package from the releases page, and install it with `sudo apt install ./FILE` or `sudo dnf install ./FILE`. Releases
+up to 0.2.5 have no `.rpm`.
 
 **0.3 is a trial version at first.** Until the normal 0.3.0, the command above installs 0.2. The one for the
 trial is under [Coming from 0.2](#coming-from-02), also if you never had 0.2.
@@ -249,7 +259,7 @@ Zed and other editors that speak ACP (Agent Client Protocol) can use the tools i
 0.3 works differently inside. It runs next to your 0.2 projects, and one `hm` command works for both.
 **Read [docs/migrating.md](docs/migrating.md) first.** It has every step; `hm help migrate` prints it too.
 
-0.3 comes out as a trial version first, for Ubuntu, which `hm update` does not offer. So name its number, here `0.3.0`:
+0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04, which `hm update` does not offer. So name its number, here `0.3.0`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash

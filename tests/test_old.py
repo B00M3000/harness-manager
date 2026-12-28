@@ -404,12 +404,14 @@ class TheRealScripts(HmTest):
     def setUp(self):
         super().setUp()
         root = Path(__file__).resolve().parent.parent
-        tag = next(line.partition("=")[2] for line in (root / "packaging/build-deb.sh").read_text().splitlines() if line.startswith("v02="))
-        if subprocess.run(["git", "-C", root, "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], capture_output=True).returncode:
-            self.skipTest(f"no tag {tag} here")
+        # v0.2.6, or before its release v0.2.6=COMMIT
+        tag, _, commit = next(line.partition("=")[2] for line in (root / "packaging/build-deb.sh").read_text().splitlines() if line.startswith("v02=")).partition("=")
+        source = commit or f"refs/tags/{tag}"
+        if subprocess.run(["git", "-C", root, "rev-parse", "-q", "--verify", source + "^{commit}"], capture_output=True).returncode:
+            self.skipTest(f"no {source} here")
         self.v02 = self.home / "v02"
         self.v02.mkdir()
-        subprocess.run(["tar", "-x", "-C", self.v02], input=subprocess.run(["git", "-C", root, "archive", tag], capture_output=True, check=True).stdout, check=True)
+        subprocess.run(["tar", "-x", "-C", self.v02], input=subprocess.run(["git", "-C", root, "archive", source], capture_output=True, check=True).stdout, check=True)
         self.log = self.home / "log"
         (self.home / "bin").mkdir()
         stand_in = self.home / "bin/docker"

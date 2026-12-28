@@ -32,6 +32,7 @@ SERVICE = "hm-docker"
 UNIT = f"/usr/lib/systemd/system/{SERVICE}.service"
 ENABLED = f"/etc/systemd/system/multi-user.target.wants/{SERVICE}.service"
 FIREWALL = "/usr/share/harness-manager/hm-fw"
+ENFORCING = "/sys/fs/selinux/enforce"
 OLDEST = 28            # older versions of Docker were never tested with a second one beside them
 COPIED = ("dns", "dns-opts", "dns-search", "registry-mirrors", "insecure-registries", "proxies")
 WAIT = 60              # seconds that the service gets to answer
@@ -252,6 +253,9 @@ def setup(argv):
     if args.undo:
         docker.join_group(_again(argv))
         return undo(args.yes)
+    problem = _untested()   # before Docker is installed for nothing
+    if problem:
+        raise HmError(f"{problem} Nothing was changed.")
     _docker_itself(args.yes)
     # This terminal does not have a new group yet, so hm starts again with it.
     docker.join_group(_again(argv))
@@ -309,7 +313,7 @@ def _can_run_here():
         raise HmError("This machine does not run systemd, and hm needs that for its Docker service. Nothing was changed.")
     if not os.path.exists(UNIT):
         raise HmError("hm's Docker service comes with the package, and this hm does not run from it. Install the package first, see the README.")
-    problem = _firewall_problem()
+    problem = _host_problem()
     if problem:
         raise HmError(f"{problem} Nothing was changed.")
     version = _installed_docker()
@@ -319,9 +323,19 @@ def _can_run_here():
                       "important runs in it: that restarts your containers. Nothing was changed.")
 
 
-def _firewall_problem():
-    if _is_active("firewalld"):
+def _untested():
+    """What a normal Fedora has, and hm's own Docker was never tested with. Projects of 0.2 work there."""
+    if _systemd() and _is_active("firewalld"):
         return "firewalld is active here. It would block hm's new projects, and hm was not tested with it."
+    if _read(ENFORCING).strip() == "1":
+        return "SELinux is on here, as on every normal Fedora, and hm's new projects were not tested with it. Leave it on. A later hm 0.3 brings this."
+    return ""
+
+
+def _host_problem():
+    problem = _untested()
+    if problem:
+        return problem
     code, out = docker.old_try(["info", "--format", "{{json .}}"])
     with contextlib.suppress(ValueError, AttributeError):
         if code == 0 and "nftables" in ((json.loads(out).get("FirewallBackend") or {}).get("Driver") or ""):

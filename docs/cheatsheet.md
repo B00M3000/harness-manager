@@ -151,6 +151,7 @@ with `https://` and with SSH addresses.
 | I want to | Command |
 |---|---|
 | See if there is a new version | `hm update --check` |
+| Install `hm` on Ubuntu (24.04, 26.04); on Fedora (44, 45), 0.3 only keeps projects of 0.2 going yet | The [install command](quickstart.md) |
 | Upgrade `hm` | `hm update` |
 | Get newer harnesses and Git CLIs | `hm update tools`, or one: `hm update tools claude` |
 | See the version of `hm`, or of the tools too | `hm --version`, `hm --version --verbose` |

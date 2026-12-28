@@ -18,8 +18,8 @@ not use `hm` itself:
 Its test of an escape from a privileged nested container proved nothing, because that container
 never started. The break-out tests below replace it.
 
-**Beside a real project of 0.2.2 or 0.2.4, in the CI job `side-by-side`** (Ubuntu 24.04 with and without ufw, and 26.04, both
-also with Docker 29.10.2 from the start). While
+**Beside a real project of 0.2.2, 0.2.4, or 0.2.6 as it was before its release, in the CI job `side-by-side`** (Ubuntu 24.04 with
+and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 0.3 was installed, set up, used, restarted, stopped, undone and removed:
 
 - No probe of the old project failed: its port from this machine and from another one, its private Docker, the
@@ -31,7 +31,7 @@ also with Docker 29.10.2 from the start). While
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
 
-**Moving a real project of 0.2.2, 0.2.4, or 0.2.5 as it was before its release, and taking it back, in the CI job `move`**
+**Moving a real project of 0.2.2, 0.2.4, or 0.2.6 as it was before its release, and taking it back, in the CI job `move`**
 (Ubuntu 24.04 with Docker 28.0.4 and 29.10.2, and 26.04 with 29.10.2):
 
 - Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
@@ -57,7 +57,9 @@ also with Docker 29.10.2 from the start). While
   mouse (click, wheel, copying), also inside another tmux
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
-- `install.sh` on Ubuntu 24.04 and 26.04, in a container without a running Docker
+- `install.sh` and `hm update` with both packages, in containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45 without a
+  running Docker: refused downloads, a package that cannot be installed, from 0.2.6 as it was before its release to 0.3 and back,
+  and (not on Fedora) from the published 0.2.2, 0.2.3 and 0.2.4
 - Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
   each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
   and address, also when the project's `.env` has another key. No tool can make a file without `--approve-all`,
@@ -66,7 +68,13 @@ also with Docker 29.10.2 from the start). While
 - New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
   plain `qwen` in `hm enter`, and as a worker with its own key
 - Releases with most of the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
-  has other test jobs before `release`, and has not published anything yet. No trial version came out yet
+  has other test jobs before `release`, and has not published anything yet. No trial version and no `.rpm` came out yet.
+  `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
+
+**On Fedora, only that projects of 0.2 go on, in the CI job `fedora`:** Fedora 44 with its own `moby-engine` and Fedora 45 with Docker
+from get.docker.com, in a virtual machine with SELinux enforcing and firewalld on. A project of 0.2.6, as it was before its release,
+did not restart or change while 0.3 was installed over it, removed, and replaced by 0.2 again. Through the `hm` of 0.3 its tools,
+ACP, private Docker, ports, stopping and starting worked, also after a reboot. `hm setup` refused, and left nothing behind.
 
 **Break-out attempts**, by the optional `packaging/break-out.sh`, against projects in `hm`'s own Docker service, on the
 same two systems, each with the Docker that the test machine has and with 29.10.2. None got out:
@@ -107,9 +115,9 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
   tmux 3.3a to 3.5a can take an arrow key for Esc. If that happens, 20 to 50 ms helps
 - The icons of `hm window` in a real terminal with a Nerd Font
 - A real reboot of the machine. CI only imitates one
-- Debian as the host. It is not promised, and no CI job has it
-- Fedora as the host, with SELinux. It becomes the second supported system before the normal 0.3.0, see below. Now it is
-  only tested as a base image
+- Debian as the host. It is not promised. CI only tests the installer and `hm update` on it
+- New projects with Fedora as the host. It becomes the second supported system for them before the normal 0.3.0, see below
+- Fedora Workstation and Server: the tests use the Cloud image. Atomic is not supported
 - arm64
 - Larger Docker upgrades while projects run
 
@@ -135,8 +143,9 @@ a new one without saying so; Antigravity cannot ask the coordinator multiple-cho
   first trial; they come with the first project that moves.
 - The old containers and volumes of a project that moved stay. There is no command yet that removes them.
 - `hm` does not work with firewalld, with Docker's nftables rules, or with Docker older than 28.
-- **So not on a normal Fedora yet.** Missing for it: rules for firewalld, an SELinux label for `/var/lib/hm-docker`, and in the
-  `.rpm` what the `.deb` has: `hm-docker.service`, `hm-fw`, the scripts of 0.2 in `v02`, and the steps before a removal.
+- **So no new projects on Fedora yet;** `hm setup` refuses firewalld and SELinux. Missing for it: rules for firewalld, an SELinux label
+  for `/var/lib/hm-docker`, and tests of both. The `.rpm` has what the `.deb` has, but one step is only in `install.sh`: `dnf` alone
+  would replace 0.3 by 0.2 while `hm-docker` is on, and new projects would lose the files they start with.
 - Rules of yours in the firewall chain `DOCKER-USER` count for old projects and other containers, but not for new projects.
 - A new project can reach every port of containers in a Docker network whose bridge you gave a name of your own
   (`com.docker.network.bridge.name`). Docker's rules protect the others, `docker0` and `br-*`, also those of old projects.

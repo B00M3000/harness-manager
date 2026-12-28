@@ -58,7 +58,7 @@ def _service(test, info):
 
 
 def _network(test):
-    trouble = setup._firewall_problem() if setup._systemd() else ""
+    trouble = setup._host_problem() if setup._systemd() else ""
     if trouble:
         test(False, "", trouble, "projects may have no network")
     net = setup._saved_net()

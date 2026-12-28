@@ -54,8 +54,9 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
   old projects also work before `hm setup` and while that service is down.
 - **One set of commands for both.** `hm run app -- COMMAND`, `hm git` and `hm window` become what 0.2 has for them; `hm set`, `hm stop`
   and `hm rm` say what to do instead. `hm update tools` is about the tools, so an old project of that name stays old.
-- **Refused for now:** firewalld and Docker's nftables rules, which ignore `DOCKER-USER`, and Docker older
-  than 28, with which it was never tried.
+- **Refused for now:** firewalld and Docker's nftables rules, which ignore `DOCKER-USER`, SELinux, and Docker older
+  than 28. With the last two it was never tried. So Fedora has only projects of 0.2 until that is built. The refusal comes
+  before `hm setup` installs Docker.
 - **Rejected:** changing the machine's Docker and moving all projects at once. It was built, and one failed step
   would have taken every project down.
 
@@ -451,12 +452,23 @@ every load and never executed. Settings of a newer `hm` that this one does not k
 
 ## Packaging
 
-The `.deb` puts everything in `/usr/share/harness-manager`. It cannot install Docker from
-`postinst`, since apt holds its lock then, so `hm setup` does that. It raises the kernel's limit
-on file watchers, which all projects share, and never lowers it. The package brings `hm-docker.service`, which
+A `.deb` for Ubuntu and an `.rpm` for Fedora put everything in `/usr/share/harness-manager`.
+`packaging/build-deb.sh` fills one folder and makes both from it, so they cannot differ. Only the `.deb` adds the
+AppArmor profile, and zsh looks for its completion in another folder on each. The `.deb` cannot install Docker from
+`postinst`, since apt holds its lock then, so `hm setup` does that. Both raise the kernel's limit
+on file watchers, which all projects share, and never lower it. They bring `hm-docker.service`, which
 stays off until `hm setup`. An update never restarts it, and removing the package stops it and keeps its data.
-The build takes the scripts of 0.2 from the tag in `v02` of `build-deb.sh`. `install.sh` checks a SHA-256
-file from the same release: that catches damaged downloads, not a compromised release.
+The build takes the scripts of 0.2 from the tag in `v02` of `build-deb.sh`.
+
+`install.sh` and `hm update` check a SHA-256 file from the same release: that catches damaged downloads, not a
+compromised release. In that file, every line but the one for `harness-manager.deb` starts with `# `. `sha256sum`
+skips those, and `hm update` in 0.2.2 to 0.2.5 stops unless the check gives exactly that one line.
+
+- **Both packages refuse** to replace an 0.2 that is newer than the one they bring. Only the `.deb` can also refuse a step
+  back to 0.2 while `hm-docker` is on: an `.rpm` is not asked before an older one replaces it. `install.sh` checks it on both.
+- **Supported systems:** Ubuntu and Fedora, no more, so that CI can test all of them. `install.sh` stops on systems
+  without `apt` that are not Fedora. It does not stop on Debian and its relatives, where the `.deb` may work.
+- **Rejected:** `rpm -U` instead of `dnf install`. It is faster but does not install what the package needs.
 
 ## Docker group without a new login
 

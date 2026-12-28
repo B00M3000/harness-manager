@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Sourced by it.sh for "it.sh side [current] [newest|next] [ufw|boot]", so it uses its functions. THE FIRST RULE of hm 0.3:
+# Sourced by it.sh for "it.sh side [current] [newest|0.2.X] [ufw|boot]", so it uses its functions. THE FIRST RULE of hm 0.3:
 # the projects of hm 0.2 on a machine do not notice it. Here a real one works, with an open
 # connection and an open editor session, while hm 0.3 is installed, used and removed beside it.
 old_tag=0.2.2 old_commit= asked=100
-next_tag=0.2.5 next_commit=cf57f18080015119bd19e20656ff9564b065d34b   # what "next" starts with, until it is released
 docker_version=29.10.2   # what "current" installs before anything else
 OLD="$HOME/ws/old" NEW="$HOME/ws/new"
 hd() { docker -H unix:///run/hm-docker.sock "$@"; }
@@ -18,9 +17,10 @@ choose() {   # the words after "side" or "move". Leaves ufw or boot in $variant
     case "$word" in
       current) curl -fsSL https://get.docker.com | sudo VERSION=$docker_version sh > "$t/log" 2>&1 || tail -n 5 "$t/log"
         retry 60 docker version; same "Docker $docker_version" $docker_version docker version -f '{{.Server.Version}}' ;;
-      newest|next)
+      newest)   # the 0.2 whose scripts the package has. Before its release that line names a commit too
         old_tag="$(sed -n 's/^v02=v//p' "$repo/packaging/build-deb.sh")"
-        if [ "$word" = next ] && dpkg --compare-versions "$old_tag" lt $next_tag; then old_tag=$next_tag old_commit=$next_commit; fi ;;
+        case "$old_tag" in *=*) old_commit="${old_tag#*=}" old_tag="${old_tag%%=*}" ;; esac ;;
+      0.2.*) old_tag="$word" ;;
       *) variant="$word" ;;
     esac
   done
@@ -29,7 +29,8 @@ choose() {   # the words after "side" or "move". Leaves ufw or boot in $variant
 old_package() {   # the released .deb, or one built from the commit when it is not released yet
   local base="https://github.com/B00M3000/harness-manager/releases/download/v$old_tag" d="$t/old"
   if [ -z "$old_commit" ]; then curl -fsSL --retry 5 -o "$d/harness-manager.deb" "$base/harness-manager.deb" -o "$d/SHA256SUMS" "$base/SHA256SUMS" || return
-  else mkdir "$d/src"; git archive "$old_commit" | tar -x -C "$d/src" && echo "$old_tag" > "$d/src/VERSION" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/" || return; fi
+  else command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null   # it makes an .rpm too
+    mkdir "$d/src"; git archive "$old_commit" | tar -x -C "$d/src" && echo "$old_tag" > "$d/src/VERSION" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/" || return; fi
   (cd "$d" && sha256sum --check SHA256SUMS)
 }
 guide() {   # WORDS SED: runs the commands in docs/migrating.md that have these words in them, with other names
@@ -110,10 +111,7 @@ old_works() {   # through the new hm
 
 # --- hm 0.3
 new_package() {   # with a high number, so this also works before the number is raised
-  local from="$repo/dist"
-  if [ -n "$old_commit" ]; then   # one with the scripts of that 0.2, as it will be after the release
-    check "build a package with the scripts of $old_tag" env HM_TEST_V02="$old_tag=$old_commit" packaging/build-deb.sh; from="$repo/dist/test"; fi
-  mkdir -p "$t/new"; dpkg-deb -R "$from"/harness-manager_*.deb "$t/pkg"
+  mkdir -p "$t/new"; dpkg-deb -R "$repo"/dist/harness-manager_*.deb "$t/pkg"
   sed -i 's/^Version: .*/Version: 99.0.0/' "$t/pkg/DEBIAN/control"; echo 99.0.0 > "$t/pkg/usr/share/harness-manager/VERSION"
   dpkg-deb --root-owner-group -b "$t/pkg" "$t/new/harness-manager.deb" >/dev/null
   (cd "$t/new" && sha256sum harness-manager.deb > SHA256SUMS); printf '## 99.0.0 - 2030-01-01\n\nnew\n' > "$t/new/CHANGELOG.md"

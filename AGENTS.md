@@ -3,8 +3,9 @@
 `hm` runs coding harnesses (Claude Code, Qwen Code, Antigravity CLI) in one permanent
 Docker container per project. The host side is Python 3.12+ with only the standard library;
 the scripts inside the container are in `guest/`. Editors connect over ACP (Agent Client
-Protocol) through `docker exec`. It ships as a `.deb` for Ubuntu; the repo is
-public.
+Protocol) through `docker exec`. It ships as a `.deb` for Ubuntu (24.04, 26.04) and an `.rpm` for Fedora
+(44, 45), built from one list of files; no other system is supported. On Fedora, only projects of hm 0.2 work so far,
+and `hm setup` refuses. The repo is public.
 
 Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
@@ -46,11 +47,11 @@ changing how containers, logins or Docker work.
 | `guest/seccomp.json` | Docker's default profile plus what a nested Docker needs |
 | `guest/update-tools.sh` | Fills the tools volume, in a short-lived container |
 | `tests/` | Unit tests with a fake Docker (`tests/fake.py`) |
-| `install.sh` | One-line installer; downloads the latest release's `.deb` |
-| `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
+| `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
+| `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git). Names the 0.2 whose scripts are in them |
 | `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
 | `packaging/hm-fw` | Its firewall rules |
-| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager`. Lets the Docker inside work; it is no protection |
+| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` by the `.deb` only. Lets the Docker inside work; it is no protection |
 | `packaging/it.sh` | Tests on real Docker, in sections |
 | `packaging/side-by-side.sh`, `side-by-side.py` | Its section `side`: a real 0.2 project does not notice 0.3; the probes for that |
 | `packaging/move.sh` | Its section `move`: a real 0.2 project moves and comes back, while another one notices nothing |
@@ -58,11 +59,13 @@ changing how containers, logins or Docker work.
 | `packaging/acpx-directions.sh` | Runs in a project, for `it.sh`: every tool gives work to every other, each with its own key |
 | `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
 | `packaging/break-out.sh` | Optional: acts as a hostile agent and tries to get out of a project |
-| `packaging/install-test.sh` | Tests `install.sh` and `hm update` inside a clean container |
+| `packaging/install-test.sh` | Tests `install.sh`, both packages and `hm update` in a clean container of a given image |
+| `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM and runs `fedora-test.sh` in it |
+| `packaging/fedora-test.sh` | The first rule on Fedora with SELinux enforcing: a project of 0.2.6 does not notice 0.3. Lists what SELinux denied |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/release.sh` | Sets the version, commits and pushes. CI does the rest |
-| `packaging/publish.sh` | Only for CI: publishes the tested `.deb` and makes the tag |
+| `packaging/publish.sh` | Only for CI: publishes the tested packages and makes the tag |
 | `packaging/release-test.sh` | Tests both with a stand-in for GitHub; needs only git |
 | `.github/workflows/package.yml` | CI and release publishing |
 | `.github/workflows/break-out.yml` | Runs `break-out.sh`, by hand. No release waits for it |
@@ -142,6 +145,8 @@ Behaviour:
   saved conversation by the exact command.
 - acpx is pinned in `guest/update-tools.sh`. Raise it only when `packaging/acpx-test.sh` and the CI jobs
   `agents` and `agents_restart` pass with the new version.
+- Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.
+- Keep the line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in 0.2.2 to 0.2.5 refuses the file otherwise.
 - A worker gets the container's variables, never the caller's: they hold the caller's keys.
 - A worker may change files only if the caller passes `--approve-all`. Never make that the default, and never
   let a worker start workers.
@@ -157,9 +162,10 @@ When you add something:
 - **An option:** add it to the parser and to `OPTIONS` in `hmlib/complete.py`. A test compares them.
 - **A tool:** add `guest/tools/TOOL.json`, its download in `guest/update-tools.sh`, and its
   name to `ALL_TOOLS` in `hmlib/config.py`; one with accounts also to `TOOLS`.
-- **A new release of 0.2:** raise `v02` in `packaging/build-deb.sh` at once, and nothing else. The package has its
-  scripts, for old projects, and refuses to replace a newer 0.2. The `unit` job fails until then.
-- **A file:** put it in `hmlib/` or `guest/`. The `.deb` takes both folders whole. Scripts
+- **A new release of 0.2:** write it into `v02` in `packaging/build-deb.sh` at once, and nothing else. The package has its
+  scripts, for old projects, and refuses to replace a newer 0.2. The `unit` job fails until then. To test before that
+  release, `v02=v0.2.7=COMMIT` takes them from a commit. `release.sh` and `publish.sh` refuse to release that.
+- **A file:** put it in `hmlib/` or `guest/`. The packages take both folders whole. Scripts
   need their executable bit.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and `## Unreleased` in
   `CHANGELOG.md`, and `docs/quickstart.md` if the first steps change. Add a check to
@@ -181,7 +187,7 @@ packaging/docs-test.sh
 packaging/git-login-test.sh    # needs jq
 packaging/release-test.sh
 packaging/acpx-test.sh     # needs node 22.13 or newer and npm; a CI job of its own
-packaging/build-deb.sh     # needs dpkg-deb
+packaging/build-deb.sh     # needs dpkg-deb and rpmbuild
 ```
 
 The tests on real Docker add a Docker service and firewall rules, so only run them on a throwaway machine,
@@ -198,12 +204,12 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `unit`, `acpx`, `test`, `bases`, `side-by-side`, `move` and
-`install` in `package.yml`. The break-out tests are a separate, optional workflow.
+Pushes to `main` and pull requests run the CI jobs `unit`, `acpx`, `test`, `bases`, `side-by-side`, `move`,
+`install` and `fedora` in `package.yml`. The break-out tests are a separate, optional workflow.
 
 **A new number in `VERSION` on `main` publishes a release**, whether you push it or
-merge it. If every job passes, the same run publishes the `.deb` it tested and makes
-the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
+merge it. If every job passes, the same run publishes the packages it tested and
+makes the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
 release, and only with `packaging/release.sh`. On another branch, keep the number that `main` has.
 
 **The branch `trial` works the same way**, but what it publishes is a trial version, which `hm update` and the

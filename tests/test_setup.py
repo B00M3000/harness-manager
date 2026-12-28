@@ -122,7 +122,7 @@ class Machine(HmTest):
         self.service(False)
         for target, name, value in (
                 (setup, "SUBUID", str(self.etc / "subuid")), (setup, "SUBGID", str(self.etc / "subgid")), (setup, "THEIRS", str(self.daemon)),
-                (setup, "NET", str(self.net)), (setup, "CONFIG", str(self.config)), (setup, "ENABLED", str(self.enabled)),
+                (setup, "NET", str(self.net)), (setup, "CONFIG", str(self.config)), (setup, "ENABLED", str(self.enabled)), (setup, "ENFORCING", str(self.etc / "enforce")),
                 (setup, "UNIT", str(self.etc / "unit")), (setup, "DOCKERD", str(self.etc / "dockerd")), (disk, "DATA", str(self.etc / "data")),
                 (setup, "runner", self.runner), (setup, "_systemd", lambda: True), (setup, "WAIT", 2),
                 (setup, "_has_user", lambda: self.user), (setup, "_members", lambda group: [pwd.getpwuid(os.getuid()).pw_name]),
@@ -250,6 +250,7 @@ class Setup(Machine):
 
     def test_refuses(self):
         cases = {"firewalld is active": lambda: self.active.add("firewalld"),
+                 "SELinux is on here": lambda: (self.etc / "enforce").write_text("1"),
                  "with nftables": lambda: self.old_docker.info.update(FirewallBackend={"Driver": "nftables"}),
                  "Docker 28 or newer.*27.5.1": lambda: setattr(self, "version", "27.5.1"),
                  "does not run from it": lambda: (self.etc / "unit").unlink(),
@@ -263,8 +264,18 @@ class Setup(Machine):
                     self.setup("--yes")
                 self.assertEqual((self.files(), self.services(), self.user), (files, [], False))
                 (self.etc / "unit").touch()
+                (self.etc / "enforce").write_text("0")   # permissive: it only writes down what it would deny
                 self.active, self.version, self.old_docker.info = before[0], before[1], before[2]
         self.setup("--yes")
+
+    def test_refuses_before_it_installs_docker(self):
+        (self.etc / "dockerd").unlink()
+        for spoil in (lambda: self.active.add("firewalld"), lambda: (self.etc / "enforce").write_text("1\n")):
+            self.active.clear()
+            spoil()
+            with mock.patch.object(setup.shutil, "which", lambda name: None), self.assertRaisesRegex(HmError, "Nothing was changed"):
+                self.setup("--yes")
+            self.assertEqual([r for r in self.ran if r[0] != "systemctl"], [])
 
     def test_a_service_that_does_not_start_leaves_nothing(self):
         for start in (False, KeyboardInterrupt()):
@@ -336,7 +347,7 @@ class InstallDocker(Machine):
                 mock.patch.object(docker, "join_group", side_effect=lambda command: groups.append(command) or (self.etc / "dockerd").touch()):
             with self.assertRaisesRegex(HmError, "nothing was changed"):
                 self.setup()
-            self.assertEqual(self.ran, [])
+            self.assertEqual(self.ran, [["systemctl", "is-active", "firewalld"]])   # that only looks
             self.setup("--yes")
         done = [c[:3] for c in self.ran]
         self.assertIn(["sudo", "groupadd", "-f"], done)
@@ -346,7 +357,7 @@ class InstallDocker(Machine):
         (self.etc / "dockerd").unlink()
         with self.assertRaisesRegex(HmError, "snap.*Nothing was changed"):
             self.setup("--yes")
-        self.assertEqual(self.ran, [])
+        self.assertEqual(self.ran, [["systemctl", "is-active", "firewalld"]])   # that only looks
 
     def test_a_docker_that_does_not_run_is_left_alone(self):
         self.old_docker.on("", err="Cannot connect", code=1)
@@ -441,6 +452,9 @@ class Check(Machine):
         self.active.add("firewalld")
         self.assertIn("PROBLEM  firewalld", self.check(1))
         self.active.clear()
+        (self.etc / "enforce").write_text("1")
+        self.assertIn("PROBLEM  SELinux", self.check(1))
+        (self.etc / "enforce").unlink()
         with mock.patch.object(disk, "free", lambda *_: 2 << 30):
             self.assertIn("Only 2.0 GB", self.check(1))
         self.service(False)

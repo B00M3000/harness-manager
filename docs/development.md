@@ -15,8 +15,8 @@ packaging/release-test.sh       # releases, with a stand-in for GitHub
 packaging/acpx-test.sh          # needs node 22.13 or newer and npm; ACPX=FILE skips the download
 ```
 
-On Ubuntu, `packaging/build-deb.sh` builds the package and
-`dpkg-deb -c dist/latest/harness-manager.deb` lists what is in it.
+`packaging/build-deb.sh` builds both packages. It needs `dpkg-deb` and `rpmbuild`: the package `rpm` on Ubuntu, `rpm-build` and
+`dpkg` on Fedora. `dpkg-deb -c dist/latest/harness-manager.deb` and `rpm -qlp dist/latest/harness-manager.rpm` list what is in them.
 
 The unit tests replace `docker.runner` with the fake in `tests/fake.py`. Tests that need tmux,
 git, jq, gpg, zsh or fish are skipped where those are missing. In CI, a missing shell is a failure. `HM_TEST_TMUX=FILE` uses another tmux.
@@ -56,7 +56,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `agents [isolated]` | With a made-up model: Claude, Qwen and Antigravity give work to each other through `acpx`, in nine directions; the right key and address for each account; what a worker may do with and without `--approve-all`; Antigravity's terminal sandbox; the same from `hm run`, `hm enter`, `hm window` and `hm acp`; Tab for `acpx` |
 | `agents_restart` | Conversations with workers, idle and busy, go on after `hm stop` and in a new container |
 | `qwen` | New models reach the real Qwen Code from `hm run`, `hm window`, `hm acp`, a plain `qwen` in `hm enter` and a worker of `acpx`, also in an isolated project; turned off for an account |
-| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the newest 0.2 instead. `next`: with the 0.2 that comes next, built from its commit |
+| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the 0.2 that the package brings, also when that is not released yet. A number such as `0.2.4`: with that release |
 | `move [WORD...]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times, loses its terminal once, and gets Ctrl-C at the worst moments. Databases and a volume go along with the commands that `docs/migrating.md` has. The private Docker is broken once, and its network is removed once. Another old project is watched all the time, as in `side`. The words are the same; `current` also adds MySQL and MariaDB. From 0.2.3 on, a login made with `gt` itself comes along, and from 0.2.5 on, conversations with workers of `acpx` |
 
 **Antigravity is not pinned**, so a direction with it that fails is only a warning. Read the log of the
@@ -68,10 +68,23 @@ Every check is recorded, none stops the others, and one failure fails the run. W
 - `refuses NAME TEXT COMMAND` must fail **and** say TEXT. Without the text, a typing mistake in the
   command would pass. The first escape test did: its container never started.
 
-`packaging/install-test.sh` runs as root in a clean container with the repo at `/repo`. It has no
-Docker daemon, so it covers the installer, the package, what `hm setup` installs, the `docker`
+`packaging/install-test.sh ubuntu:24.04` (or `fedora:45`) makes made-up releases of this checkout and of the 0.2 in it, then
+runs as root in a clean container of that image. It has no Docker daemon, so it covers the installer, the packages, what `hm setup` installs, the `docker`
 group in an old session, `hm update` with made-up releases, and that 0.2 is refused while `hm-docker` is on. Both scripts give the package a
 high version number where they need one, so they also work before the number is raised.
+
+**Fedora.** `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own kernel, SELinux enforcing
+and firewalld on, and runs parts of `packaging/fedora-test.sh` in it: a project of the 0.2 in the package, then 0.3 over it. It needs
+KVM. A container would not do: it uses the kernel and SELinux of its host.
+
+```bash
+packaging/fedora-vm.sh 45-1.4 moby old build project new enter tools acp inner port downup moved reboot kept back
+```
+
+The numbers such as `45-1.4` are a release and its compose, from the file names in
+`fedora/linux/releases/45/Cloud/x86_64/images` on dl.fedoraproject.org. Fedora supports a release for about 13 months and later
+moves it to an archive. Then the job fails to download it, and no release is published until that is changed. Change the numbers in
+`package.yml` for each new release, and the supported ones in the README, `AGENTS.md` and the cheat sheet.
 
 **Break-out tests**, `packaging/break-out.sh`, are an optional extra that no release waits for. They act
 as a hostile agent with `sudo` in a throwaway project and try to reach the machine, another project and
@@ -88,13 +101,14 @@ The token is read-only except in `release`.
 
 | Job | What |
 |---|---|
-| `unit` | The local checks; says whether `VERSION` is new; builds the `.deb` that the other jobs test and `release` publishes |
+| `unit` | The local checks; says whether `VERSION` is new; builds the `.deb` and the `.rpm` that the other jobs test and `release` publishes |
 | `acpx` | `acpx-test.sh`: names, settings, a repository's `.acpxrc.json`, keys, sandboxes and restarts, with the real acpx and a made-up agent |
 | `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
 | `bases` | Every base image, two per job |
-| `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04, each also with `current` and with `boot`, and with `ufw` on 24.04 |
-| `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, and with `current` on 24.04, from the newest and the next 0.2, and on 26.04 |
-| `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04 |
+| `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04: from 0.2.2 and from `newest`, each also with `current`, from 0.2.4 on 24.04, with `boot` on both, and with `ufw` on 24.04 |
+| `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, from 0.2.2 and `newest`; with `current` from 0.2.4 and `newest`; and on 26.04 with `current`, from 0.2.2 and `newest` |
+| `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: also a missing checksum, a package that cannot be installed, both ways between 0.2 and 0.3, and `hm update` from the published 0.2.2, 0.2.3 and 0.2.4 (`.deb` only) |
+| `fedora` | `fedora-vm.sh` on Fedora 44 with its own `moby-engine` and on 45 with Docker from get.docker.com: a project of 0.2 goes on while 0.3 is installed over it, used, and removed |
 | `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.
@@ -127,10 +141,13 @@ options, saved settings, stored logins, or existing projects that users would ha
    push nothing else to `main`.
 
 `release` runs `packaging/publish.sh`. It makes a draft, adds
-`harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`, and
-publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
+`harness-manager_VERSION_all.deb`, `harness-manager-VERSION-1.noarch.rpm`, `harness-manager.deb`,
+`harness-manager.rpm` and `SHA256SUMS`, and publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
 a tag always means that the tests passed, and "latest", which `install.sh` and
 `hm update` read, always has its files.
+
+To check all of a release's files at once: `sed 's/^# //' SHA256SUMS | sha256sum --check`.
+Only `harness-manager.deb` has a plain line, because `hm update` in 0.2.2 to 0.2.5 accepts no other.
 
 ### Trial versions
 
@@ -138,9 +155,12 @@ A trial version comes from the branch `trial`, while `main` and normal updates s
 `packaging/release.sh` there. CI publishes it as a pre-release: "latest" does not change, so `hm update` and
 `install.sh` do not offer it. People get it with its number, as in `docs/migrating.md`. The next one gets a new number.
 
-- `main` can release lower numbers after it, for example 0.2.6 after the trial 0.3.0, but only with a `publish.sh` that leaves
-  trials out when it looks for the newest number. **So bring this `publish.sh` to `main` before the first trial.** The older one
-  says that 0.2.6 is older than what is released, and publishes nothing.
+- `main` can release lower numbers after it, for example 0.2.7 after the trial 0.3.0, because `publish.sh` leaves trials out when it
+  looks for the newest number. **`main` has that from 0.2.6 on, so release 0.2.6 before the first trial.** The older script would say
+  that 0.2.6 is older than what is released, and publish nothing.
+- **The first trial needs the released 0.2.6 for another reason too:** its package has the scripts of that release. Until it is out,
+  `v02` in `build-deb.sh` names a commit, and `release.sh` and `publish.sh` refuse. Afterwards write `v02=v0.2.6` there.
+- The number of a trial is taken: with a trial 0.3.0, `release.sh minor` on 0.2.x says that v0.3.0 is released already.
 - When the trial is good, merge `trial` into `main` and release a new number there. A trial does not turn into a normal release.
 
 ### When something fails
@@ -192,7 +212,7 @@ and keep the added calls few.
   `systemctl reset-failed hm-docker` before every restart, in code and in tests.
 - **There are two Dockers.** `docker ps` shows the machine's, with the old projects. `hm`'s own is
   `docker -H unix:///run/hm-docker.sock ps`. `it.sh` sets `DOCKER_HOST` for its own commands; `hm` ignores that variable.
-- **The package needs the tag in `v02` of `build-deb.sh`.** In a shallow clone, run `git fetch --tags` before `build-deb.sh`.
+- **The packages need the tag, or the commit, in `v02` of `build-deb.sh`.** In a shallow clone, run `git fetch --unshallow --tags` before `build-deb.sh`.
 - **`iptables -F`, or `ufw` and `netfilter-persistent` when they load rules,** can remove the lines that lead to `HM-FORWARD`. New
   projects then have no internet. `hm setup --check` sees it, and `systemctl restart hm-docker` repairs it.
 - **A server in the tests** that keeps its files in a host folder needs `--userns=host` to find them
@@ -220,8 +240,8 @@ and keep the added calls few.
   of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it.
 - **Release tags are made by GitHub**, so they are not in your clone until you run
   `git fetch --tags`. `release.sh` does that itself.
-- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. When 0.2.5 is out, `next` in
-  `side-by-side.sh` can name the one after it; until then it does the same as `newest`.
+- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. `v02=v0.2.7=COMMIT` tests with
+  one that is not released yet: the package then calls it 0.2.7. The `unit` job fails as soon as the tag exists, until the line names it.
 - **Testing `gh` on your own machine:** `gh` finds your real login through
   `XDG_CONFIG_HOME` and the desktop keyring even if you change `HOME`, and its credential
   helper prints that token. Unset the first and `DBUS_SESSION_BUS_ADDRESS`.

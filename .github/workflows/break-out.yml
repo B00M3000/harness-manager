@@ -4,7 +4,7 @@ name: break-out
 on:
   workflow_dispatch:         # GitHub offers this only once the file is on the default branch
   push:
-    branches: [break-out, redesign]    # until then
+    branches: [break-out, redesign, next-030]    # until then
 
 permissions:
   contents: read
@@ -27,5 +27,6 @@ jobs:
           curl -fsSL https://get.docker.com | sudo VERSION="$version" sh >/dev/null
           sleep 3; docker version -f '{{.Server.Version}}' | grep -x "$version"
       - run: shellcheck -s bash -S error packaging/break-out.sh packaging/it.sh
+      - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
       - run: packaging/build-deb.sh
       - run: packaging/break-out.sh

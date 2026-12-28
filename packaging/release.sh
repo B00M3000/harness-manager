@@ -7,7 +7,7 @@
 # Before 1.0.0, breaking changes go in a minor release.
 # It updates VERSION and CHANGELOG.md, commits, and pushes main with any commits you
 # have not pushed yet. GitHub Actions tests that commit. If everything passes, it
-# publishes the .deb it tested and makes the tag. Do not make the tag yourself.
+# publishes the packages it tested and makes the tag. Do not make the tag yourself.
 # Only the newest commit on main is published, so a later push starts the tests over.
 # On the branch trial it does the same, and the result is a trial version: hm update and
 # the installer do not offer it.
@@ -32,6 +32,11 @@ git fetch -q --tags origin "$branch"
 git merge-base --is-ancestor "origin/$branch" HEAD || die "GitHub has commits that your $branch does not. Pull first."
 released() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
 ! released "$new" || die "v$new is already released. Use patch, minor or major for a new number."
+v02="$(sed -n 's/^v02=\(.*\)=.*/\1/p' packaging/build-deb.sh)"
+if [ -n "$v02" ]; then   # publish.sh would refuse it too, but only after the push
+  if released "${v02#v}"; then die "$v02 is released. Write v02=$v02 in packaging/build-deb.sh, commit, and try again."; fi
+  die "The package has the scripts of $v02, which is not released yet. Release that first."
+fi
 
 # After failed tests, the number has its heading already. Take that out, so that its
 # notes and any new ones end up under one heading.

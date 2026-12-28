@@ -6,14 +6,14 @@ name: package
 # commit that still has them there starts the old release job.
 on:
   push:
-    branches: [main, trial, redesign]   # the last one: until 0.3.0 is on main
+    branches: [main, trial, redesign, next-030]   # the last two: until 0.3.0 is on main
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  # Fast checks, and the one .deb that the other jobs test and that gets published.
+  # Fast checks, and the one .deb and .rpm that the other jobs test and that get published.
   unit:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -45,6 +45,12 @@ jobs:
         run: |
           v02="$(sed -n 's/^v02=//p' packaging/build-deb.sh)"
           newest="$(git tag --list 'v0.2.*' --sort=-v:refname | sed -n 1p)"
+          case "$v02" in *=*)   # from a commit, as long as that 0.2 is not released
+            v02="${v02%%=*}"
+            [ "$newest" != "$v02" ] && [ "$(printf '%s\n' "$v02" "$newest" | sort -V | tail -n 1)" = "$v02" ] \
+              || { echo "$newest is released. Write v02=$newest in packaging/build-deb.sh."; exit 1; }
+            echo "::warning::The package has the scripts of $v02 from a commit. It cannot be released before $v02 is."; exit ;;
+          esac
           [ "$v02" = "$newest" ] || { echo "$newest is released. Put it into v02= in packaging/build-deb.sh, or nobody who has it can install this."; exit 1; }
           curl -fsSL --retry 5 -o /tmp/old.deb "https://github.com/B00M3000/harness-manager/releases/download/$v02/harness-manager.deb"
           dpkg-deb -x /tmp/old.deb /tmp/old; dpkg-deb -x dist/latest/harness-manager.deb /tmp/new
@@ -103,7 +109,8 @@ jobs:
       - run: packaging/it.sh bases ${{ matrix.bases }}
 
   # The first rule: projects of hm 0.2 on the same machine do not notice hm 0.3. "current" has the Docker that is
-  # named in side-by-side.sh, from the start. "newest" begins with the newest 0.2, otherwise it is 0.2.2.
+  # named in side-by-side.sh, from the start. "newest" begins with the 0.2 whose scripts the package has. Without that
+  # or a number, it is 0.2.2.
   side-by-side:
     needs: unit
     strategy:
@@ -111,9 +118,11 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, variant: "" }
-          - { os: ubuntu-24.04, variant: current }
+          - { os: ubuntu-24.04, variant: current 0.2.4 }
+          - { os: ubuntu-24.04, variant: current newest }
           - { os: ubuntu-26.04, variant: newest }
           - { os: ubuntu-26.04, variant: current }
+          - { os: ubuntu-26.04, variant: current newest }
           - { os: ubuntu-24.04, variant: boot }
           - { os: ubuntu-26.04, variant: boot }
           - { os: ubuntu-24.04, variant: ufw newest }
@@ -121,13 +130,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # for the commit of a 0.2 that is not released
       - uses: actions/download-artifact@v8
         with: { name: deb, path: dist }
       - run: packaging/it.sh side ${{ matrix.variant }}
 
   # One project of hm 0.2 moves to the new setup and back, while another one keeps working. The words are those of
-  # side-by-side. Without "current", Ubuntu 24.04 has the oldest Docker that hm supports. "next" begins with the 0.2
-  # that comes next, built from its commit in side-by-side.sh, and has conversations with workers of acpx.
+  # side-by-side. Without "current", Ubuntu 24.04 has the oldest Docker that hm supports. From 0.2.5 on, there are
+  # conversations with workers of acpx.
   move:
     needs: unit
     strategy:
@@ -135,36 +145,63 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, variant: "" }
+          - { os: ubuntu-24.04, variant: newest }
+          - { os: ubuntu-24.04, variant: current 0.2.4 }
           - { os: ubuntu-24.04, variant: current newest }
           - { os: ubuntu-26.04, variant: current }
-          - { os: ubuntu-24.04, variant: current next }
+          - { os: ubuntu-26.04, variant: current newest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }   # for the commit of "next"
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v8
         with: { name: deb, path: dist }
       - run: packaging/it.sh move ${{ matrix.variant }}
 
+  # install.sh and hm update on clean systems, with the scripts of 0.2 as a release before it. Debian is not promised.
   install:
     needs: unit
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:24.04", "ubuntu:26.04"]
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "fedora:44", "fedora:45"]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # it builds packages
       - uses: actions/download-artifact@v8
         with: { name: deb, path: dist }
-      - run: docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/packaging/install-test.sh
+      - run: packaging/install-test.sh ${{ matrix.image }}
+
+  # The first rule on a real Fedora with SELinux enforcing, where hm 0.3 has no new projects yet. moby is Fedora's own
+  # Docker, which also confines the containers; ce is the one that "hm setup" of 0.2 installs.
+  fedora:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "44-1.7", docker: moby }
+          - { release: "45-1.4", docker: ce }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} old build project new enter tools acp inner port downup moved reboot kept back
 
   # Only for a new number on main or trial, and only if every job above passed. The optional break-out.yml is not
   # one of them. It checks for the branch itself, because of the list at the top.
   release:
-    needs: [unit, acpx, test, bases, side-by-side, move, install]
+    needs: [unit, acpx, test, bases, side-by-side, move, install, fedora]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trial') && needs.unit.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04

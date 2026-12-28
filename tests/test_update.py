@@ -55,20 +55,26 @@ class Answer(io.BytesIO):
 
 
 class UpdateTest(HmTest):
+    kind = "deb"   # the package that this machine has
+
     def setUp(self):
         super().setUp()
         self.root = self.home / "package"
         self.root.mkdir()
         self.set_version("0.3.0")
         self.release, self.deb = "0.5.0", b"a package" * 1000
-        self.sums = f"{hashlib.sha256(self.deb).hexdigest()}  harness-manager.deb\n"
+        self.sums = self.sum_line()
         self.changelog, self.broken, self.urls = CHANGELOG, {}, []
         self.ran, self.codes, self.fields = [], {}, None
         for patch in (mock.patch.object(update, "ROOT", self.root), mock.patch.object(update, "PACKAGE", self.root),
-                      mock.patch.object(update, "open_url", self.open_url), mock.patch.object(update, "runner", self.runner),
+                      mock.patch.object(update, "open_url", self.open_url), mock.patch.object(update, "kind", lambda: self.kind),
+                      mock.patch.object(update, "runner", self.runner),
                       mock.patch.object(update, "execv", self.execv), mock.patch.object(setup, "ENABLED", str(self.home / "enabled"))):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def sum_line(self):
+        return ("# " if self.kind == "rpm" else "") + f"{hashlib.sha256(self.deb).hexdigest()}  harness-manager.{self.kind}\n"
 
     def set_version(self, version):
         (self.root / "VERSION").write_text(version + "\n")
@@ -85,7 +91,7 @@ class UpdateTest(HmTest):
             return what
         if name == "latest":
             return Answer(f"https://github.com/x/y/releases/tag/v{self.release}")
-        body = {"harness-manager.deb": self.deb, "SHA256SUMS": self.sums.encode(), "CHANGELOG.md": self.changelog.encode()}[name]
+        body = {f"harness-manager.{self.kind}": self.deb, "SHA256SUMS": self.sums.encode(), "CHANGELOG.md": self.changelog.encode()}[name]
         return Answer(url, body)
 
     def runner(self, args, **kw):
@@ -98,7 +104,7 @@ class UpdateTest(HmTest):
                     raise code
                 return subprocess.CompletedProcess(args, code, "E: \x1b[31mno\n", "")
         out = ""
-        if args[:2] == ["dpkg-deb", "-f"]:
+        if args[:2] == {"deb": ["dpkg-deb", "-f"], "rpm": ["rpm", "-qp"]}[self.kind]:
             out = self.fields or f"Package: harness-manager\nVersion: {self.release}\n"
         if "install" in args:
             self.assertEqual(Path(args[-1]).read_bytes(), self.deb)
@@ -194,9 +200,10 @@ class DownloadTest(UpdateTest):
         text, end = self.hm(answer="y")
         self.assertEqual(end.args[0], [str(self.root / "hm"), "update", "--finish", "0.3.0"])
         self.assertIn("Projects restart once.", text)
-        names = [r[-1] if r[0] == "dpkg-deb" else r[1] for r in self.ran]
-        order = [next(i for i, r in enumerate(self.ran) if word in r) for word in ("-f", "-x", "--plan", "install", "--finish")]
-        self.assertEqual(order, sorted(order), names)
+        looks, unpacks = {"deb": ("-f", "-x"), "rpm": ("-qp", "bash")}[self.kind]
+        order = [next(i for i, r in enumerate(self.ran) if word in r) for word in (looks, unpacks, "--plan", "install", "--finish")]
+        self.assertEqual(order, sorted(order), self.ran)
+        self.assertEqual([word for r in self.installs() for word in r if word in ("apt-get", "dnf")], {"deb": ["apt-get"] * 2, "rpm": ["dnf"]}[self.kind])
         self.assertEqual([u for u in self.urls if "/v0.5.0/" not in u], [update.RELEASES + "/latest"])   # the version that was shown
         self.assertFalse(Path(self.installs()[-1][-1]).exists())   # the download is gone
 
@@ -212,18 +219,19 @@ class DownloadTest(UpdateTest):
         self.assertEqual(self.installs(), [])
 
     def test_bad_downloads(self):
-        good = f"{hashlib.sha256(self.deb).hexdigest()}  harness-manager.deb\n"
+        good, package = self.sum_line(), f"harness-manager.{self.kind}"
         cut = Answer("https://x", self.deb[:100], len(self.deb))
         incomplete = Answer("https://x")
         incomplete.read = mock.Mock(side_effect=http.client.IncompleteRead(b"abc"))
         for name, sums, broken, words in (
-                ("wrong sum", "0" * 64 + "  harness-manager.deb\n", {}, "checksum is wrong"),
+                ("wrong sum", "0" * 64 + f"  {package}\n", {}, "checksum is wrong"),
                 ("no sum", "", {}, "checksum is wrong"),
                 ("sum of another file", good.replace("harness", "other"), {}, "checksum is wrong"),
-                ("two sums", good + "0" * 64 + "  harness-manager.deb\n", {}, "checksum is wrong"),
-                ("cut off", good, {"harness-manager.deb": cut}, "cut off after 100 of 9000"),
-                ("cut off in a chunk", good, {"harness-manager.deb": incomplete}, "cut off"),
-                ("no package", good, {"harness-manager.deb": OSError("404")}, "download failed"),
+                ("only a sum of the other kind", good.replace("deb", "xxx").replace("rpm", "deb").replace("xxx", "rpm"), {}, "checksum is wrong"),
+                ("two sums", good + "0" * 64 + f"  {package}\n", {}, "checksum is wrong"),
+                ("cut off", good, {package: cut}, "cut off after 100 of 9000"),
+                ("cut off in a chunk", good, {package: incomplete}, "cut off"),
+                ("no package", good, {package: OSError("404")}, "download failed"),
                 ("no sums file", good, {"SHA256SUMS": OSError("404")}, "download failed")):
             with self.subTest(name):
                 self.sums, self.broken = sums, broken
@@ -233,7 +241,7 @@ class DownloadTest(UpdateTest):
                 self.assertEqual(self.ran, [])
 
     def test_too_large(self):
-        with mock.patch.object(update, "MOST_DEB", 1000):
+        with mock.patch.object(update, "MOST_PACKAGE", 1000):
             self.assert_nothing_changed(self.hm("--yes")[1], "far too large")
 
     def test_another_package(self):
@@ -256,13 +264,13 @@ class DownloadTest(UpdateTest):
             self.assertIsInstance(end, Replaced)
 
     def test_install_fails(self):
-        self.codes["apt-get install"] = 100
+        self.codes[{"deb": "apt-get install", "rpm": "dnf install"}[self.kind]] = 100
         text, end = self.hm("--yes")
         self.assert_nothing_changed(end, "The install failed. Your projects and settings were not touched. hm is now: 0.3.0")
         self.assertIn("E: [31mno", text)   # what apt said
 
     def test_install_does_nothing(self):
-        self.codes["apt-get install"] = 0   # says it worked, but the version is the old one
+        self.codes[" install "] = 0   # says it worked, but the version is the old one
         self.assert_nothing_changed(self.hm("--yes")[1], "The install failed")
 
     def test_no_sudo(self):
@@ -286,7 +294,7 @@ class DownloadTest(UpdateTest):
     def test_local_release_for_the_tests(self):
         folder = self.home / "dist"
         folder.mkdir()
-        for name, body in (("harness-manager.deb", self.deb), ("SHA256SUMS", self.sums.encode()), ("CHANGELOG.md", b"## 0.5.0\n\nLocal.\n")):
+        for name, body in ((f"harness-manager.{self.kind}", self.deb), ("SHA256SUMS", self.sums.encode()), ("CHANGELOG.md", b"## 0.5.0\n\nLocal.\n")):
             (folder / name).write_bytes(body)
         env = {"HM_LATEST": "0.5.0", "HM_DOWNLOAD_URL": f"file://{folder}"}
         with mock.patch.dict("os.environ", env), mock.patch.object(update, "open_url", urllib.request.build_opener(update._HttpsOnly).open):
@@ -298,6 +306,19 @@ class DownloadTest(UpdateTest):
         with update.lock():
             self.assert_nothing_changed(self.hm("--yes")[1], "Another hm update is running")
         self.assertIsInstance(self.hm("--yes")[1], Replaced)
+
+
+class DownloadOnFedoraTest(DownloadTest):
+    """The same with the .rpm."""
+    kind = "rpm"
+
+
+class KindTest(unittest.TestCase):
+    def test_kind(self):
+        """Ubuntu can have the rpm command too, without hm in its list."""
+        for answer, kind in ((0, "rpm"), (1, "deb"), (FileNotFoundError(2, "no rpm"), "deb")):
+            with mock.patch.object(update, "runner", side_effect=answer if isinstance(answer, OSError) else [mock.Mock(returncode=answer)]):
+                self.assertEqual(update.kind(), kind)
 
 
 class ProjectsTest(UpdateTest):
@@ -356,6 +377,6 @@ class GuideTest(unittest.TestCase):
     def test_guide(self):
         """What hm help migrate prints."""
         text = (Path(update.__file__).resolve().parent.parent / "docs/migrating.md").read_text(encoding="utf-8")
-        for words in ("hm setup --undo", "HM_INSTALL_VERSION=0.2.4", "v02/hm", "docker volume prune", "second clone", "hm ls"):
+        for words in ("hm setup --undo", "HM_INSTALL_VERSION=0.2.6", "v02/hm", "docker volume prune", "second clone", "hm ls"):
             self.assertIn(words, text)
         self.assertEqual([c for c in text if c != "\n" and not c.isprintable()], [])

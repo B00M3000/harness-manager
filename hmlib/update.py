@@ -23,12 +23,11 @@ from .errors import HmError
 from .ui import clean
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = Path("/usr/share/harness-manager")   # where the .deb puts hm
+PACKAGE = Path("/usr/share/harness-manager")   # where both packages put hm
 REPO = "B00M3000/harness-manager"
 RELEASES = f"https://github.com/{REPO}/releases"
 INSTALL = f"https://raw.githubusercontent.com/{REPO}/main/install.sh"
-DEB = "harness-manager.deb"
-MOST_TEXT, MOST_DEB = 2 << 20, 200 << 20       # more than this is not ours
+MOST_TEXT, MOST_PACKAGE = 2 << 20, 200 << 20       # more than this is not ours
 NOTES_LINES = 60
 AGENT = {"User-Agent": "harness-manager"}
 runner = subprocess.run
@@ -121,24 +120,34 @@ def show_notes(have, new):
     ui.guide("\n".join(["", *lines])) if lines else show(f"(Could not load the release notes. They are at {RELEASES})")
 
 
+def kind():
+    """Which package this hm is from: rpm on Fedora, deb on Ubuntu, which can have the rpm command too."""
+    try:
+        return "rpm" if runner(["rpm", "-q", "harness-manager"], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0 else "deb"
+    except OSError:
+        return "deb"
+
+
 def download(new, folder):
     """Saves the package in folder and checks it. Returns its path."""
     base = os.environ.get("HM_DOWNLOAD_URL") or f"{RELEASES}/download/v{new}"
-    deb = folder / DEB
+    file = folder / f"harness-manager.{kind()}"
     show(f"Downloading hm {new}")
     try:
-        fetch(f"{base}/{DEB}", MOST_DEB, deb)
+        fetch(f"{base}/{file.name}", MOST_PACKAGE, file)
         sums = fetch(f"{base}/SHA256SUMS", MOST_TEXT).decode("ascii", "replace")
     except OSError as e:
         raise HmError(f"The download failed: {clean(str(e))}. Nothing was changed.") from None
-    wanted = [m[1] for m in re.finditer(rf"(?m)^([0-9a-f]{{64}}) [ *]{re.escape(DEB)}$", sums)]
-    with open(deb, "rb") as f:
+    # Only the line of the .deb is a plain one; see packaging/build-deb.sh.
+    wanted = [m[1] for m in re.finditer(rf"(?m)^(?:# )?([0-9a-f]{{64}}) [ *]{re.escape(file.name)}$", sums)]
+    with open(file, "rb") as f:
         if wanted != [hashlib.file_digest(f, "sha256").hexdigest()]:
             raise HmError("The download is damaged: its checksum is wrong. Nothing was changed.")
-    fields = _run(["dpkg-deb", "-f", str(deb), "Package", "Version"], stdout=subprocess.PIPE)
+    ask = ["rpm", "-qp", "--qf", "Package: %{NAME} Version: %{VERSION}", str(file)] if file.suffix == ".rpm" else ["dpkg-deb", "-f", str(file), "Package", "Version"]
+    fields = _run(ask, stdout=subprocess.PIPE)
     if fields.returncode != 0 or fields.stdout.split() != ["Package:", "harness-manager", "Version:", new]:
         raise HmError(f"The download is not hm {new}. Nothing was changed.")
-    return deb
+    return file
 
 
 def _run(args, **kw):
@@ -150,9 +159,12 @@ def _run(args, **kw):
 
 # --- the steps around it
 
-def ask_new(deb, folder, have):
+def ask_new(file, folder, have):
     """Lets the new version say what it brings. Raises when something is in the way."""
-    if _run(["dpkg-deb", "-x", str(deb), str(folder / "new")]).returncode != 0:
+    (folder / "new").mkdir()
+    unpack = (["bash", "-c", 'set -o pipefail; cd "$2" && rpm2cpio "$1" | cpio -idm --quiet', "bash", str(file), str(folder / "new")]
+              if file.suffix == ".rpm" else ["dpkg-deb", "-x", str(file), str(folder / "new")])
+    if _run(unpack).returncode != 0:
         raise HmError("The download cannot be unpacked. Nothing was changed.")
     hm = folder / "new" / PACKAGE.relative_to("/") / "hm"
     try:
@@ -165,13 +177,16 @@ def ask_new(deb, folder, have):
         raise HmError("The new version cannot be installed yet, see above. Nothing was changed.")
 
 
-def install(deb, new):
+def install(file, new):
     show("Installing it (uses sudo)")
-    _run(["sudo", "apt-get", "update", "-qq"])   # may fail: often everything it needs is there
-    # Settings files that you changed yourself stay. dpkg would ask, and has no terminal here.
-    done = _run(["sudo", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq",
-                 "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", str(deb)],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if file.suffix == ".rpm":
+        how = ["dnf", "install", "-y", "-q"]
+    else:
+        _run(["sudo", "apt-get", "update", "-qq"])   # may fail: often everything it needs is there
+        # Settings files that you changed yourself stay. dpkg would ask, and has no terminal here.
+        how = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq",
+               "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+    done = _run(["sudo", *how, str(file)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if done.returncode != 0 or _installed() != new:
         show(*(done.stdout or "").splitlines())
         raise HmError(f"The install failed. Your projects and settings were not touched. hm is now: {_installed()}")
@@ -190,10 +205,10 @@ def upgrade(have, new, args):
     with tempfile.TemporaryDirectory(prefix="hm-update-") as temp:
         folder = Path(temp)
         folder.chmod(0o755)   # apt reads the file as its own user
-        deb = download(new, folder)
-        ask_new(deb, folder, have)
+        file = download(new, folder)
+        ask_new(file, folder, have)
         ui.confirm(["", f"Install hm {new}?"], args.yes)
-        install(deb, new)
+        install(file, new)
     hm = str(ROOT / "hm")
     try:
         execv(hm, [hm, "update", "--finish", have, *(["--yes"] if args.yes else [])])
