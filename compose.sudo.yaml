@@ -1,0 +1,5 @@
+# Added by "hm" unless the project has sudo turned off. The smallest set with which
+# sudo and apt work; tested in packaging/update-test.sh.
+services:
+  agent:
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER, FSETID]

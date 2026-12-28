@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Lists what is running in the container, so hm can warn before it restarts it:
+#   harness claude@work
+#   other bash
+# hm sends this script on stdin, so it also works in containers from older versions.
+set -uo pipefail
+cd /proc || exit 1
+for p in [0-9]*; do
+  [ "$p" != 1 ] && [ "$p" != $$ ] && [ "$p" != "$PPID" ] || continue
+  args=(); mapfile -d '' -t args 2>/dev/null < "$p/cmdline" || continue
+  [ ${#args[@]} -gt 0 ] || continue
+  tool= var=
+  n=1; case "${args[0]##*/}" in node|bun) n=2 ;; esac
+  for a in "${args[@]:0:$n}"; do   # the program, or the script that Node runs
+    case "${a##*/}" in
+      claude|claude-agent-acp) tool=claude var=CLAUDE_CONFIG_DIR ;;
+      qwen) tool=qwen var=QWEN_HOME ;;
+      agy) tool=agy var=HOME ;;
+    esac
+  done
+  if [ -n "$tool" ]; then
+    dir="$(tr '\0' '\n' 2>/dev/null < "$p/environ" | sed -n "s/^$var=//p" | tail -n 1)"
+    case "$dir" in */.accounts/"$tool"/*) echo "harness $tool@${dir##*/}" ;; *) echo "harness $tool" ;; esac
+  elif [ "$(sed -n 's/^PPid:[[:space:]]*//p' "$p/status" 2>/dev/null)" = 0 ]; then
+    echo "other ${args[0]##*/}"      # started by docker exec: a shell or a command
+  fi
+done | sort -u

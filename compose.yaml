@@ -11,7 +11,7 @@ services:
         EXTRA_PACKAGES: ${HM_PACKAGES:-}
         UID: ${HM_UID:-1000}
         GID: ${HM_GID:-1000}
-        AGY_REFRESH: ${AGY_REFRESH:-none}
+        REFRESH: ${HM_REFRESH:-none}
         HM_VERSION: ${HM_VERSION:-dev}
     container_name: hm-${PROJECT_NAME}
     init: true
@@ -20,8 +20,21 @@ services:
     mem_limit: ${HM_MEM_LIMIT:-0}   # 0 is no limit
     memswap_limit: ${HM_MEM_LIMIT:-0}   # 0 is no limit
     pids_limit: 2048
+    # compose.sudo.yaml adds back the few capabilities that sudo and apt need.
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges:${HM_NO_NEW_PRIVILEGES:-true}"]
+    labels:
+      # What this container was made with. Changing any of it needs a new container.
+      harness-manager.settings: "${HM_CONTAINER_SETTINGS:-}"
+      harness-manager.base: "${HM_BASE_IMAGE:-node:24-trixie}"
+      harness-manager.packages: "${HM_PACKAGES:-}"
+    environment:
+      # Installs without sudo go to the home folder, whichever harness runs them
+      # (Antigravity has another HOME) and whatever the base image prefers.
+      NPM_CONFIG_PREFIX: /home/dev/.npm-global
+      PYTHONUSERBASE: /home/dev/.local
+      CARGO_HOME: /home/dev/.cargo
+      GOPATH: /home/dev/go
     volumes:
       # Same path inside and out, so ACP file paths match.
       - type: bind
@@ -29,11 +42,22 @@ services:
         target: ${PROJECT_DIR}
         bind:
           selinux: z
+      # Home, so that what is installed there outlives the container.
+      - home:/home/dev
+      # hm's own scripts and the tools from "hm update". Read-only: a project must
+      # not be able to change what other projects run.
+      - type: bind
+        source: ${HM_SCRIPTS:?}
+        target: /opt/hm-host
+        read_only: true
+      - tools:/opt/hm-tools:ro
       # Every login, kept as harness/account. Shared by all project containers.
       - accounts:/home/dev/.accounts
       # Git identity and gh/gt logins, for this project only.
       - git-auth:/home/dev/.config
 
 volumes:
+  home:
   git-auth:
+  tools: { name: hm-tools, external: true }
   accounts: { name: hm-accounts, external: true }

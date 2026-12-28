@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Prepares an image, as root: the last step of the Dockerfile. hm also runs it once on
+# a container from 0.2.x, so that one can go on without a new image.
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+if ! command -v sudo >/dev/null; then
+  apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo
+  rm -rf /var/lib/apt/lists/*
+fi
+# sudo works only if hm also starts the container with the capabilities for it.
+echo 'dev ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/harness-manager
+chmod 440 /etc/sudoers.d/harness-manager
+
+# A 0.2.x image keeps agy where the scripts go now.
+[ -e /opt/hm/libexec/agy ] || mv /opt/hm/bin/agy /opt/hm/libexec/agy
+# Copies of these scripts, for when hm's own folder is not mounted.
+if [ "$here" != /opt/hm ]; then
+  rm -f /opt/hm/bin/{harness,claude,claude-agent-acp,qwen,agy,gh,gt,fj}
+  cp -r --no-preserve=ownership "$here/." /opt/hm/
+fi
+
+for t in apt apt-get; do
+  printf '#!/bin/sh\nfor d in /opt/hm-host /opt/hm; do [ ! -x "$d/lib/apt" ] || exec "$d/lib/apt" %s "$@"; done\nexec /usr/bin/%s "$@"\n' $t $t > /usr/local/sbin/$t
+  chmod 755 /usr/local/sbin/$t
+done
+
+number() { grep -oE '[0-9]+(\.[0-9]+)+[A-Za-z0-9.+-]*' | sed -n 1p || true; }
+n=/opt/hm/node/bin; unset CLAUDE_CONFIG_DIR QWEN_HOME; export HOME=/tmp/hm-setup; mkdir -p "$HOME"
+{
+  echo "claude $("$n/claude" --version | number)_$("$n/node" -p 'require("/opt/hm/node/lib/node_modules/@agentclientprotocol/claude-agent-acp/package.json").version')"
+  echo "qwen $("$n/node" "$n/qwen" --version | number)"
+  echo "agy $(/opt/hm/libexec/agy --version | number)"
+  echo "gh $(/opt/hm/libexec/gh --version | number)"
+  echo "gt $(/opt/hm/libexec/gt --version | number)"
+  [ ! -x /opt/hm/libexec/fj ] || echo "fj $(/opt/hm/libexec/fj version | number)"
+} > /opt/hm/versions
+rm -rf "$HOME"; cat /opt/hm/versions
+
+# The home folder becomes a volume, which keeps its files when the image changes. So
+# it gets one line that never has to change, and the rest is in hm's own bashrc.
+h=/home/dev
+grep -q 'opt/hm-host/bashrc' $h/.bashrc 2>/dev/null \
+  || echo 'for f in /opt/hm-host/bashrc /opt/hm/bashrc; do [ ! -f "$f" ] || { . "$f"; break; }; done; unset f' >> $h/.bashrc
+mkdir -p $h/.local/bin $h/.npm-global/bin $h/.npm-global/lib $h/.accounts $h/.config/git
+chown dev: $h/.bashrc $h/.local $h/.local/bin $h/.npm-global $h/.npm-global/* $h/.accounts $h/.config $h/.config/git
+
+"$here/lib/packages" baseline

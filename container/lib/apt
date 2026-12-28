@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# apt and apt-get in /usr/local/sbin call this. The image has no package lists, so
+# fetch them before an install when they are missing or older than a day. Without a
+# terminal nobody can answer apt's questions, so assume yes.
+name="$1"; shift
+if [ "$(id -u)" = 0 ]; then
+  for a in "$@"; do
+    case "$a" in
+      install|upgrade|full-upgrade|dist-upgrade|build-dep)
+        [ -n "$(find /var/lib/apt/lists -maxdepth 1 -name '*Packages*' -mtime -1 -print -quit 2>/dev/null)" ] \
+          || /usr/bin/apt-get update -qq || true
+        break ;;
+      -*) ;;
+      *) break ;;
+    esac
+  done
+  if ! [ -t 0 ]; then
+    export DEBIAN_FRONTEND="${DEBIAN_FRONTEND:-noninteractive}"; set -- -o APT::Get::Assume-Yes=true "$@"
+  fi
+fi
+exec "/usr/bin/$name" "$@"
