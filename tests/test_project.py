@@ -5,7 +5,7 @@ import stat
 import threading
 from unittest import mock
 
-from hmlib import config, plan, project
+from hmlib import config, disk, plan, project
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest
@@ -234,8 +234,21 @@ class Running(ProjectTest):
         self.made()
         project.stop(self.p)
         self.docker.on("start hm-app", err="network hm-app not found", code=1)
-        with self.assertRaisesRegex(HmError, "network hm-app not found\n.*docker rm hm-app"):
+        with self.assertRaisesRegex(HmError, "network hm-app not found\n.*docker -H unix:///run/hm-docker.sock rm hm-app"):
             project.ensure_running(self.p)
+
+    def test_every_network_gets_its_own_bridge(self):
+        """The firewall rules of hm's Docker know the projects by these names."""
+        self.docker.networks.update(bridge={}, other={})
+        self.docker.on("network inspect -f", out="\nhmbr0\nhmbr2\nhmbr255\n")
+        project.create(self.p)
+        create = self.docker.find("network", "create")[0]
+        self.assertIn("com.docker.network.bridge.name=hmbr1", create)
+
+    def test_too_little_disk_space(self):
+        with mock.patch.object(disk, "free", lambda: 9 << 30), self.assertRaisesRegex(HmError, "9.0 GB is free.*Nothing was changed"):
+            project.create(self.p)
+        self.assertEqual((self.docker.containers, self.docker.volumes, self.docker.networks), ({}, {}, {}))
 
     def test_docker_is_down(self):
         self.docker.on("inspect", err="Cannot connect to the Docker daemon", code=1)

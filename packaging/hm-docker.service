@@ -1,0 +1,29 @@
+# hm's own Docker, for the projects of hm 0.3. The machine's Docker (docker.service) is another
+# one and does not notice it. "hm setup" writes /etc/hm and turns this on.
+[Unit]
+Description=Docker for harness-manager projects
+Documentation=https://github.com/B00M3000/harness-manager/blob/main/docs/design.md
+After=network-online.target containerd.service docker.service
+Wants=network-online.target containerd.service
+ConditionPathExists=/etc/hm/docker.json
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=notify
+ExecStartPre=/usr/share/harness-manager/hm-fw up
+ExecStart=/usr/bin/dockerd --config-file /etc/hm/docker.json --containerd=/run/containerd/containerd.sock
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutStartSec=0
+Restart=always
+RestartSec=2
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+# Only the daemon: projects go on while it restarts.
+KillMode=process
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

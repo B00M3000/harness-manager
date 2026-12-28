@@ -1,51 +1,58 @@
-# Moving to a newer hm
+# From hm 0.2 to 0.3
 
-`hm update` is the one command for every upgrade. It shows what is new, what it carries over
-and what it does not, and asks before it changes anything. It deletes none of your old data.
+In 0.3 a project works differently inside: it is one container that stays, with its own Docker in it.
+So 0.3 runs **next to** your 0.2 projects, in a Docker service of its own. One `hm` command works for both.
 
-    hm update --check      only look for a new version
-    hm update --dry-run    show everything it would do, and change nothing
-    hm update              do it
-    hm update --undo       take the last change to your data back
+- Installing 0.3 and running `hm setup` changes nothing in your 0.2 projects. They keep running, with
+  the same containers, databases and logins.
+- The Docker that your machine has does not change or restart. Containers that are not from hm stay too.
+- Nothing old is deleted.
 
-If it is cut off, run `hm update` again. It goes on where it stopped.
-You can skip versions: it does the steps in between by itself.
+`hm ls` shows both kinds. The old ones are under "Old setup (0.2)":
 
-`app` below is the name of your project. In 0.2, `hm ls` shows `hm-app` and `hm-app-docker` for it:
-leave out `hm-` and `-docker`. From 0.3.0 on, `hm ls` shows the name itself.
+    NAME      STATE    AGENTS  PORTS      MEMORY  FOLDER
+    app-try   running  -       8080:3000  8 GB    ~/ws/app-try
 
-## 0.2.2 (or older) to 0.3.0
+    Old setup (0.2)
+    NAME      STATE    PORTS  FOLDER
+    app       running  3000   ~/ws/app
 
-This is the big one. In 0.3.0 a project is one container that stays, with its own Docker inside.
-Docker's settings on your machine change too, so all of its containers stop and are hidden.
+`app` below is the name of your project.
 
-| Carried over | NOT carried over |
-|---|---|
-| Your code: it stays where it is | Databases, volumes, images and containers in a project's private Docker |
-| Logins, settings and history of Claude, Qwen and Antigravity | Agents that are running: they are stopped |
-| Git logins and Git settings of each project | Packages you installed by hand in a container |
-| Project settings: folder, base image, packages, ports, memory | Files in a container outside the project folder, `~/.config` and the tool logins |
+## 1. Set up
 
-Containers of your own, outside hm, are hidden as well. `hm update` lists them before it asks.
-They are not deleted, and `hm update --undo` shows them again. They stay stopped then: start them
-with `docker start NAME`. The names are in what `hm update --undo` prints.
+    hm setup
 
-Did you use 0.1.0 or 0.2.0, and log in by typing `claude`, `qwen` or `agy` in `hm enter`? That login and
-its history are only in the old container, and are not carried over. Log in once more. To keep a copy
-of the history, before you update: `docker cp hm-app:/home/dev/.claude ~/app-claude` (or `.qwen`, `.gemini`).
+It shows everything that it would add, and asks first. It needs `sudo`, Docker 28 or newer, and
+about 15 GB of free disk space. New projects and their images come on top of that.
 
-### 1. Save your databases and volumes first
+It stops without a change if something does not fit, such as firewalld or an older Docker. Updating Docker
+restarts the containers of your old projects, so do that when no agent works.
 
-Do this for every project that uses Docker, while you still have the old hm. Look at all of them, also
-the stopped ones:
+## 2. Try it with a second clone
 
-    hm enter app -- docker ps -a
-    hm enter app -- docker volume ls
+An old and a new project cannot use the same folder, name or port. Commit and push your work, then clone
+it once more:
 
-A database must run to be exported. Start a stopped one first: `hm enter app -- docker start DB`,
-where `DB` is the name of its container.
+    hm init ~/ws/app-try --repo https://github.com/you/app --ports 8080:3000 --memory 8g
+    hm window app-try
 
-Postgres:
+- `8080:3000` makes port 3000 of the project port 8080 on this machine, as 3000 belongs to `app`.
+- The memory cap keeps the new project from taking memory that your old ones need.
+- Accounts are new as well: log in once more. Your logins in the old setup stay as they are.
+
+Give it a day of real work. These are worth a look:
+
+    hm enter app-try -- git fetch
+    hm enter app-try -- docker compose up -d
+    hm restart app-try
+    hm setup --check
+
+Services in a project are now at `localhost`, for example `localhost:5432`. In 0.2 that was `docker:5432`.
+
+## 3. Copy a database, if you want to try with your data
+
+This only reads the old one. Find its container, here `DB`, with `hm enter app -- docker ps`. Postgres:
 
     hm enter app -- docker exec DB sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"' > ~/app-db.sql
     tail -n 5 ~/app-db.sql
@@ -58,116 +65,55 @@ MySQL:
 
 For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb-dump` instead.
 
-The end of the file must say `PostgreSQL database cluster dump complete` or `Dump completed`.
-If it does not, the export is not complete: do not go on. The file holds all your data, so keep it private.
+The end of the file must say `PostgreSQL database cluster dump complete` or `Dump completed`. If it does
+not, the copy is not complete. The file holds all your data, so keep it private.
 
-Anything else in a volume, such as MongoDB, Redis or uploaded files: stop the container that uses the
-volume, here `NAME`, then copy the volume, here `VOLUME`:
+Start the database in the new project, then put the copy into it. Postgres:
 
-    hm enter app -- docker stop NAME
-    hm enter app -- docker run --rm -v VOLUME:/from:ro debian:13-slim tar -C /from -cf - . > ~/app-VOLUME.tar
-    tar -tf ~/app-VOLUME.tar | tail -n 5
+    hm enter app-try -- docker exec -i DB sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-db.sql
 
-The last command must list files and give no error.
+It may say that a role or database already exists. That is normal. MySQL:
 
-### 2. Finish your agents
-
-Let them finish, then exit them. Close editors that are connected to a project.
-
-### 3. Update
-
-From 0.2.1, 0.2.0 or 0.1.0, which have no `hm update` yet, install once more, then update:
-
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
-    hm update
-
-From 0.2.2:
-
-    hm update
-
-Read what it shows before you say yes. It needs `sudo`, and about 5 GB of free disk space.
-If it says that a tool is still running, finish there first, or use `hm update --stop-running`.
-
-### 4. Start and check
-
-Start every project. The first time takes a few minutes, because its new container is made then.
-Until that is done, `hm ls` and `hm doctor` say that it has no container.
-
-    hm start app
-
-Then check:
-
-    hm ls
-    hm doctor
-    hm enter app -- git fetch
-    hm run app claude
-
-### 5. Put your databases and volumes back
-
-Start the database in the project again as you did before, for example with `docker compose up -d`.
-Then, for Postgres:
-
-    hm enter app -- docker exec -i DB sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/app-db.sql
-
-It may say that a role or database already exists. That is normal.
-
-For MySQL:
-
-    hm enter app -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-db.sql
+    hm enter app-try -- docker exec -i DB sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < ~/app-db.sql
 
 For MariaDB, use `MARIADB_ROOT_PASSWORD` and `mariadb` instead.
 
-For a volume that you copied, start its container once so that the volume exists, then stop it and fill the volume:
+Anything else in a volume, here `VOLUME`: stop what writes to it in the old project, copy it, and start that
+again. In the new project, start its container once so that the volume exists, stop it, and fill the volume:
 
-    hm enter app -- docker stop NAME
-    hm enter app -- docker run --rm -i -v VOLUME:/to debian:13-slim tar -C /to -xf - < ~/app-VOLUME.tar
-    hm enter app -- docker start NAME
+    hm enter app -- docker run --rm -v VOLUME:/from:ro debian:13-slim tar -C /from -cf - . > ~/app-VOLUME.tar
+    hm enter app-try -- docker run --rm -i -v VOLUME:/to debian:13-slim tar -C /to -xf - < ~/app-VOLUME.tar
 
-Services in a project are now at `localhost`, for example `localhost:5432`. In 0.2 that was `docker:5432`.
+## Your old projects
 
-### Going back before anything was moved
+They keep the commands of 0.2: `hm up`, `down`, `run`, `enter`, `auth`, `acp`, `accounts`, `config` and
+`build`. Commands that only 0.3 has, such as `hm window` or `hm port`, say what to use instead.
 
-You installed 0.3.0, but `hm update` says that something is in the way, or you answered no. Your projects
-are as they were. Only install the old version again:
+This version cannot move an old project into the new setup yet, and cannot copy your old logins. Both are
+planned: a project at a time, only when you ask for it, and with a way back.
+
+**Do not run `docker volume prune -a`.** It has nothing to do with hm, but it deletes the volumes of every old
+project that has no container at that moment, for example after `hm down`: its databases and logins.
+
+## Going back
+
+Old projects need nothing: they never moved. To turn the new setup off:
+
+    hm setup --undo
+
+This stops the new projects and hm's Docker service. Their data stays, and `hm setup` brings them back.
+What is only in a new project, such as a commit that was not pushed or a database, is out of reach until then.
+
+To have hm 0.2 again as well:
 
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.2 bash
-    hm up app
 
-0.2.2 works with the projects of every older version, and has `hm update` for the next try.
+This is refused while the new setup is on, because 0.2 does not have files that your new projects start with.
 
-### Going back after the move
+## If something goes wrong
 
-Take the move back first. 0.2.2 cannot do that, and without it, it does not find your projects.
-
-    hm update --undo
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.2 bash
-    hm up app
-
-The first command gives Docker its old settings back and restarts it, so everything that runs in your
-projects stops. Then your old projects are there again, with their databases. It also works when
-Docker does not start any more with the new settings.
-
-- Your code is the same in both. Changes to it stay.
-- Other changes that you made to `/etc/docker/daemon.json` stay.
-- Databases and other things you made with 0.3.0 are hidden, not deleted. A later `hm update` shows them again.
-- You may have to log in to a tool again, because logins used since the move were renewed in 0.3.0 only.
-
-### Going forward again
-
-Run `hm update`. It compares both sides with how they were at the last move:
-
-- A login, history file or setting that only 0.2 changed comes from 0.2. The one it replaces is in the backup folder.
-- If only 0.3 changed it, 0.3's stays.
-- If both changed it, 0.3's stays. hm lists it, and puts 0.2's version of a file in the backup folder.
-- Git logins and settings of a project that 0.2 changed come from 0.2 as well. Those of 0.3 stay in the project's
-  home folder, as `~/.config-before-update-DATE`.
-- A project that was started in 0.3 keeps its base image. To use another one, make the project again.
-
-### If something goes wrong
-
-- It says what is in the way, and what to do. Then run `hm update` again.
-- Copies of your old settings are in `~/.local/share/harness-manager/backup/`.
-- Forgot to save a database? Go back as above, save it, and update again.
-- You installed 0.2 again without `hm update --undo`, and made projects with it? Install the newest hm.
-  `hm update` then offers to carry their settings over.
-- The old containers and volumes stay on the disk and take space. No hm command removes them.
+- `hm setup --check` names problems of this machine and of the new projects, and what to do.
+- `hm setup` can be run again at any time. If hm's Docker service does not start, it takes back what it
+  changed.
+- An old project does not react to `hm`? The scripts of 0.2 are in the package. This is the same `hm` that you had:
+  `/usr/share/harness-manager/v02/hm enter app`

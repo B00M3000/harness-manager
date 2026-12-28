@@ -6,7 +6,7 @@ import shlex
 import socket
 import sys
 
-from . import config, docker, gitauth, gitcmd, project
+from . import config, disk, docker, gitauth, gitcmd, old, project
 from .ask import ask, menu, yes_no
 from .errors import HmError
 
@@ -32,9 +32,10 @@ def check_dir(folder, repo=""):
 
 def check_new_name(name, isolated):
     config.check_name(name)
+    old.check_name(name)
     if config.exists(name):
-        old = config.load(name)
-        raise HmError(f"There is already a project '{name}' ({old.dir or 'isolated'}). Pick another name with --name, or remove it with: hm rm {name}")
+        other = config.load(name)
+        raise HmError(f"There is already a project '{name}' ({other.dir or 'isolated'}). Pick another name with --name, or remove it with: hm rm {name}")
     if docker.inspect(f"hm-{name}"):
         raise HmError(f"There is already a container called hm-{name}. Pick another name with --name.")
     # Volumes without settings: these were lost, or hm rm was cut off. Untrusted code could have changed
@@ -66,6 +67,10 @@ def check_free(port):
             its, number, _ = config.port_parts(other)
             if number == outside and (its == address or "0.0.0.0" in (its, address)):
                 raise HmError(f"Port {outside} of this machine belongs to the project {p.name}. Use another one, such as {outside + 1}:{inside}")
+    for name, its, number in old.ports():   # also when it does not run now
+        if number == outside and (its == address or "0.0.0.0" in (its, address)):
+            raise HmError(f"Port {outside} of this machine belongs to {name}, a project of your old setup (hm 0.2). "
+                          f"Use another one, such as {outside + 1}:{inside}")
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # a closed connection does not count
         try:
@@ -115,6 +120,7 @@ def init(argv):
         raise HmError("There is no terminal to ask questions on. Add --yes and give options. Nothing was changed.")
     if not docker.remapped(docker.info()):
         raise HmError("Docker is not ready for hm yet. Run: hm setup")
+    disk.check()
 
     def want(given, question, check, default=""):
         """The option; without one the answer, or with --yes the default."""

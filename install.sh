@@ -28,25 +28,24 @@ main() {
   fi
   (cd "$tmp" && sha256sum --check --quiet SHA256SUMS) || { echo "The download is damaged. Nothing was installed." >&2; exit 1; }
 
-  local now new first rc=0 settings="${XDG_CONFIG_HOME:-$HOME/.config}/harness-manager"
+  local now new first rc=0 ready=/etc/systemd/system/multi-user.target.wants/hm-docker.service
   # A removed package can still have an entry, for its settings file.
   installed() { dpkg-query -W -f '${db:Status-Status} ${Version}' harness-manager 2>/dev/null | sed -n 's/^installed //p' || true; }
   before="$(installed)"
   new="$(dpkg-deb -f "$tmp/harness-manager.deb" Version)"
   if dpkg --compare-versions "$new" lt 0.3.0; then
-    # hm 0.2 would find nothing: Docker hides its projects until the move is taken back.
-    if grep -Eq '"layout": *([3-9]|[1-9][0-9])' "$settings/state.json" 2>/dev/null && grep -Eq '"from": *2\b' "$settings/state.json"; then
-      echo "hm $new cannot find your projects: they were moved to hm 0.3. Run this first: hm update --undo" >&2
+    # The new projects would lose the files they start with. This stops them first, and keeps their data.
+    if [ -L "$ready" ]; then
+      echo "hm $new cannot run the projects that you made with hm 0.3. Run this first: hm setup --undo" >&2
       echo "Then run this installer again. Nothing was installed." >&2; exit 1
     fi
   elif [ -n "$before" ] && [ "$(id -u)" -ne 0 ]; then
-    # As hm update does: the new version looks at the projects before it is installed, and changes nothing.
-    # What runs now is not in the way of the install. hm update asks about that.
+    # As hm update does: the new version says what it brings before it is installed, and changes nothing.
     dpkg-deb -x "$tmp/harness-manager.deb" "$tmp/new"
-    "$tmp/new/usr/share/harness-manager/hm" update --plan "$before" --stop-running </dev/null || rc=$?
+    "$tmp/new/usr/share/harness-manager/hm" update --plan "$before" </dev/null || rc=$?
     case "$rc" in
       0|126|127) ;;   # 126 and 127: it needs something that only the install brings
-      *) echo "hm $new cannot take over your projects yet, see above. Nothing was installed, and hm $before still works." >&2; exit 1 ;;
+      *) echo "hm $new cannot be installed yet, see above. Nothing was installed, and hm $before still works." >&2; exit 1 ;;
     esac
   fi
   $sudo apt-get update -qq || true
@@ -62,11 +61,9 @@ main() {
   if [ -n "$before" ]; then echo "It was $before. Your projects, code and logins were not touched."; fi
   if dpkg --compare-versions "$now" lt 0.3.0; then   # an old version was asked for, and most of those have no hm update
     [ -n "$before" ] || echo "Next: hm setup, then hm init"
-  elif [ "$(id -u)" -eq 0 ]; then echo "Next, as your normal user: hm setup, or hm update if you had hm before"
-  # Settings can be there without the package, after an apt remove.
-  elif [ -n "$before" ] || [ -e "$settings/state.json" ] || compgen -G "$settings/*.env" >/dev/null; then
-    echo "Run: hm update"
-    echo "It shows whether your projects need anything for this version, and asks before it changes them."
+  elif [ -L "$ready" ]; then echo "hm is ready."
+  elif [ "$(id -u)" -eq 0 ]; then echo "Next, as your normal user: hm setup, then hm init"
+  elif [ -n "$before" ] && dpkg --compare-versions "$before" lt 0.3.0; then echo "Your 0.2 projects go on as before. To try the new setup beside them: hm setup"
   elif [ -n "${HM_SKIP_SETUP:-}" ] || ! (: </dev/tty) 2>/dev/null; then echo "Next: hm setup, then hm init"
   else /usr/bin/hm setup </dev/tty; fi   # it asks questions, and stdin is this script
 }

@@ -102,9 +102,16 @@ with `https://` and with SSH addresses.
 | Get newer harnesses and Git CLIs | `hm tools update` |
 | See their versions, or that of `hm` | `hm tools`, `hm version` |
 | Check that everything is in order | `hm doctor` |
-| Prepare Docker, or repair that | `hm setup` |
+| Add `hm`'s own Docker service, or repair it | `hm setup` |
+| Turn it off; projects and data are kept | `hm setup --undo` |
+| Look at it with Docker's own commands | `docker -H unix:///run/hm-docker.sock ps` |
 | Connect an editor over ACP | `hm acp app claude`; see [zed-settings.json](../zed-settings.json) |
 | Get help | `hm help`, `hm run --help`, `hm help migrate` |
+
+## Projects from hm 0.2
+
+They are under "Old setup (0.2)" in `hm ls`, and keep the commands of 0.2: `up`, `down`, `run`, `enter`, `auth`,
+`acp`, `accounts`, `config` and `build`. The guide: `hm help migrate`.
 
 ## Where things are
 
@@ -116,3 +123,5 @@ with `https://` and with SSH addresses.
 | Git logins kept with `--save` | `~/.local/share/harness-manager/git` |
 | The project's home folder, with its Git logins | Docker volume `hm-app-home` |
 | The project's own Docker images and data | Docker volume `hm-app-docker` |
+| Volumes, images and containers of all new projects | `/var/lib/hm-docker` |
+| Settings of a project from `hm` 0.2 | `~/.config/harness-manager/app.env` |

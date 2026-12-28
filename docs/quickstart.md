@@ -10,7 +10,8 @@ first.
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 ```
 
-Docker hides the containers and images you had before this. `hm setup --undo` brings them back.
+Do you use Docker here already, or `hm` 0.2? Nothing of that changes: `hm` adds a second Docker service
+of its own.
 
 **2. Make a project.** It asks a few questions; Enter takes the default.
 

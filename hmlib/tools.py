@@ -7,7 +7,7 @@ here run as nobody, without any capability, and see nothing of yours."""
 import re
 import sys
 
-from . import config, docker
+from . import config, disk, docker
 from .errors import HmError
 
 NAMES = ("docker", "node", "claude", "qwen", "agy", "gh", "gt", "fj")
@@ -47,6 +47,7 @@ def check_tool(name):
 def update(names=()):
     """Installs the newest version, or the one asked for, of these tools or of all."""
     wanted = list(dict.fromkeys(check_tool(n) for n in names)) or list(NAMES)
+    disk.check()
     _claim()
     docker.run(["volume", "create", VOLUME], quiet=True)
     _pull(IMAGE)

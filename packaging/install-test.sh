@@ -34,16 +34,19 @@ says "Next: hm setup" "$out" "no next step after a first install"
 [ "$(hm version)" = 90.0.0 ] || fail "hm does not start"
 for d in hmlib guest; do diff -r -x __pycache__ "/repo/$d" "/usr/share/harness-manager/$d" || fail "$d is not complete in the package"; done
 [ -x /usr/share/harness-manager/guest/boot.sh ] || fail "guest/boot.sh cannot be run"
+[ -x /usr/share/harness-manager/hm-fw ] && [ -f /usr/lib/systemd/system/hm-docker.service ] || fail "no Docker service"
+[ "$(/usr/share/harness-manager/v02/hm version)" = 0.2.2 ] || fail "the scripts of hm 0.2 are not there"
 [ -f /usr/lib/sysctl.d/10-harness-manager.conf ] || fail "no settings for file watchers"
-out="$(dev 'hm help migrate')" && says "hm update --undo" "$out" "no guide for moving"
+out="$(dev 'hm help migrate')" && says "hm setup --undo" "$out" "no guide for moving"
 
 echo "== hm setup installs Docker"
 if out="$(dev 'hm setup')"; then fail "hm setup did not ask"; fi
 says "nothing was changed" "$out" "hm setup without a terminal"
 if command -v docker; then fail "Docker was installed without asking"; fi
-# A container has no systemd to start Docker with, so it ends there.
-if out="$(dev 'hm setup --yes')"; then fail "hm setup cannot work without a Docker daemon"; fi
-says "Cannot reach Docker" "$out" "hm setup --yes"
+# A container has no systemd to start hm's Docker with, so it ends there.
+if out="$(dev 'hm setup --yes')"; then fail "hm setup cannot work without systemd"; fi
+says "does not run systemd" "$out" "hm setup --yes"
+[ ! -e /etc/hm ] && ! grep -q hm-remap /etc/subuid /etc/passwd || fail "hm setup changed something before it stopped"
 docker --version
 id -nG dev | grep -qw docker || fail "not in the docker group"
 
@@ -67,7 +70,7 @@ rm /usr/local/bin/docker
 
 echo "== install again"
 out="$(run /srv/ok)" || fail "second install: $out"
-says "Run: hm update" "$out" "no next step after an upgrade"
+says "Next: hm setup" "$out" "no next step after an upgrade"
 ! grep -q 'another hm' <<<"$out" || fail "false warning about another hm"
 # A copy linked by hand hides the package, so the installer has to say so.
 ln -s /repo/hm /usr/local/bin/hm
@@ -83,7 +86,6 @@ says 'new thing' "$out" "no release notes"
 ! grep -qE 'old thing|not yet' <<<"$out" || fail "wrong release notes: $out"
 ! grep -q $'\033' <<<"$out" || fail "escape codes reached the terminal"
 still "--check only looks"
-out="$(update /srv/new 99.0.0 --dry-run)" || fail "update --dry-run: $out"; still "--dry-run only shows"
 if out="$(update /srv/new 99.0.0)"; then fail "updated without asking"; fi
 says "nothing was changed" "$out" "hm update without a terminal"; still "it could not ask"
 if update /srv/newbad 99.0.0 --yes; then fail "damaged update accepted"; fi; still "the download was damaged"
@@ -95,7 +97,7 @@ echo "an agent is running ($*)"; exit 1'
 if out="$(update /srv/blocked 99.0.0 --yes)"; then fail "installed although the new version said no"; fi
 says "an agent is running (update --plan 90.0.0)" "$out" "its answer was not shown"; still "the new version said no"
 out="$(update /srv/new 0.0.1 --yes)" || fail "older release: $out"
-says 'is the newest version' "$out" "older release"; still "the release was older"
+says 'nothing to install' "$out" "older release"; still "the release was older"
 out="$(update /srv/new 99.0.0 --yes)" || fail "update: $out"
 [ "$(hm version)" = 99.0.0 ] || fail "not updated: $out"
 says 'need no changes for hm 99.0.0' "$out" "the new version did not finish the update"
@@ -105,25 +107,32 @@ echo "== install.sh over an older version"
 repack /srv/no 99.5.0 '#!/bin/sh
 echo "too little disk ($*)"; exit 1'
 if out="$(run /srv/no)"; then fail "installed although the new version said no"; fi
-says "too little disk (update --plan 99.0.0 --stop-running)" "$out" "its answer was not shown"
+says "too little disk (update --plan 99.0.0)" "$out" "its answer was not shown"
 [ "$(hm version)" = 99.0.0 ] || fail "something was installed"
-# Versions before 0.3 cannot find projects that were moved.
+# Versions before 0.3 do not have the files that the new projects start with.
 repack /srv/old 0.2.9 '#!/bin/sh
 echo 0.2.9'
-state=/home/dev/.config/harness-manager/state.json
-dev "mkdir -p ~/.config/harness-manager; [ ! -e $state ] || cp $state /tmp/state"
-dev "echo '{\"layout\": 3, \"hm\": \"99.0.0\", \"history\": [{\"from\": 2, \"to\": 3}]}' > $state"
-if out="$(run /srv/old)"; then fail "went back to 0.2 with moved projects"; fi
-says "hm update --undo" "$out" "how to go back was not shown"
+ready=/etc/systemd/system/multi-user.target.wants/hm-docker.service
+mkdir -p "${ready%/*}"; ln -s /usr/lib/systemd/system/hm-docker.service "$ready"
+if out="$(run /srv/old)"; then fail "went back to 0.2 with new projects"; fi
+says "hm setup --undo" "$out" "how to go back was not shown"
+if out="$(apt-get install -y --allow-downgrades /srv/old/harness-manager.deb 2>&1)"; then fail "apt went back to 0.2 with new projects"; fi
+says "hm setup --undo" "$out" "apt did not show how to go back"
 [ "$(hm version)" = 99.0.0 ] || fail "0.2 was installed"
-rm $state; [ ! -e /tmp/state ] || mv /tmp/state $state
+rm "$ready"
+run /srv/old >/dev/null || fail "0.2 after hm setup --undo"
+[ "$(hm version)" = 0.2.9 ] || fail "0.2 was not installed"
 
-echo "== settings from 0.2"
+echo "== projects of 0.2"
 dev 'mkdir -p ~/ws/old ~/.config/harness-manager && printf "PROJECT_DIR=%s\nHM_BASE_IMAGE=node:24-trixie\n" ~/ws/old > ~/.config/harness-manager/old.env'
-if out="$(dev 'hm ls')"; then fail "a command used settings it does not know"; fi
-says "Nothing is lost. Run: hm update" "$out" "hm ls with old settings"
-if out="$(update /srv/new 99.0.0 --yes)"; then fail "hm update cannot move without Docker"; fi
-[ -f /home/dev/.config/harness-manager/old.env ] || fail "a move that could not start touched the settings"
+sum="$(sha256sum /home/dev/.config/harness-manager/old.env)"
+out="$(run /srv/new)" || fail "0.3 over 0.2: $out"
+says "Your 0.2 projects go on as before" "$out" "no word about the old projects"
+out="$(dev 'hm ls')" || fail "hm ls with an old project: $out"
+says "Old setup (0.2)" "$out" "the old project is not in the list"
+says "HM_BASE_IMAGE=node:24-trixie" "$(dev 'hm config old')" "hm config did not go to the old scripts"
+says "go on as before, with the same commands: old" "$(update /srv/new 99.0.0)" "hm update with an old project"
 apt-get remove -y -qq harness-manager >/dev/null
-says "Run: hm update" "$(run /srv/new)" "a new install with old settings"
+says "Next: hm setup" "$(run /srv/new)" "a new install after a removal"
+[ "$(sha256sum /home/dev/.config/harness-manager/old.env)" = "$sum" ] || fail "the settings of the old project changed"
 echo "install test passed on $(. /etc/os-release; echo "$PRETTY_NAME")"

@@ -1,9 +1,12 @@
-"""hm setup: Docker, your access to it, and the settings that keep root in a project from being root here.
-hm update uses docker_plan() and change_docker() too, after it has carried over the projects of hm 0.2."""
+"""hm setup: hm's own Docker service, and your access to it.
+
+The service runs next to the Docker that this machine has, where the projects of hm 0.2 are. That one,
+its settings and its containers are only read here, never changed. FIRST RULE for every change to this
+file: nothing here may stop, restart, change or hide something that hm-docker does not own."""
 import argparse
 import contextlib
-import difflib
 import grp
+import ipaddress
 import json
 import os
 import pwd
@@ -16,16 +19,23 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import docker, migrations, move, project
+from . import config, disk, docker, old, project
 from .errors import HmError
 
 USER = "hm-remap"
 BASE = 1000000
 COUNT = 65536          # IDs in a container
 SUBUID, SUBGID = "/etc/subuid", "/etc/subgid"
-DAEMON = "/etc/docker/daemon.json"
-BEFORE = DAEMON + ".before-hm"
-WAIT = 60              # seconds that Docker gets to answer after a restart
+NET, CONFIG = "/etc/hm/net", "/etc/hm/docker.json"
+THEIRS = "/etc/docker/daemon.json"   # the machine's Docker. Only read
+DOCKERD = "/usr/bin/dockerd"         # hm-docker.service starts it from there
+SERVICE = "hm-docker"
+UNIT = f"/usr/lib/systemd/system/{SERVICE}.service"
+ENABLED = f"/etc/systemd/system/multi-user.target.wants/{SERVICE}.service"
+FIREWALL = "/usr/share/harness-manager/hm-fw"
+OLDEST = 28            # older versions of Docker were never tested with a second one beside them
+COPIED = ("dns", "dns-opts", "dns-search", "registry-mirrors", "insecure-registries", "proxies")
+WAIT = 60              # seconds that the service gets to answer
 runner = subprocess.run   # for everything but docker; tests replace it
 
 
@@ -66,25 +76,41 @@ def subid_text(old, owner, base=BASE):
     return "\n".join([*rest, f"{USER}:{base}:1000", f"{USER}:{owner}:1", f"{USER}:{base + 1001}:{COUNT - 1001}"]) + "\n"
 
 
-def _daemon(text):
-    try:
-        data = json.loads(text) if text.strip() else {}
-    except ValueError as e:
-        raise HmError(f"{DAEMON} is not valid JSON ({e}). Correct it first. Nothing was changed.") from None
-    if not isinstance(data, dict) or not isinstance(data.get("features", {}), dict):
-        raise HmError(f"{DAEMON} does not look like Docker's settings. Correct it first. Nothing was changed.")
-    return data
+def docker_json(net, theirs):
+    """The settings of hm's Docker. theirs: those of the machine's Docker, for the few that a download needs."""
+    return json.dumps({
+        "hosts": [f"unix://{docker.SOCKET}"], "group": "docker",
+        "data-root": disk.DATA, "exec-root": "/run/hm-docker", "pidfile": "/run/hm-docker.pid",
+        "containerd-namespace": "hm", "containerd-plugins-namespace": "hm-plugins",
+        # With "none", or without live-restore, a Docker deletes docker0 when it starts. That one belongs
+        # to the machine's Docker. So both of these are safety rules.
+        "bridge": "hmbr255", "live-restore": True,
+        # Its own firewall rules would remove those of the machine's Docker. hm-fw writes them instead.
+        "iptables": False, "ip6tables": False,
+        "default-address-pools": [{"base": f"{net}.0.0/17", "size": 24}],
+        "userns-remap": USER, "features": {"containerd-snapshotter": False},   # the snapshotter cannot remap users
+        **{key: theirs[key] for key in COPIED if theirs.get(key)},
+    }, indent=2) + "\n"
 
 
-def daemon_json(old):
-    """Docker's settings with hm's three in them, and everything else as it was."""
-    data = _daemon(old)
-    if data.get("userns-remap", "") not in ("", USER):
-        raise HmError(f"Docker here already maps users in its own way (userns-remap is {data['userns-remap']!r} in {DAEMON}). "
-                      "hm needs another map, and there can be only one. Nothing was changed.")
-    new = {**data, "userns-remap": USER, "live-restore": True,
-           "features": {**data.get("features", {}), "containerd-snapshotter": False}}   # it cannot remap users
-    return old if new == data else json.dumps(new, indent=2) + "\n"
+def networks(text):
+    """The networks in what `ip` prints, without hm's own. A default route is none, also not in the form
+    0.0.0.0/1 and 128.0.0.0/1 that VPNs use."""
+    found = []
+    for line in text.splitlines():
+        m = re.search(r"\b\d+\.\d+\.\d+\.\d+(/\d+)?", line)
+        if m and " hmbr" not in line and not line.startswith("default"):
+            found.append(ipaddress.ip_network(m[0], strict=False))
+    return [n for n in found if n.prefixlen >= 8]
+
+
+def free_net(taken):
+    """"10.213", or the next one whose addresses nobody here uses."""
+    for n in range(213, 255):
+        if not any(ipaddress.ip_network(f"10.{n}.0.0/16").overlaps(other) for other in taken):
+            return f"10.{n}"
+    raise HmError("hm needs a free network range for its projects, one of 10.213.0.0/16 to 10.254.0.0/16. This machine uses all of them, "
+                  "maybe through a VPN. Nothing was changed.")
 
 
 # --- the machine
@@ -116,7 +142,7 @@ def _put(path, text, check=(), like=None):
     _sh("sudo", "chmod", mode, new)
     if check and _sh(*check, new, check=False)[1] != 0:
         _sh("sudo", "rm", "-f", new)
-        raise HmError(f"Docker does not accept the new settings for {path}, see above. The file was not changed.")
+        raise HmError(f"Docker does not accept the settings for {path}, see above. The file was not changed.")
     _sh("sudo", "mv", "-f", new, path)
 
 
@@ -124,16 +150,33 @@ def _systemd():
     return os.path.isdir("/run/systemd/system")
 
 
-def _restart_docker():
-    """True when Docker answers again."""
-    if _systemd():
-        _sh("sudo", "systemctl", "reset-failed", "docker.service", check=False)   # it refuses a fourth start within a minute
-        _sh("sudo", "systemctl", "restart", "docker", check=False)
-    else:
-        _sh("sudo", "service", "docker", "restart", check=False)
+def _systemctl(*args):
+    """(what it printed, exit code). Only ever about hm's own service."""
+    return _sh("sudo", "systemctl", *args, check=False)
+
+
+def _is_active(service):
+    return _sh("systemctl", "is-active", service, check=False)[1] == 0
+
+
+def _answers():
+    """docker info when hm's Docker runs and answers, otherwise None."""
+    try:
+        return docker.info()
+    except HmError:
+        return None
+
+
+def _start(verb):
+    """True when hm's Docker answers, and works the way hm needs it."""
+    _systemctl("daemon-reload")
+    _systemctl("reset-failed", SERVICE)
+    _systemctl("enable", SERVICE)
+    _sh("sudo", "timeout", str(WAIT), "systemctl", verb, SERVICE, check=False)   # it has no limit of its own
     for _ in range(WAIT):
-        if docker.try_run(["version"])[0] == 0:
-            return True
+        info = _answers()
+        if info:
+            return docker.remapped(info) and bool(info.get("LiveRestoreEnabled"))
         time.sleep(1)
     return False
 
@@ -156,77 +199,56 @@ def _hangups():
             signal.signal(s, handler)
 
 
-def _switch(new, old, good):
-    """Gives Docker other settings. When it does not work with them, the old ones come back."""
-    problem, placed = "Docker did not work with the new settings", False
-    try:
-        _put(DAEMON, new, check=("sudo", "dockerd", "--validate", "--config-file"))
-        placed = True
-        if _restart_docker() and good():
-            return
-    except HmError:
-        if not placed:
-            raise
-    except KeyboardInterrupt:
-        problem = "This was interrupted"
-    _put(DAEMON, old)
-    if _restart_docker():
-        raise HmError(f"{problem}, so the previous ones are back and Docker runs with them. See: sudo journalctl -u docker")
-    raise HmError(f"{problem}. The previous ones are back in {DAEMON}, but Docker does not answer. See: sudo journalctl -u docker")
-
-
-def _changes(path, old, new):
-    lines = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0))[2:]
-    return [f"  {path}:", *(f"    {line}" for line in lines if not line.startswith("@@"))] if lines else []
-
-
-def _running():
-    return docker.run(["ps", "--format", "{{.Names}}"], quiet=True).split()
-
-
 # --- hm setup
 
 def setup(argv):
-    ap = argparse.ArgumentParser(prog="hm setup", description="Prepares this machine: installs Docker if it is missing, lets you use it, "
-                                 "and changes its settings so that root in a project is not root here. "
-                                 "It shows every change and asks first. It is safe to run again.")
+    ap = argparse.ArgumentParser(prog="hm setup", description="Prepares this machine: installs Docker if it is missing, lets you use it, and adds "
+                                 "a second Docker service that is only for hm's projects. The Docker that this machine has, and everything in it, "
+                                 "stays as it is. It shows every change and asks first. It is safe to run again.")
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask")
-    ap.add_argument("--undo", action="store_true", help="give Docker its previous settings back")
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument("--check", action="store_true", help="look for problems on this machine and in the projects; changes nothing")
+    what.add_argument("--undo", action="store_true", help="stop the projects and turn hm's Docker service off. Their data stays")
     args = ap.parse_args(argv)
     if os.geteuid() == 0:
         raise HmError("Run hm setup as your normal user, not with sudo. It asks for your password when it needs it.")
+    if args.check:
+        docker.join_group(_again(argv))
+        return check()
     if args.undo:
-        if move.moved():   # the projects of 0.2 have to go back too, and hm update keeps track of that
-            from . import update
-            return update.update(["--undo", *(["--yes"] if args.yes else [])])
+        docker.join_group(_again(argv))
         return undo(args.yes)
     _docker_itself(args.yes)
     # This terminal does not have a new group yet, so hm starts again with it.
-    docker.join_group([sys.executable, "-I", str(Path(__file__).resolve().parent.parent / "hm"), "setup", *argv])
-    try:
-        docker.info()   # says what to do when Docker cannot be reached
-    except HmError:
-        if _daemon(_read(DAEMON)).get("userns-remap") == USER:   # hm's settings may be the reason
-            raise HmError("Docker does not answer. See why: sudo journalctl -u docker. To start it: sudo systemctl restart docker\n"
-                          "If it does not start with the settings that hm gave it, this puts the earlier ones back: hm setup --undo") from None
-        raise
-    migrations.start_new()   # stops when there is something of an older hm: the change below would hide it
-    lines = docker_plan()
+    docker.join_group(_again(argv))
+    _can_run_here()
+    lines = plan()
     if lines:
         project.confirm(lines, args.yes)
-        change_docker()
-    print("Docker is ready. Next: hm init")
+        change()
+    waiting = old.names()
+    if waiting:
+        print(f"Your projects of hm 0.2 go on as before: {', '.join(waiting)}.\n"
+              "hm is ready. To try the new setup, use a second clone, other ports and a memory cap:\n"
+              f"  hm init ~/ws/{waiting[0]}-try --repo URL --ports 8080:3000 --memory 8g")
+    else:
+        print("hm is ready. Next: hm init")
+
+
+def _again(argv):
+    return [sys.executable, "-I", str(Path(__file__).resolve().parent.parent / "hm"), "setup", *argv]
 
 
 def _docker_itself(yes):
+    """Docker's programs, and the group that may use hm's socket. A Docker that is here is left alone,
+    also when it does not run."""
     user = pwd.getpwuid(os.getuid()).pw_name
-    install = not shutil.which("docker")
-    works = not install and docker.try_run(["version"])[0] == 0
-    start = not works and _systemd() and _sh("systemctl", "is-active", "docker", check=False)[1] != 0
-    join = not works and user not in _members("docker")
+    install = not os.path.exists(DOCKERD)
+    if install and shutil.which("docker"):
+        raise HmError(f"There is a docker command here, but not {DOCKERD}. hm needs Docker from a system package: docker-ce or docker.io. "
+                      "One from snap, a rootless one or Podman's does not work. Nothing was changed.")
+    join = user not in _members("docker")
     if not (install or join):
-        if start:
-            _sh("sudo", "systemctl", "enable", "--now", "docker", check=False)
         return
     lines = ["hm setup does this first, with sudo:"]
     if install:
@@ -240,11 +262,40 @@ def _docker_itself(yes):
             _sh("curl", "-fsSL", "https://get.docker.com", "-o", script)
             if runner(["sudo", "sh", script]).returncode != 0:
                 raise HmError("Docker could not be installed, see above. Run hm setup again when that is fixed.")
-    if start:
-        _sh("sudo", "systemctl", "enable", "--now", "docker", check=False)
     if join and user not in _members("docker"):   # the script may have done it
         _sh("sudo", "groupadd", "-f", "docker")
         _sh("sudo", "usermod", "-aG", "docker", user)
+
+
+def _can_run_here():
+    """Raises when hm's service cannot work here, or when that was never tested. Before anything is changed."""
+    if not _systemd():
+        raise HmError("This machine does not run systemd, and hm needs that for its Docker service. Nothing was changed.")
+    if not os.path.exists(UNIT):
+        raise HmError("hm's Docker service comes with the package, and this hm does not run from it. Install the package first, see the README.")
+    problem = _firewall_problem()
+    if problem:
+        raise HmError(f"{problem} Nothing was changed.")
+    version = _installed_docker()
+    m = re.match(r"\d+", version)
+    if not m or int(m[0]) < OLDEST:
+        raise HmError(f"hm needs Docker {OLDEST} or newer, and this machine has {version or 'one that does not say its version'}. Update it when nothing "
+                      "important runs in it: that restarts your containers. Nothing was changed.")
+
+
+def _firewall_problem():
+    if _is_active("firewalld"):
+        return "firewalld is active here. It would block hm's new projects, and hm was not tested with it."
+    code, out = docker.old_try(["info", "--format", "{{json .}}"])
+    with contextlib.suppress(ValueError, AttributeError):
+        if code == 0 and "nftables" in ((json.loads(out).get("FirewallBackend") or {}).get("Driver") or ""):
+            return "This machine's Docker writes its firewall rules with nftables. hm's rules do not work beside those."
+    return ""
+
+
+def _installed_docker():
+    m = re.search(r"version (\d+[\w.+~-]*)", _sh(DOCKERD, "--version", check=False)[0] if os.path.exists(DOCKERD) else "")
+    return m[1] if m else ""
 
 
 def _members(group):
@@ -255,13 +306,39 @@ def _members(group):
     return entry.gr_mem + [u.pw_name for u in pwd.getpwall() if u.pw_gid == entry.gr_gid]
 
 
-def _texts():
-    """The three files as they are, and as hm needs them."""
-    uid, gid, daemon = _read(SUBUID), _read(SUBGID), _read(DAEMON)
+def _saved_net():
+    m = re.search(r"(?m)^HM_NET=(10\.\d{1,3})$", _read(NET))
+    return m[1] if m else ""
+
+
+def _others():
+    """Every network that this machine knows, except hm's own."""
+    text = [_sh("ip", "-4", "-o", "addr", "show", check=False)[0], _sh("ip", "-4", "route", "show", "table", "all", check=False)[0]]
+    code, names = docker.old_try(["network", "ls", "-q"])
+    if code == 0 and names.split():   # also those that no container uses now
+        text.append(docker.old_try(["network", "inspect", "-f", "{{range .IPAM.Config}}{{println .Subnet}}{{end}}", *names.split()])[1])
+    return networks("\n".join(text))
+
+
+def _theirs():
+    """The settings of the machine's Docker. What cannot be read is not hm's problem."""
+    with contextlib.suppress(ValueError, HmError):
+        data = json.loads(_read(THEIRS) or "{}")
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def _files():
+    """[(path, text now, text that hm needs)]"""
+    uid, gid = _read(SUBUID), _read(SUBGID)
     owner, group = os.getuid(), os.getgid()
     ours = _ours(uid) or _ours(gid)
     base = ours[0] if ours else free_base([uid, gid], [owner, group])
-    return [(SUBUID, uid, subid_text(uid, owner, base)), (SUBGID, gid, subid_text(gid, group, base)), (DAEMON, daemon, daemon_json(daemon))]
+    # The networks of the projects have addresses from it, so once chosen it stays.
+    net = _saved_net() or free_net(_others())
+    return [(SUBUID, uid, subid_text(uid, owner, base)), (SUBGID, gid, subid_text(gid, group, base)),
+            (NET, _read(NET), f"HM_NET={net}\n"), (CONFIG, _read(CONFIG), docker_json(net, _theirs()))]
 
 
 def _has_user():
@@ -272,104 +349,156 @@ def _has_user():
         return False
 
 
-def docker_plan():
-    """Lines that say what change_docker() would do; none when there is nothing to do. Changes nothing.
-    Raises HmError when it cannot be done here."""
-    info = docker.info()
-    if any(o.startswith("name=rootless") for o in info.get("SecurityOptions") or []):
-        raise HmError("This is a rootless Docker. hm needs the one that runs as a system service.")
-    files, done = _texts(), docker.remapped(info)
-    changes = [line for path, old, new in files for line in _changes(path, old, new)]
-    if done and not changes:
+def plan():
+    """Lines that say what change() would do; none when there is nothing to do. Changes nothing."""
+    files, new = _files(), not os.path.islink(ENABLED)
+    changed = [path for path, now, wanted in files if now != wanted]
+    if not (new or changed or not _has_user()) and _answers():
         return []
-    lines = ["Root in a project must not be root on this machine. For that, hm changes these settings, with sudo:", *changes]
+    net = _saved_net() or files[2][2].strip().partition("=")[2]
+    if not new and not changed:
+        return ["hm's Docker service does not answer. hm starts it again, with sudo."]
+    if new and not os.path.exists(disk.DATA):
+        disk.check(disk.IMAGES)
+    lines = ["hm uses a Docker service of its own, next to the one that this machine has. For that, with sudo, hm adds:",
+             f"  The service {SERVICE}, which starts with the machine. Its data is in {disk.DATA}"]
     if not _has_user():
-        lines.append(f"  A new system user {USER}, that nobody can log in as.")
-    lines.append("  Docker restarts.")
-    if not done:
-        old, running = move.old_containers(), _running()
-        others = [n for n in docker.run(["ps", "-a", "--format", "{{.Names}}"], quiet=True).split() if n not in old]
-        lines += ["", "Docker then no longer shows the containers, images and volumes it has now. They are not deleted,",
-                  "and can be brought back. Images are downloaded again when something needs them."]
-        if others:
-            lines.append(f"OTHER CONTAINERS THAT DISAPPEAR FROM DOCKER THIS WAY: {', '.join(others)}")
-        if set(running) - set(old):
-            lines.append(f"Running now, and stopped by this: {', '.join(n for n in running if n not in old)}")
+        lines.append(f"  A system user {USER}, that nobody can log in as")
+    lines += [f"  Lines for {USER} in {path}, so that root in a project is not root here" for path in changed if path in (SUBUID, SUBGID)]
+    lines += [f"  The network range {net}.0.0/16 for projects, with firewall rules of its own (the chain HM-FORWARD)",
+              f"  Settings in {os.path.dirname(CONFIG)}"]
+    copied = [key for key in COPIED if _theirs().get(key)]
+    if copied:   # not the values: the address of a proxy can hold a password
+        lines.append(f"  The same {', '.join(copied)} as in {THEIRS}")
+    lines += [f"Free disk space: {disk.free() / disk.GB:.0f} GB. hm's images take about {disk.IMAGES // disk.GB} GB.", "",
+              "The Docker that this machine has does not change or restart. Its containers, images and volumes stay as they are."]
+    if not new:
+        lines.append(f"{SERVICE} restarts. Agents go on, but the ports of your new projects are closed for a few seconds.")
     return lines
 
 
 @_hangups()
-def change_docker():
-    """The caller has shown docker_plan() and asked. Can be run again when it was cut off."""
-    done = docker.remapped(docker.info())
-    if not _has_user():
+def change():
+    """The caller has shown plan() and asked. Can be run again when it was cut off. When the service does
+    not work, everything that was added here goes away again."""
+    first, user, data = not os.path.islink(ENABLED), _has_user(), os.path.exists(disk.DATA)
+    before = [(path, now) for path, now, _ in _files()]
+    if not user:
         _sh("sudo", "useradd", "-r", "-U", "-s", "/usr/sbin/nologin", USER)
-    files = _texts()   # only now: useradd can write to these files
-    if done and all(old == new for _, old, new in files):
-        return
-    for path, old, new in files[:2]:
-        if new != old:
-            _put(path, new)
-    _, old, new = files[2]
-    if _daemon(old).get("userns-remap") != USER:   # otherwise the earlier copy is the right one
-        _put(BEFORE, old if old.strip() else "{}\n", like=DAEMON)
-    # With live-restore they would go on, where Docker no longer sees them.
-    running = [] if done else _running()
+    problem = "hm's Docker did not start"
     try:
-        if running:
-            docker.run(["stop", *running], quiet=True)
-        _switch(new, old if old.strip() else "{}\n", lambda: docker.remapped(docker.info()))
-    except (HmError, KeyboardInterrupt):
-        if running:
-            docker.try_run(["start", *running])
-        raise
+        for path, now, wanted in _files():   # again, because useradd can write to these files
+            if now != wanted:
+                _put(path, wanted, *((("sudo", DOCKERD, "--validate", "--config-file"), THEIRS) if path == CONFIG else ()))
+        if _start("start" if first else "restart"):
+            return
+        print(_sh("sudo", "journalctl", "-u", SERVICE, "-n", "15", "--no-pager", "-o", "cat", check=False)[0], file=sys.stderr)
+    except KeyboardInterrupt:
+        problem = "This was interrupted"
+    except HmError as e:
+        problem = str(e)
+    if first:
+        _off()
+        if not data:   # made just now, and empty
+            _sh("sudo", "rm", "-rf", "--one-file-system", disk.DATA, check=False)
+    for path, text in before:
+        if not text and path in (NET, CONFIG):
+            _sh("sudo", "rm", "-f", path)
+        elif _read(path) != text:
+            _put(path, text)
+    if not user:
+        _sh("sudo", "userdel", USER, check=False)
+    if not first:
+        _start("restart")
+    raise HmError(f"{problem}. What hm setup changed is taken back. The Docker that this machine has was not touched.")
 
 
-def _still_remapped():
-    try:
-        return docker.remapped(docker.info())
-    except HmError:
-        return False
+def _off():
+    """Stops the service and takes its firewall rules away. The data stays."""
+    _systemctl("disable", "--now", SERVICE)
+    _systemctl("reset-failed", SERVICE)
+    _sh("sudo", FIREWALL, "down", check=False)
 
 
 @_hangups()
 def undo(yes):
-    """Also what hm update --undo runs, with yes: it has asked."""
-    now, before = _read(DAEMON), _read(BEFORE)
-    remapped = _daemon(now).get("userns-remap") == USER
-    # An earlier undo can have been cut off between the file and the restart. Then only Docker still has them.
-    restart = not remapped and bool(before.strip()) and not _daemon(now).get("userns-remap") and _still_remapped()
-    if not (remapped or restart or move.moved()):
-        raise HmError("There is nothing to undo: Docker does not have hm's settings.")
-    if remapped and not before.strip():
-        raise HmError(f"{BEFORE} is gone, so hm does not know the previous settings. Remove the line with \"userns-remap\" "
-                      f"from {DAEMON} yourself, then run: sudo systemctl restart docker")
-    if remapped:
-        before = migrations._undo_text(now, before)   # only hm's settings: the rest may have been changed since
-    lines = ["This goes back to how it was before hm setup:"]
-    running = []
-    if remapped or restart:
-        try:
-            running = _running()
-        except HmError:   # hm's settings may be the reason
-            lines.append("  Docker does not answer now, so hm cannot see or stop what runs in your projects.")
-        lines += [*_changes(DAEMON, now, before), "  Docker restarts. It then shows its earlier containers, images and volumes again.",
-                  "  Projects made with this version of hm are no longer shown. They are not deleted: hm setup or hm update brings them back."]
-        if running:
-            lines.append(f"  Running now, and stopped by this: {', '.join(running)}")
-    if move.moved():
-        lines += [f"  The settings of hm 0.2 go back from {move.old_dir()} to where it looks for them.",
-                  "  Tools you used since the move may ask you to log in again."]
-    project.confirm(lines, yes)
-    if remapped or restart:
-        try:
-            if running:
-                docker.run(["stop", "-t", project.STOP_SECONDS, *running], quiet=True)
-            _switch(before if remapped else now, now, lambda: not docker.remapped(docker.info()))
-        except (HmError, KeyboardInterrupt):
-            if running:
-                docker.try_run(["start", *running])
-            raise
-        _sh("sudo", "rm", "-f", BEFORE)
-    move.put_back()
-    print("Docker has its previous settings back.")
+    if not os.path.islink(ENABLED) and not os.path.exists(CONFIG):
+        raise HmError("There is nothing to take back: hm's Docker service is not set up.")
+    if not _answers() and os.path.islink(ENABLED):
+        _sh("sudo", "timeout", str(WAIT), "systemctl", "start", SERVICE, check=False)   # what runs in it can only be stopped through it
+    answers = bool(_answers())
+    running = [p.name for p in config.all_projects() if answers and project.is_running(p)]
+    project.confirm([
+        "This turns hm's own Docker service off, and takes its firewall rules away.",
+        f"Your new projects stop, with everything that runs in them: {', '.join(running)}" if running else
+        "None of your new projects is running." if answers else
+        "hm's Docker does not answer. What still runs in your new projects goes on until this machine restarts.",
+        f"Their code, logins and data stay, in {disk.DATA}. To use them again: hm setup",
+        "The Docker that this machine has, and your projects of hm 0.2, stay as they are."], yes)
+    if answers:
+        names = docker.run(["ps", "-q"], quiet=True).split()
+        if names:
+            docker.run(["stop", "-t", project.STOP_SECONDS, *names], quiet=True)
+    _off()
+    _sh("sudo", "rm", "-f", CONFIG)   # the network range stays in its file: the projects have addresses from it
+    print("hm's Docker service is off. To turn it on again: hm setup\n"
+          "To go back to hm 0.2, run the installer with HM_INSTALL_VERSION=0.2.2, see: hm help migrate")
+
+
+# --- hm setup --check
+
+def check():
+    """Prints what is good and what is not. Changes nothing, but reading the firewall needs sudo."""
+    problems = 0
+
+    def item(good, text, fix):
+        nonlocal problems
+        problems += not good
+        print(f"ok       {text}" if good else f"PROBLEM  {text}: {fix}")
+
+    info = _answers()
+    print(f"hm {(Path(__file__).resolve().parent.parent / 'VERSION').read_text().strip()}, Docker {(info or {}).get('ServerVersion', 'unknown')}")
+    restart = f"sudo systemctl restart {SERVICE}"
+    if not os.path.islink(ENABLED):
+        item(False, "hm's own Docker service is not set up", "run hm setup")
+    else:
+        item(info, "hm's own Docker service answers", f"try {restart}. To see why: sudo journalctl -u {SERVICE}")
+    if info:
+        item(docker.remapped(info), "root in a container is not root here (userns-remap)", "run hm setup")
+        item(info.get("LiveRestoreEnabled"), "projects go on while hm's Docker restarts (live-restore)", "run hm setup")
+        have = _installed_docker()
+        if have and have != info.get("ServerVersion"):
+            print(f"note     hm's Docker still runs version {info.get('ServerVersion')}, and {have} is installed. To change to it: {restart}")
+        said, code = _sh("sudo", FIREWALL, "check", check=False)
+        for line in said.splitlines() or ["hm's rules" if code == 0 else "hm could not look at it"]:
+            item(code == 0, f"firewall: {line}", restart)
+    net, trouble = _saved_net(), _firewall_problem() if _systemd() else ""
+    if trouble:
+        item(False, trouble, "projects may have no network")
+    if net:
+        clash = [str(n) for n in _others() if n.overlaps(ipaddress.ip_network(f"{net}.0.0/16"))]
+        item(not clash, f"nothing else uses hm's network range {net}.0.0/16", f"{', '.join(clash)} is in it, maybe from a VPN")
+    item(not disk.warning(), f"free disk space: {disk.free() / disk.GB:.0f} GB", disk.warning())
+    host = project.this_host(info or {})
+    if host.apparmor:
+        item(os.path.exists(project.APPARMOR_PROFILE), "AppArmor profile", "install hm from its .deb package")
+    item(os.access(host.seccomp_path, os.R_OK), "hm's own files", "install hm again")
+    for device in ("/dev/net/tun", "/dev/fuse"):
+        item(os.path.exists(device), device, f"Docker inside a project needs it; try: sudo modprobe {Path(device).name}")
+    projects = config.all_projects()
+    made = {p.name: docker.inspect(p.container) for p in projects} if info else {}
+    if info and (docker.inspect("hm-tools", "volume") or any(made.values())):
+        item(docker.inspect("hm-tools", "volume"), "shared tools", "run hm tools update")
+    elif info:
+        print("note     shared tools: hm gets them when the first project starts")
+    for p in projects:
+        if made.get(p.name):
+            item(True, f"project {p.name}, {made[p.name]['State']['Status']}", "")
+        elif info:
+            print(f"note     project {p.name} has no container now: hm start {p.name} makes it")
+        if not p.isolated:
+            item(os.path.isdir(p.dir), f"folder of {p.name}", f"{p.dir} does not exist")
+    waiting = old.names()
+    if waiting:
+        print(f"note     projects of your old setup (hm 0.2), which this does not check: {', '.join(waiting)}")
+    return 1 if problems else 0

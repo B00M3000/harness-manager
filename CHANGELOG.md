@@ -10,28 +10,24 @@ without a restart, agents get `sudo` and Docker inside, and nothing they install
 
 ### Upgrade notes
 
-Your projects are moved once. This takes a few minutes for each project, and about 5 GB of disk.
+**Your projects of 0.2 are not touched.** They keep running in the old setup, with the same commands,
+containers, databases and logins. 0.3 runs next to them, in a Docker service of its own.
 
-- **Save databases first.** Data in a project's private Docker (databases, volumes, images,
-  containers) is not carried over. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
-- Carried over: your code, which stays where it is; project settings; the logins, settings and
-  history of Claude, Qwen and Antigravity; Git logins and commit identity.
-- Everything that runs in your projects stops. Finish your agents first.
-- Docker on this machine gets new settings and restarts. It then hides all earlier containers and
-  images, also those that are not from `hm`. They are not deleted.
-- Going back: `hm update --undo`, then install the old version again.
-- From 0.1.0, 0.2.0 or 0.2.1: run the install command once more, then `hm update`.
-- Needs Python 3.12: Ubuntu 24.04, Debian 13, or newer.
+- To try it: `hm setup`, then a second clone with `hm init`. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
+- The Docker on this machine does not change or restart. Nothing old is deleted.
+- This version cannot move a 0.2 project into the new setup yet, and does not copy your old logins.
+- Going back: `hm setup --undo`, then install 0.2.2 again. That is refused while the new setup is on.
+- Needs Python 3.12 (Ubuntu 24.04, Debian 13, or newer). New projects also need Docker 28 or newer, and
+  about 15 GB of free disk space. firewalld does not work with it yet.
 
-What works differently:
+What works differently in new projects:
 
 - Services of `docker compose` are on `localhost`, not `docker:PORT`.
 - `hm down` asks first and keeps the container. Scripts need `--yes`.
 - `hm build` updates the shared tools, like `hm tools update`. There are no images to build.
 - A new account needs `hm run --new`, so a typing mistake does not make one.
 - `hm init` makes no project in the folder of another one, or in a system folder such as `/tmp` itself.
-  Projects inside one another are carried over, with a warning. One in a system folder is not.
-- The memory caps of a project and its Docker become one, with both added up.
+- One memory cap counts for a project and its Docker together.
 
 ### New
 
@@ -54,14 +50,15 @@ What works differently:
   its version.
 - `hm stop`, `hm start`, `hm restart`, `hm rm` and `hm doctor`. What stops or removes something asks
   first.
-- `hm update` can also move stored data to a new version, and take that back with `--undo`.
+- `hm ls` shows projects of 0.2 as well, and one `hm` command works for both kinds.
+- `hm setup --undo` turns the new setup off and keeps its data. `hm setup --check` looks for problems.
 - `hm run` and `hm enter` work in scripts and return the exit code. Inside a project folder, the
   project's name can be left out.
-- Projects keep running when Docker on the machine restarts.
+- Projects keep running when Docker restarts, `hm`'s own or that of the machine.
 
 ### Security
 
-- Root in a container is no longer root on the machine: Docker runs containers in a user
+- Root in a container is no longer root on the machine: `hm`'s Docker runs containers in a user
   namespace. Only together with that, a project's container has all capabilities, which it
   needs for its own Docker. `hm` makes no project without it.
 - The privileged Docker sidecar is gone.

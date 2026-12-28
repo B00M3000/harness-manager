@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# Sourced by it.sh for "it.sh side [ufw|boot]", so it uses its functions. THE FIRST RULE of hm 0.3:
+# the projects of hm 0.2 on a machine do not notice it. Here a real one works, with an open
+# connection and an open editor session, while hm 0.3 is installed, used and removed beside it.
+old_tag=0.2.2 asked=100
+OLD="$HOME/ws/old" NEW="$HOME/ws/new"
+hd() { docker -H unix:///run/hm-docker.sock "$@"; }
+py() { python3 "$repo/packaging/side-by-side.py" "$@"; }
+in_lan() { sudo ip netns exec lan "$@"; }      # another machine in the network
+phase() { echo "$(date +%s.%N) $1" >> "$t/w/phases"; echo "=== $1"; }
+fails() { local text="$1"; shift; refuses "$text" "." "$@"; }
+
+# --- the machine as it is today
+old_side() {
+  local base="https://github.com/B00M3000/harness-manager/releases/download/v$old_tag" n
+  mkdir -p "$t/w" "$t/old" "$OLD"; chmod 777 "$OLD"   # the private Docker of 0.2 is always user 1000
+  curl -fsSL --retry 5 -o "$t/old/harness-manager.deb" "$base/harness-manager.deb" -o "$t/old/SHA256SUMS" "$base/SHA256SUMS"
+  check "the released v$old_tag" bash -c "cd '$t/old' && sha256sum --check SHA256SUMS && sudo apt-get install -y -qq ./harness-manager.deb && hm version | grep -x $old_tag"
+  hm setup; hm build > "$t/log" 2>&1 || tail -n 20 "$t/log"
+  check "an old project" hm init "$OLD" --yes --name old --ports 0.0.0.0:8123:8123 --git-name T --git-email t@example.com
+  check "one with a name that is a word in 0.3" hm init "$HOME/ws/tools" --yes --name tools --no-docker
+  mkdir -p "$HOME/ws/bare"; check "one without a settings file" hm up "$HOME/ws/bare" --no-docker
+  docker run -d --name other --restart unless-stopped -p 8124:80 nginx:alpine >/dev/null   # nothing to do with hm
+  cp "$repo/packaging/side-by-side.py" "$OLD/w.py"
+  for n in 1 2 3; do docker exec hm-old docker run -d --name nested --restart unless-stopped -v "$OLD:$OLD" busybox sh -c "while :; do t=\$(date +%s)
+    r=fail; for i in 1 2; do wget -q -T 4 -O /dev/null http://deb.debian.org/ && r=ok && break; done; echo \$t old-nested-internet \$r >> $OLD/nested.probe; sleep 3; done" && break; done >/dev/null
+  sudo ip netns add lan; sudo ip link add lan0 type veth peer name eth0 netns lan
+  sudo ip addr add 10.98.7.1/24 dev lan0; sudo ip link set lan0 up
+  in_lan ip addr add 10.98.7.2/24 dev eth0; in_lan ip link set eth0 up; in_lan ip route add default via 10.98.7.1
+}
+watch_old() {   # every way in which something reaches an old project, or it reaches something
+  docker exec -d hm-old python3 "$OLD/w.py" serve 8123
+  in_lan python3 "$repo/packaging/side-by-side.py" serve 9000 >/dev/null 2>&1 &
+  retry 20 curl -fsS -m 2 127.0.0.1:8123; retry 20 docker exec hm-old curl -fsS -m 2 10.98.7.2:9000
+  phase before
+  docker exec -d hm-old python3 "$OLD/w.py" inside "$OLD/inside.probe"
+  docker exec -d hm-old python3 "$OLD/w.py" hold "$OLD/hold.probe" open-from-old 10.98.7.2 9000
+  py hold "$t/w/hold.probe" open-to-old 127.0.0.1 8123 >/dev/null 2>&1 &
+  in_lan python3 "$repo/packaging/side-by-side.py" hold "$t/w/lan-hold.probe" open-from-lan 10.98.7.1 8123 >/dev/null 2>&1 &
+  py probe "$t/w/host.probe" old-port=http://127.0.0.1:8123/ other-port=http://127.0.0.1:8124/ >/dev/null 2>&1 &
+  in_lan python3 "$repo/packaging/side-by-side.py" probe "$t/w/lan.probe" old-from-lan=http://10.98.7.1:8123/ >/dev/null 2>&1 &
+}
+editor() {   # the open session of an editor with an agent in the old project
+  mkfifo "$t/in"; hm acp old claude < "$t/in" > "$t/acp-open" 2> "$t/acp-open.err" & session=$!
+  exec 9> "$t/in"; echo "$init_msg" >&9
+  check "an editor is connected to the old project" retry 60 grep protocolVersion "$t/acp-open"
+}
+still_connected() {   # an unknown question gets an answer too, from the same process
+  echo "{\"jsonrpc\":\"2.0\",\"id\":$asked,\"method\":\"hm/ping\"}" >&9
+  retry 20 grep -E "\"id\": ?$asked\b" "$t/acp-open" && kill -0 "$session"
+}
+first_answer() { (echo "$init_msg"; sleep 12) | timeout 60 hm acp old claude; }
+machine() {   # everything about the machine's own Docker that hm 0.3 may not change
+  docker ps -aq | xargs docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' | sort
+  docker volume ls -q | sort; docker network ls --format '{{.ID}} {{.Name}}' | sort; docker image ls -q | sort -u
+  systemctl show docker -p MainPID -p ActiveEnterTimestamp; ip -br addr show docker0 | xargs
+  sudo sh -c 'ls -l --time-style=full-iso /etc/docker; cat /etc/docker/*.json' 2>&1
+  (cd "$HOME/.config/harness-manager" && sha256sum ./*.env)
+}
+rules() {   # the firewall without counters. With "other": without hm's lines
+  { sudo iptables-save; sudo ip6tables-save; } | grep -v '^#' | sed -E 's/\[[0-9]+:[0-9]+\]//' | if [ "${1:-}" = other ]; then grep -vE 'HM-FORWARD|hmbr'; else cat; fi
+}
+untouched() {   # after every step
+  check "$1: the machine's Docker is exactly as before" diff "$t/machine" <(machine)
+  check "$1: so are all firewall rules but hm's" diff "$t/rules" <(rules other)
+  asked=$((asked + 1)); check "$1: the editor is still connected" still_connected
+}
+old_works() {   # through the new hm
+  check "$1: hm enter old" hm enter old -- docker version
+  same "$1: by its folder" "$OLD" bash -c "cd '$OLD' && hm enter -- pwd"
+  check "$1: hm run old" bash -c "script -qec 'hm run old claude --version' /dev/null </dev/null | grep '[0-9]'"   # 0.2 needs a terminal
+  check "$1: hm config, hm accounts" bash -c "hm config old | grep PROJECT_DIR && hm accounts old | grep claude"
+  check "$1: hm up leaves a running project alone" hm up old
+  check "$1: hm up without a settings file" hm up "$HOME/ws/bare" --no-docker
+  same "$1: a project called tools" up hm enter tools -- echo up
+  hm ls > "$t/ls" 2>&1; cat "$t/ls"
+  check "$1: hm ls has them all" bash -c "sed -n '/^Old setup (0.2)/,\$p' '$t/ls' | grep -c -E '^(old|tools|bare) +running' | grep -x 3"
+}
+
+# --- hm 0.3
+new_package() {   # with a high number, so this also works before the number is raised
+  mkdir -p "$t/new"; dpkg-deb -R "$repo"/dist/harness-manager_*.deb "$t/pkg"
+  sed -i 's/^Version: .*/Version: 99.0.0/' "$t/pkg/DEBIAN/control"; echo 99.0.0 > "$t/pkg/usr/share/harness-manager/VERSION"
+  dpkg-deb --root-owner-group -b "$t/pkg" "$t/new/harness-manager.deb" >/dev/null
+  (cd "$t/new" && sha256sum harness-manager.deb > SHA256SUMS); printf '## 99.0.0 - 2030-01-01\n\nnew\n' > "$t/new/CHANGELOG.md"
+}
+new_update() { HM_DOWNLOAD_URL="file://$t/new" HM_LATEST=99.0.0 hm update --yes; }
+address() { hd inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "hm-$1"; }
+new_works() {
+  check "$1: internet and names" hm enter new -- curl -fsS -m 10 --retry 2 -o /dev/null https://deb.debian.org/
+  same "$1: port of the new project" new web 127.0.0.1:8200/new.txt
+  check "$1: Docker in the new project" retry 90 hm enter new -- docker version
+  check "$1: internet in a container in it" hm enter new -- docker run --rm busybox wget -q -T 10 -O /dev/null http://deb.debian.org/
+}
+apart() {
+  local ip; ip="$(address new)"
+  check "$1: the second new project has internet" hm enter two -- curl -fsS -m 10 --retry 2 -o /dev/null https://deb.debian.org/
+  fails "$1: new projects cannot reach each other" hm enter two -- curl -fsS -m 3 "http://$ip:8300/"
+  fails "$1: an old project cannot reach a new one" docker exec hm-old curl -fsS -m 3 "http://$ip:8300/"
+  fails "$1: another machine cannot reach a new one directly" sudo ip netns exec lan curl -fsS -m 3 "http://$ip:8300/"
+  same "$1: although something listens there" new curl -fsS -m 3 "http://$ip:8300/new.txt"
+}
+agent() {   # something that has to go on
+  hd exec -d -u dev hm-new sh -c 'while :; do date +%s > /tmp/tick; sleep 1; done'
+  hd exec -d -u dev -w "$NEW" hm-new python3 -m http.server 8200 --bind 127.0.0.1
+  hd exec -d -u dev -w "$NEW" hm-new python3 -m http.server 8300
+}
+agent_lives() { check "$1: the new agent went on" bash -c "[ \$((\$(date +%s) - \$(docker -H unix:///run/hm-docker.sock exec hm-new cat /tmp/tick))) -lt 5 ]"; }
+new_side() {
+  local n=0 m=0 a b
+  hm tools update > "$t/log" 2>&1 || { tail -n 30 "$t/log"; echo "::warning::not every shared tool could be installed, see above"; }
+  mkdir -p "$NEW"; echo new > "$NEW/new.txt"
+  # Two at the same time must not get the same network.
+  hm init "$NEW" --yes --name new --ports 8200 --memory 3g > "$t/a" 2>&1 & a=$!
+  hm init "$HOME/ws/two" --yes --name two --no-docker > "$t/b" 2>&1 & b=$!
+  wait "$a" || n=$?; wait "$b" || m=$?
+  check "two new projects at once" bash -c "tail -n 25 '$t/a' '$t/b'; [ $n$m = 00 ]"
+  same "each has a bridge of its own" "hmbr0 hmbr1" bash -c "docker -H unix:///run/hm-docker.sock network inspect -f '{{index .Options \"com.docker.network.bridge.name\"}}' hm-new hm-two | sort | xargs"
+  agent
+}
+
+side() {
+  local variant="${1:-}" n
+  unset DOCKER_HOST
+  if [ "$variant" = ufw ]; then sudo ufw allow 22/tcp; sudo ufw --force enable; fi
+  old_side; new_package
+  note docker "$(docker version -f '{{.Server.Version}}'), kernel $(uname -r), $(iptables -V), $(df -h --output=avail / | tail -n 1 | xargs) free, ufw $(sudo ufw status 2>/dev/null | head -n 1)"
+  if [ "$variant" = boot ]; then side_boot; return; fi
+  watch_old; editor
+  first_answer > "$t/first" 2>/dev/null
+  sleep 10; machine > "$t/machine"; rules other > "$t/rules"; rules > "$t/rules-all"
+  untouched "at first"
+
+  phase install
+  check "hm update of $old_tag installs it" new_update
+  same "the new hm" 99.0.0 hm version
+  untouched "after the install"
+  phase without-setup
+  old_works "before hm setup"
+  same "hm acp says the same as with $old_tag, and nothing else" "$(cat "$t/first")" first_answer
+  refuses "a new project needs hm setup" "hm setup" hm init "$NEW" --yes
+  refuses "hm setup asks" "nothing was changed" hm setup
+  refuses "hm setup --check says what is missing" "not set up" hm setup --check
+  untouched "before hm setup"
+
+  phase setup
+  check "the service file is good" systemd-analyze verify /usr/lib/systemd/system/hm-docker.service
+  check "hm setup" hm setup --yes
+  untouched "after hm setup"
+  check "hm setup --check" hm setup --check
+  n="$(systemctl show hm-docker -p MainPID)"; rules > "$t/rules-new"
+  check "hm setup again changes nothing" hm setup --yes
+  same "and restarts nothing" "$n" systemctl show hm-docker -p MainPID
+  check "hm-fw twice gives the same rules" bash -c "sudo /usr/share/harness-manager/hm-fw up; sudo /usr/share/harness-manager/hm-fw check"
+  check "really" diff "$t/rules-new" <(rules)
+  sudo iptables -D DOCKER-USER -j HM-FORWARD
+  refuses "hm setup --check sees a missing rule" "nothing leads to the chain HM-FORWARD.*systemctl restart hm-docker" hm setup --check
+  sudo /usr/share/harness-manager/hm-fw up
+
+  phase init
+  refuses "one folder is not on both sides" "old setup.*" hm init "$OLD" --yes --name again
+  refuses "also not a folder in it" "old setup" hm init "$OLD/sub" --yes --name again
+  refuses "or its name" "old setup" hm init "$HOME/ws/again" --yes --name old
+  refuses "or its port" "belongs to old" hm init "$HOME/ws/again" --yes --name again --ports 8123
+  refuses "hm stop on an old project says what to do" "hm down old" hm stop old --yes
+  refuses "hm rm deletes nothing old" "deletes nothing" hm rm old --yes
+  new_side
+  untouched "after hm init"
+
+  phase use
+  new_works "in use"; apart "in use"; old_works "in use"
+  check "hm run new claude" bash -c "hm run --new new claude --version | grep '[0-9]'"
+  check "ACP in the new project" acp new claude
+  check "a DOCKER_HOST of yours does not matter" env DOCKER_HOST=tcp://127.0.0.1:1 hm enter new -- true
+  echo keep | hm enter new -- sh -c 'cat > ~/marker'
+  untouched "in use"
+
+  phase restart
+  sudo systemctl restart hm-docker; retry 60 hd version
+  agent_lives "after a restart"; new_works "after a restart"; apart "after a restart"
+  check "hm restart" hm restart new --yes; agent
+  untouched "after a restart"
+
+  phase service-down
+  sudo systemctl stop hm-docker
+  old_works "while hm's Docker is down"
+  check "hm ls still has the new ones" grep -E '^new +unknown' "$t/ls"
+  refuses "a new project says what to do" "systemctl restart hm-docker" hm enter new -- true
+  untouched "while hm's Docker is down"
+  sudo systemctl start hm-docker; retry 60 hd version; agent_lives "after that"
+
+  phase undo
+  refuses "going back to $old_tag needs hm setup --undo first" "hm setup --undo" env HM_DOWNLOAD_URL="file://$t/old" bash "$repo/install.sh"
+  refuses "also with apt alone" "hm setup --undo" sudo apt-get install -y --allow-downgrades "$t/old/harness-manager.deb"
+  same "and nothing was installed" 99.0.0 hm version
+  agent_lives "after that"
+  refuses "hm setup --undo asks" "nothing was changed" hm setup --undo
+  check "hm setup --undo" hm setup --undo --yes
+  check "every firewall rule is as before" diff "$t/rules-all" <(rules)
+  same "nothing of it runs" "" bash -c "{ ip -br link | grep hmbr; pgrep -a 'dockerd|containerd-shim|docker-proxy' | grep -E 'hm-docker|namespace hm'; } || true"
+  untouched "after hm setup --undo"
+  check "hm setup again" hm setup --yes
+  same "the new project is still there" keep hm enter new -- sh -c 'cat ~/marker'
+  agent; new_works "after hm setup again"
+
+  phase remove
+  check "apt remove" sudo apt-get remove -y -qq harness-manager
+  same "nothing of it runs without the package" "" bash -c "{ ip -br link | grep hmbr; systemctl is-active hm-docker | grep -x active; } || true"
+  untouched "after apt remove"
+  check "install again" sudo apt-get install -y -qq "$t/new/harness-manager.deb"
+  check "hm setup" hm setup --yes
+  same "the new project survived that" keep hm enter new -- sh -c 'cat ~/marker'
+  check "hm rm" hm rm new --yes; check "hm rm" hm rm two --yes
+  check "hm setup --undo" hm setup --undo --yes
+  check "back to $old_tag" env HM_DOWNLOAD_URL="file://$t/old" bash "$repo/install.sh"
+  same "it is $old_tag" "$old_tag" hm version
+  check "it works with the old project" hm enter old -- docker version
+  check "and leaves it running" hm up old
+  untouched "with $old_tag again"
+  check "every firewall rule is as in the beginning" diff "$t/rules-all" <(rules)
+
+  phase end; sleep 5
+  cp "$OLD"/*.probe "$t/w/"
+  py summary "$t/w" > "$t/summary"; n=$?; cat "$t/summary"
+  check "nothing of the old side failed at any moment" bash -c "tail -n 1 '$t/summary'; exit $n"
+  check "all of it was watched" bash -c "head -n 1 '$t/summary'; [ \$(head -n 1 '$t/summary' | wc -w) = 10 ]"
+  exec 9>&-; sudo pkill -f side-by-side.py
+}
+
+side_boot() {   # what also interrupts the old side: Docker's own restarts and updates, and a start of the machine
+  local n i
+  old_back() {   # with its restart policy, or as 0.2 needs it
+    for i in $(seq 40); do docker exec hm-old docker version >/dev/null 2>&1 && return; sleep 1; done
+    echo "it needs hm down and hm up"; hm down old && hm up old && retry 60 docker exec hm-old docker version
+  }
+  check "install" sudo apt-get install -y -qq "$t/new/harness-manager.deb"
+  check "hm setup" hm setup --yes
+  new_side; new_works "at first"
+
+  echo "== the machine's Docker restarts"
+  sudo systemctl restart docker
+  agent_lives "machine's Docker restarted"; new_works "machine's Docker restarted"
+  check "the old project is back" old_back; apart "machine's Docker restarted"
+
+  # Everything has ended, no rules, no bridges, nothing in /run, and nobody has turned forwarding on.
+  as_after_a_boot() {
+    sudo systemctl stop docker.socket docker hm-docker
+    sudo pkill -KILL -f containerd-shim; sudo systemctl kill -s KILL 'docker-*.scope'; sudo pkill -KILL docker-proxy; sleep 2; sudo systemctl stop containerd 'docker-*.scope'
+    sudo sh -c 'mount | grep -E "^(overlay|nsfs|shm) .*(docker|containerd)" | cut -d" " -f3 | xargs -r umount -l; rm -rf /run/hm-docker /run/hm-docker.* /run/docker /run/docker.* /run/containerd/*'
+    ip -br link | grep -oE '^(hmbr[0-9]+|docker0|br-[0-9a-f]+)' | while read -r n; do sudo ip link del "$n"; done
+    for n in filter nat raw mangle; do sudo iptables -t $n -F; sudo iptables -t $n -X; done; sudo iptables -P FORWARD ACCEPT; sudo sysctl -qw net.ipv4.ip_forward=0
+    sudo systemctl reset-failed
+  }
+  for order in "hm-docker docker" "docker hm-docker"; do
+    echo "== a start of the machine: $order"
+    as_after_a_boot
+    for n in $order; do sudo systemctl start "$n"; done
+    check "$order: the new project is back by itself" retry 60 hd exec hm-new true
+    agent; new_works "$order"
+    check "$order: the old project is back" old_back
+    check "$order: the old project has internet" docker exec hm-old curl -fsS -m 10 --retry 2 -o /dev/null https://deb.debian.org/
+    apart "$order"; check "$order: hm setup --check" hm setup --check
+  done
+
+  echo "== Docker's packages are updated"
+  curl -fsSL https://get.docker.com | sudo sh > "$t/log" 2>&1 || tail -n 5 "$t/log"
+  note "after the update" "the machine's Docker $(docker version -f '{{.Server.Version}}'), hm's $(hd version -f '{{.Server.Version}}')"
+  agent_lives "update"; new_works "update"
+  check "the old project is back" old_back
+  sudo systemctl restart hm-docker; retry 60 hd version
+  agent_lives "hm's Docker restarted"; new_works "hm's Docker restarted"; apart "hm's Docker restarted"
+  check "hm setup --check" hm setup --check
+}

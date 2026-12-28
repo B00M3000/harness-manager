@@ -5,18 +5,15 @@ for the current state.
 
 ## Verified
 
-**The design, by an experiment in CI** (`spike/spike.sh`, on Ubuntu 24.04 with Docker 28.0.4 and
-Ubuntu 26.04 with Docker 29.4.2). It did not use `hm` itself:
+**The design, by two experiments in CI** (Ubuntu 24.04 with Docker 28 and Ubuntu 26.04 with Docker 29). They did
+not use `hm` itself:
 
 - Docker inside a container that is not privileged, under `userns-remap`: build, Compose with a
   health check, services on `localhost`, nested memory limits
 - `sudo apt install`; files by `dev` belong to the owner on the VM; a setuid file by root does not
   belong to root there
 - Agents and the Docker inside keep running when Docker on the VM restarts
-- Docker, services and installed packages are back after the project restarts
-
-Its test of an escape from a privileged nested container proved nothing, because that container
-never started. `packaging/it.sh security` replaces it.
+- Two Docker daemons beside each other, with the firewall rules of only one
 
 **0.3.0 itself: nothing on real Docker yet.** `docs/development.md` lists what the CI jobs cover.
 Move an item here once its job has passed.

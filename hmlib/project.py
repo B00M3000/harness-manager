@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import replace
 
-from . import config, docker, plan
+from . import config, disk, docker, plan
 from .errors import HmError
 
 APPARMOR_PROFILE = "/etc/apparmor.d/harness-manager"
@@ -67,12 +67,18 @@ def confirm(lines, yes):
 @contextmanager
 def lock(p):
     """One hm at a time may make, start, stop or remove a project."""
+    with _lock_file(p.name, p.name):
+        yield
+
+
+@contextmanager
+def _lock_file(file, what):
     folder = config.private_dir(config.paths().data_dir / "locks")
-    with open(folder / f"{p.name}.lock", "a") as f:
+    with open(folder / f"{file}.lock", "a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            say(f"Waiting for another hm that is working on {p.name}")
+            say(f"Waiting for another hm that is working on {what}")
             fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -84,6 +90,10 @@ def _unfinished(p):
 
 def _running(found):
     return bool(found and found["State"]["Running"])
+
+
+def is_running(p):
+    return _running(docker.inspect(p.container))
 
 
 # --- making and starting
@@ -117,7 +127,7 @@ def _ensure(p):
         try:
             docker.run(["start", p.container], quiet=True)
         except HmError as e:
-            raise HmError(f"{e}\nIf that cannot be solved, run: docker rm {p.container}, then hm start {p.name}. "
+            raise HmError(f"{e}\nIf that cannot be solved, run: docker -H unix://{docker.SOCKET} rm {p.container}, then hm start {p.name}. "
                           "That makes the container again and keeps the code, home folder, logins and Docker's data.") from None
     if _unfinished(p).exists():
         _set_up(p)
@@ -145,6 +155,7 @@ def _make(p):
     if not docker.remapped(info):
         raise HmError("Docker does not separate root in a container from root on this machine yet, "
                       "so hm does not start projects. Run: hm setup")
+    disk.check()
     from . import tools
     tools.ensure_tools()
     host = this_host(info)
@@ -158,7 +169,7 @@ def _make(p):
             "project, also in an isolated one, can change them, and they run in every project. Only use this to develop hm.")
     say(f"Making the container for {p.name} from {p.image}")
     if docker.inspect(p.network, "network") is None:
-        docker.run(plan.network_args(p), quiet=True)
+        _make_network(p)
     for args in plan.volume_args(p):            # does nothing for volumes that exist
         docker.run(args, quiet=True)
     _unfinished(p).touch()
@@ -167,6 +178,13 @@ def _make(p):
     if around:
         say(f"Note: {p.name} is inside the folder of the project {around}. So it does not start by itself when this machine starts, only with hm.")
     docker.run(plan.create_args(p, host, restart=not around))   # not quiet: shows the download of the image
+
+
+def _make_network(p):
+    with _lock_file(".network", "the network"):   # two projects at the same time must not take one name; no project starts with a dot
+        there = docker.run(["network", "ls", "-q"], quiet=True).split()
+        taken = docker.run(["network", "inspect", "-f", f'{{{{index .Options "{plan.BRIDGE}"}}}}', *there], quiet=True).split() if there else []
+        docker.run(plan.network_args(p, plan.free_bridge(taken)), quiet=True)
 
 
 def _around(p):

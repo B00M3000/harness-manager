@@ -2,9 +2,11 @@
 import inspect
 import itertools
 import unittest
+from pathlib import Path
 
 from hmlib import plan
 from hmlib.config import Project
+from hmlib.errors import HmError
 
 HOST = plan.Host(guest_dir="/usr/lib/harness-manager/guest", accounts_dir="/home/me/.local/share/harness-manager/accounts",
                  apparmor=True, seccomp_path="/usr/lib/harness-manager/guest/seccomp.json")
@@ -139,9 +141,19 @@ class Create(unittest.TestCase):
         self.assertEqual(values(plan.create_args(NORMAL, HOST), "--label"), ["hm.project=app", "hm.role=project", "hm.schema=1", "hm.isolated=0"])
         self.assertIn("hm.isolated=1", plan.create_args(ISOLATED, HOST))
         self.assertEqual(values(plan.relay_args(NORMAL, 80, "/g"), "--label"), ["hm.project=app", "hm.role=port"])
-        self.assertEqual(plan.network_args(NORMAL), ["network", "create", "--label", "hm.project=app", "hm-app"])
+        self.assertEqual(plan.network_args(NORMAL, "hmbr3"),
+                         ["network", "create", "-o", "com.docker.network.bridge.name=hmbr3", "--label", "hm.project=app", "hm-app"])
         self.assertEqual(plan.volume_args(NORMAL), [["volume", "create", "--label", "hm.project=app", v] for v in ("hm-app-home", "hm-app-docker")])
         self.assertEqual([a[-1] for a in plan.volume_args(ISOLATED)], ["hm-iso-home", "hm-iso-docker", "hm-iso-code", "hm-iso-accounts"])
+
+    def test_bridges(self):
+        self.assertEqual(plan.free_bridge([]), "hmbr0")
+        self.assertEqual(plan.free_bridge(["hmbr0", "hmbr2", "hmbr255", "docker0"]), "hmbr1")
+        full = [f"hmbr{n}" for n in range(128)]
+        self.assertEqual(plan.free_bridge(full[:-1]), "hmbr127")
+        with self.assertRaisesRegex(HmError, "128 projects"):
+            plan.free_bridge(full)
+        self.assertIn(f"-lt {plan.BRIDGES} ]", (Path(__file__).resolve().parent.parent / "packaging/hm-fw").read_text())   # a rule for each
 
     def test_every_named_volume_is_created_first(self):
         # A volume that Docker makes by itself would have no label, and hm rm would miss it.

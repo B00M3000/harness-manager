@@ -31,8 +31,8 @@ these scripts, which run in all projects. `hm` warns about that when it makes a 
 
 ## Tests on real Docker
 
-`packaging/it.sh` installs the built package and uses it like a person would. It changes Docker's
-settings and makes and removes projects, so it only runs on CI, or with `HM_THROWAWAY=1` on a
+`packaging/it.sh` installs the built package and uses it like a person would. It adds `hm`'s Docker
+service and makes and removes projects, so it only runs on CI, or with `HM_THROWAWAY=1` on a
 machine you can throw away:
 
 ```bash
@@ -48,7 +48,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
 | `security` | How containers are made; root in a project against the VM, also from privileged nested containers that are shown to have started; one project against another; no project without user namespaces |
-| `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
+| `side [ufw\|boot]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders |
 
 Every check is recorded, none stops the others, and one failure fails the run. When you add one:
 
@@ -58,7 +58,7 @@ Every check is recorded, none stops the others, and one failure fails the run. W
 
 `packaging/install-test.sh` runs as root in a clean container with the repo at `/repo`. It has no
 Docker daemon, so it covers the installer, the package, what `hm setup` installs, the `docker`
-group in an old session, and `hm update` with made-up releases. Both scripts give the package a
+group in an old session, `hm update` with made-up releases, and that 0.2 is refused while `hm-docker` is on. Both scripts give the package a
 high version number where they need one, so they also work before the number is raised.
 
 ## CI
@@ -71,14 +71,13 @@ read-only except in `release`.
 | `unit` | The local checks; says whether `VERSION` is new; builds the `.deb` that the other jobs test and `release` publishes |
 | `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
 | `bases` | Every base image, two per job |
-| `upgrade` | From 0.1.0, 0.2.1 and the newest 0.2, each with the steps that a user of it takes |
+| `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04, each also with `boot`, and with `ufw` on 24.04 |
 | `install` | `install-test.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13 |
 | `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.
 
-`upgrade` in `it.sh` knows only versions before 0.3. After 0.3.0 is released, add a way that starts
-from it: nothing has to be moved then, so the same containers must still be running.
+After 0.3.0 is released, add a section that upgrades from it: the same containers must still be running.
 
 ## Release
 
@@ -150,10 +149,13 @@ and keep the added calls few.
 
 ## Gotchas
 
-- **systemd refuses to start Docker** after three starts within a minute. Run
-  `systemctl reset-failed docker.service` before every restart, in code and in tests.
-- **Remapping hides everything.** After `hm setup` or the move from 0.2, `docker ps -a` and `docker volume ls` show only
-  what was made since. The old data is in `/var/lib/docker` itself, the new in a subfolder there.
+- **systemd refuses to start `hm-docker`** after three starts within a minute. Run
+  `systemctl reset-failed hm-docker` before every restart, in code and in tests.
+- **There are two Dockers.** `docker ps` shows the machine's, with the old projects. `hm`'s own is
+  `docker -H unix:///run/hm-docker.sock ps`. `it.sh` sets `DOCKER_HOST` for its own commands; `hm` ignores that variable.
+- **The package needs the tag `v0.2.2`.** In a shallow clone, run `git fetch --tags` before `build-deb.sh`.
+- **`iptables -F`, or `ufw` and `netfilter-persistent` when they load rules,** can remove the lines that lead to `HM-FORWARD`. New
+  projects then have no internet. `hm setup --check` sees it, and `systemctl restart hm-docker` repairs it.
 - **A server in the tests** that keeps its files in a host folder needs `--userns=host` to find them
   under the same user after the remap. Never use that for a project. Only the container that fills
   `hm-tools` has it too, so that no project owns those files.

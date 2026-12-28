@@ -58,7 +58,7 @@ start_docker() {
     export container=docker PATH="$dir/bin:$PATH"              # "container" is for its AppArmor check
     # Its own range: with Docker's usual one, 172.17.0.1 would be this Docker and not the machine's, and
     # the project could not reach a server there.
-    exec dockerd --host="unix://$run/docker.sock" --group docker --default-address-pool base=10.213.0.0/16,size=24
+    exec dockerd --host="unix://$run/docker.sock" --group docker --default-address-pool base=10.212.0.0/16,size=24
   ) &
   dockerd=$!
 }

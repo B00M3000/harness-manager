@@ -19,8 +19,9 @@ changing how containers, logins or Docker work.
 | `hmlib/docker.py`, `errors.py` | The only module that runs `docker`; `HmError`, a message for the user |
 | `hmlib/plan.py` | Pure functions that build Docker arguments. The security rules are here |
 | `hmlib/project.py` | Create, start, stop, remove, ports, memory |
-| `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup` |
-| `hmlib/update.py`, `migrations.py`, `move.py` | `hm update`; the steps that bring older data along; the step from 0.2 |
+| `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup`, with `--check` and `--undo` |
+| `hmlib/old.py` | Projects of hm 0.2: finds them, and hands their commands to the scripts of 0.2 |
+| `hmlib/update.py`, `disk.py` | `hm update`; checks for free disk space |
 | `hmlib/gitcmd.py`, `ask.py` | `hm auth`, and the Git questions that `hm init` shares with it; questions on the terminal |
 | `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
 | `hmlib/tools.py`, `window.py` | The shared tools volume; `hm window` |
@@ -36,8 +37,11 @@ changing how containers, logins or Docker work.
 | `tests/` | Unit tests with a fake Docker (`tests/fake.py`) |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` |
 | `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
+| `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
+| `packaging/hm-fw` | Its firewall rules |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
 | `packaging/it.sh` | Tests on real Docker, in sections |
+| `packaging/side-by-side.sh`, `side-by-side.py` | Its section `side`: a real 0.2 project does not notice 0.3; the probes for that |
 | `packaging/install-test.sh` | Tests `install.sh` and `hm update` inside a clean container |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
@@ -45,14 +49,20 @@ changing how containers, logins or Docker work.
 | `packaging/publish.sh` | Only for CI: publishes the tested `.deb` and makes the tag |
 | `packaging/release-test.sh` | Tests both with a stand-in for GitHub; needs only git |
 | `.github/workflows/package.yml` | CI and release publishing |
-| `docs/migrating.md` | The guide for moving from an older version; `hm help migrate` prints it |
+| `docs/migrating.md` | The guide for people who come from 0.2; `hm help migrate` prints it |
 
 On a user's machine: settings are in `~/.config/harness-manager/projects/NAME.json`,
 accounts and saved Git logins in `~/.local/share/harness-manager`. Containers are
 `hm-NAME` and `hm-NAME-port-PORT`; volumes are `hm-NAME-home`, `hm-NAME-docker`, and
-`hm-NAME-code` and `hm-NAME-accounts` for isolated projects. `hm-tools` is shared.
+`hm-NAME-code` and `hm-NAME-accounts` for isolated projects. `hm-tools` is shared. All of these are in
+`hm`'s own Docker, `/run/hm-docker.sock`, with its settings in `/etc/hm`. Projects of 0.2 are in the machine's
+Docker, with settings in `~/.config/harness-manager/NAME.env`.
 
 ## Rules for changes
+
+**The first rule: nothing may stop, restart, change or hide projects of hm 0.2, their containers, volumes,
+networks and `.env` files, or the machine's own Docker.** Reach that Docker only through `docker.old_try`, and
+only to look. `packaging/it.sh side` tests this.
 
 Security, do not weaken these without the maintainer's agreement:
 
@@ -90,9 +100,8 @@ logins working:
 - Settings files have `"schema": 1`. Keep unknown keys when saving.
 - Keep commands, options, names of volumes and containers, and file locations. New ones may
   be added. A change that breaks one is a breaking release.
-- When stored data has to change, raise the layout number: add a step to
-  `hmlib/migrations.py` and a section to `docs/migrating.md`. A step backs up first, checks its
-  result, can run again after a crash, and deletes nothing. Never edit a step that was released.
+- A change of stored data backs up first, checks its result, can run again after a crash, and deletes nothing.
+  Describe it in `docs/migrating.md`.
 - An older `hm` runs `hm update --plan OLD` from the unpacked new package, and `--finish OLD`
   after the install. Keep both, `/usr/share/harness-manager/hm`, the release files
   `harness-manager.deb` and `SHA256SUMS`, and `## X.Y.Z` headings in `CHANGELOG.md`.
@@ -135,7 +144,7 @@ packaging/release-test.sh
 packaging/build-deb.sh     # needs dpkg-deb
 ```
 
-The tests on real Docker change Docker's settings, so only run them on a throwaway machine,
+The tests on real Docker add a Docker service and firewall rules, so only run them on a throwaway machine,
 or let CI do it:
 
 ```bash

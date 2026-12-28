@@ -5,7 +5,7 @@ name: package
 # commit that still has them there starts the old release job.
 on:
   push:
-    branches: [main, redesign]   # redesign: until 0.3.0 is on main
+    branches: [main, redesign, side-by-side]   # the last two: until 0.3.0 is on main
   pull_request:
 
 permissions:
@@ -17,11 +17,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      releases: ${{ steps.releases.outputs.list }}
       new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }   # for the tags
+        with: { fetch-depth: 0 }   # for the tags: the package contains the scripts of hm 0.2
       - name: Unit tests
         run: |
           command -v tmux >/dev/null || sudo apt-get install -y -qq tmux >/dev/null   # some tests need it
@@ -41,17 +40,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: packaging/build-deb.sh
+      - name: The scripts of hm 0.2 in the package are the released ones
+        run: |
+          curl -fsSL --retry 5 -o /tmp/old.deb https://github.com/B00M3000/harness-manager/releases/download/v0.2.2/harness-manager.deb
+          dpkg-deb -x /tmp/old.deb /tmp/old; dpkg-deb -x dist/latest/harness-manager.deb /tmp/new
+          diff -r /tmp/old/usr/share/harness-manager /tmp/new/usr/share/harness-manager/v02
       - uses: actions/upload-artifact@v7
         with:
           name: deb
           path: dist
           if-no-files-found: error
           overwrite: true   # when the whole run is started again
-      - name: Choose the old versions to upgrade from
-        id: releases
-        run: |   # the first one, the last one without hm update, and the newest 0.2
-          newest="$(git tag --list 'v0.2.*' --sort=-v:refname | sed -n '1s/^v//p')"
-          echo "list=$(printf '%s\n' 0.1.0 0.2.1 "$newest" | sort -uV | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
 
   test:
     needs: unit
@@ -88,19 +87,23 @@ jobs:
         with: { name: deb, path: dist }
       - run: packaging/it.sh bases ${{ matrix.bases }}
 
-  # Projects and logins made with an old release keep working.
-  upgrade:
+  # The first rule: projects of hm 0.2 on the same machine do not notice hm 0.3.
+  side-by-side:
     needs: unit
     strategy:
       fail-fast: false
       matrix:
-        from: ${{ fromJSON(needs.unit.outputs.releases) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+        os: [ubuntu-24.04, ubuntu-26.04]
+        variant: ["", boot]
+        include:
+          - { os: ubuntu-24.04, variant: ufw }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }   # 0.1.0 has no package, so it is built from its tag
-      - run: packaging/it.sh upgrade ${{ matrix.from }}
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh side ${{ matrix.variant }}
 
   install:
     needs: unit
@@ -119,7 +122,7 @@ jobs:
   # Only for a new number on main, and only if every job above passed. "security" is one of the
   # sections of "test". It checks for main itself, because of the list at the top.
   release:
-    needs: [unit, test, bases, upgrade, install]
+    needs: [unit, test, bases, side-by-side, install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04

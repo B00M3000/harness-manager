@@ -26,7 +26,7 @@ RESERVED = ("tools", "remap", "update")
 PORTD = 19999   # guest/portd.py listens here in every project
 # Folders of the machine itself. In them, or in one around them, are sockets of your other programs and of
 # Docker, and an agent that can use one of those is outside its project.
-SYSTEM = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/boot", "/var/lib/docker", "/var/lib/containerd")
+SYSTEM = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/boot", "/var/lib/docker", "/var/lib/hm-docker", "/var/lib/containerd")
 SHARED = ("/tmp", "/var/tmp", "/dev/shm")   # a folder in one of these is fine
 
 
@@ -181,7 +181,10 @@ def check_folder(value):
 
 def check_apart(folder):
     """No project in the folder of another one. An agent in the outer one could put a link where the inner
-    folder is, to a folder of yours, and Docker would give that to the inner project."""
+    folder is, to a folder of yours, and Docker would give that to the inner project. And no project in a
+    folder that hm 0.2 works in."""
+    from . import old
+    old.check_folder(folder)
     for p in all_projects():
         if not p.isolated and p.dir != folder and (inside(folder, p.dir) or inside(p.dir, folder)):
             where = f"inside the project {p.name} ({p.dir})" if inside(folder, p.dir) else f"around the project {p.name} ({p.dir})"
@@ -306,5 +309,5 @@ def find_here(cwd):
 
 
 def old_settings():
-    """Settings files of hm 0.2 that were not moved yet. hm update moves them."""
+    """Settings files of hm 0.2. They stay where they are, see old.py."""
     return sorted(paths().config_dir.glob("*.env"))

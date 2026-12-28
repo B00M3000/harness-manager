@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from hmlib import cli, config, docker, gitauth, migrations, project
+from hmlib import cli, config, docker, gitauth, project
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest, Replaced
@@ -260,25 +260,11 @@ class Others(CliTest):
             self.hm("ls")
             self.becomes("run", "app", "claude")
 
-    def test_doctor(self):
-        self.docker.volumes["hm-tools"] = {}
-        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", return_value=True):
-            self.hm("doctor")
-            self.assertNotIn("PROBLEM", self.out.getvalue())
-            self.docker.info["SecurityOptions"].remove("name=userns")
+    def test_doctor_is_hm_setup_check(self):
+        with mock.patch("hmlib.setup.check", return_value=1) as check:
             self.hm("doctor", code=1)
-        self.assertRegex(self.out.getvalue(), "PROBLEM .*userns-remap.*hm setup")
-
-    def test_doctor_after_a_move(self):
-        """Nothing is wrong when projects have no container yet, but settings that hm does not use are."""
-        self.docker.containers.clear()
-        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", return_value=True):
-            self.hm("doctor")
-            for text in ("note     shared tools", "note     project app has no container yet: hm start app"):
-                self.assertIn(text, self.out.getvalue())
-            with mock.patch.object(migrations, "strays", return_value=["x"]), mock.patch.object(migrations, "stray_names", return_value="late"):
-                self.hm("doctor", code=1)
-        self.assertRegex(self.out.getvalue(), "PROBLEM .*not used: late.*hm update")
+            self.hm("setup", "--check", code=1)
+        self.assertEqual(check.call_count, 2)
 
     def test_root_is_refused(self):
         with mock.patch.object(os, "getuid", return_value=0):
@@ -309,20 +295,8 @@ class Others(CliTest):
         self.assertIn("usage: hm", done.stderr)
 
 
-class FromOldVersion(CliTest):
-    def test_projects_that_were_not_moved(self):
-        for p in (self.p, self.iso):
-            config.delete(p.name)
-        old = config.private_dir(config.paths().config_dir) / "x.env"
-        old.write_text("PROJECT_DIR=/x\n")
-        for argv in (["ls"], ["init", "--yes"], ["run", "x", "claude"], ["acp", "x", "claude"], ["up", "x"], ["stop", "x", "--yes"]):
-            self.assertIn("hm update", self.hm(*argv, code=1))
-            self.assertEqual(self.out.getvalue(), "")
-        for command in ("setup", "update"):
-            getattr(self.stub(command), command).return_value = 0
-            self.hm(command)
-        self.hm("version")
-        self.assertTrue(old.exists())
+class OldCommands(CliTest):
+    """up, down and the others from 0.2 also work for new projects. For old projects see test_old.py."""
 
     def test_up(self):
         project.stop(self.p)

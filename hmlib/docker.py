@@ -1,4 +1,8 @@
-"""The only module that runs the docker command. Tests replace `runner` and `execvp`."""
+"""The only module that runs the docker command. Tests replace `runner` and `execvp`.
+
+hm has a Docker service of its own, hm-docker. Everything here talks to that one, whatever DOCKER_HOST
+says. Only old_try() asks the machine's own Docker, where the projects of hm 0.2 are: hm looks there,
+and never changes anything."""
 import grp
 import json
 import os
@@ -9,14 +13,16 @@ import sys
 
 from .errors import HmError
 
+SOCKET = "/run/hm-docker.sock"
+HM = ("docker", "-H", f"unix://{SOCKET}")   # -H wins over DOCKER_HOST and DOCKER_CONTEXT
 DEVNULL = subprocess.DEVNULL
 runner = subprocess.run
 execvp = os.execvp
 
 
-def _call(args, **kw):
+def _call(args, command=HM, **kw):
     try:
-        return runner(["docker", *args], **kw)
+        return runner([*command, *args], **kw)
     except FileNotFoundError:
         raise HmError("Docker is not installed. Run: hm setup") from None
 
@@ -38,11 +44,16 @@ def run(args, input=None, check=True, quiet=False):
     return _text(done.stdout)
 
 
-def try_run(args):
+def try_run(args, command=HM):
     """(exit code, output). The output includes docker's messages when it failed."""
-    done = _call(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    done = _call(args, command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out = _text(done.stdout)
     return done.returncode, out if done.returncode == 0 else out + _text(done.stderr)
+
+
+def old_try(args):
+    """try_run for the machine's own Docker, reached the way that 0.2 does it. Only to look."""
+    return try_run(args, ("docker",))
 
 
 def call(args, stdin=None, stdout=None):
@@ -55,7 +66,7 @@ def replace(args):
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        execvp("docker", ["docker", *args])
+        execvp("docker", [*HM, *args])
     except FileNotFoundError:
         raise HmError("Docker is not installed. Run: hm setup") from None
 
@@ -76,8 +87,8 @@ def info():
     code, out = try_run(["info", "--format", "{{json .}}"])
     data = json.loads(out) if code == 0 and out.strip() else {}
     if not data or data.get("ServerErrors"):
-        raise HmError("Cannot reach Docker. Run hm setup. If that does not help, check that the Docker "
-                      "service is running, or log out and back in.")
+        raise HmError("Cannot reach hm's own Docker service. If you did not set it up yet, or took it back, run: hm setup\n"
+                      "To start it again: sudo systemctl restart hm-docker. To see what is wrong: hm setup --check")
     return data
 
 

@@ -1,10 +1,10 @@
 """hm update: the one way to a newer hm.
 
-Only the new version knows what it changes in the data of an older one. So hm unpacks it and runs its
-`hm update --plan OLD` before the install, which changes nothing and fails when something is in the way.
-After the install it runs `hm update --finish OLD`. Version 0.2.2 does the same, so every later version
-must keep both, and also: the names of the release files, /usr/share/harness-manager/hm in the package,
-and "## X.Y.Z" headings in CHANGELOG.md."""
+Only the new version knows what it needs. So hm unpacks it and runs its `hm update --plan OLD` before
+the install, which changes nothing and fails when something is in the way. After the install it runs
+`hm update --finish OLD`. Neither of them touches a project: those of hm 0.2 go on in the old setup.
+Version 0.2.2 calls both, so every later version must keep them, and also: the names of the release
+files, /usr/share/harness-manager/hm in the package, and "## X.Y.Z" headings in CHANGELOG.md."""
 import argparse
 import contextlib
 import fcntl
@@ -17,7 +17,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from . import config, migrations, project   # all of them now: the install replaces these files
+from . import config, old, project, setup   # all of them now: the install replaces these files
 from .errors import HmError
 from .project import clean
 
@@ -149,19 +149,19 @@ def _run(args, **kw):
 
 # --- the steps around it
 
-def ask_new(deb, folder, have, stop_running):
-    """Lets the new version say what it would do. Raises when something is in the way."""
+def ask_new(deb, folder, have):
+    """Lets the new version say what it brings. Raises when something is in the way."""
     if _run(["dpkg-deb", "-x", str(deb), str(folder / "new")]).returncode != 0:
         raise HmError("The download cannot be unpacked. Nothing was changed.")
     hm = folder / "new" / PACKAGE.relative_to("/") / "hm"
     try:
-        code = runner([str(hm), "update", "--plan", have, *(["--stop-running"] if stop_running else [])], stdin=subprocess.DEVNULL).returncode
+        code = runner([str(hm), "update", "--plan", have], stdin=subprocess.DEVNULL).returncode
     except OSError:
         code = 127
     if code in (126, 127):   # it needs something that only the install brings
         show("(The new version cannot look at your projects before it is installed. It does so right after, and asks first.)")
     elif code != 0:
-        raise HmError("The new version cannot take over your projects yet, see above. Nothing was changed.")
+        raise HmError("The new version cannot be installed yet, see above. Nothing was changed.")
 
 
 def install(deb, new):
@@ -190,104 +190,36 @@ def upgrade(have, new, args):
         folder = Path(temp)
         folder.chmod(0o755)   # apt reads the file as its own user
         deb = download(new, folder)
-        ask_new(deb, folder, have, args.stop_running)
-        if args.dry_run:
-            show("Nothing was changed. To go on: hm update")
-            return
+        ask_new(deb, folder, have)
         project.confirm(["", f"Install hm {new}?"], args.yes)
         install(deb, new)
     hm = str(ROOT / "hm")
     try:
-        execv(hm, [hm, "update", "--finish", have, *(["--yes"] if args.yes else []), *(["--stop-running"] if args.stop_running else [])])
+        execv(hm, [hm, "update", "--finish", have, *(["--yes"] if args.yes else [])])
     except OSError as e:
         raise HmError(f"hm {new} is installed but did not start ({e.strerror}). Run: hm update") from None
 
 
-def plan(args):
-    """For --plan and --dry-run. The exit code is 1 when something is in the way."""
-    steps = migrations.pending()
-    if not steps:
-        show(f"Your projects, code and logins need no changes for hm {migrations.version()}.", *_stray_note())
-        return 0
-    show(*migrations.plan_lines(steps))
-    problems = migrations.problems(steps[0], args.stop_running)
-    show(*(f"In the way: {p}" for p in problems))
-    return 1 if problems else 0
+def version():
+    return (ROOT / "VERSION").read_text().strip()
 
 
-def _reinstall(version):
-    return f"curl -fsSL {INSTALL} | HM_INSTALL_VERSION={version} bash"
+def next_steps():
+    """What an update means for the projects. Nothing in them changes, so there is nothing to ask."""
+    waiting = old.names()
+    if not waiting:
+        return [f"Your projects, code and logins need no changes for hm {version()}."]
+    lines = [f"Your projects of hm 0.2 go on as before, with the same commands: {', '.join(waiting)}."]
+    if not os.path.islink(setup.ENABLED):
+        lines.append("hm 0.3 keeps new projects in a Docker service of its own, beside them. To try it: hm setup. The guide: hm help migrate")
+    return lines
 
 
-def _way_back(step):
-    """For someone who has the new hm but cannot, or does not want to, move yet."""
-    if (migrations.read_state() or {}).get("pending"):
-        return ["To go back: hm update --undo"]
-    old = migrations.old_version(step)
-    return [f"hm {old} still works with your projects as they are. To use it until then:", f"  {_reinstall(old)}",
-            "Read first: hm help migrate"]
-
-
-def _stray_note():
-    names = migrations.stray_names()
-    return [f"There are settings of hm 0.2 that hm does not use: {names}. To carry them over: hm update"] if names else []
-
-
-def finish(args):
-    """Runs the steps that the data still needs."""
-    steps = migrations.pending()
-    if not steps:
-        migrations.note_version()
-        show(f"Your projects, code and logins need no changes for hm {migrations.version()}.")
-        if migrations.layout() is None:
-            show("Next: hm setup")
-        if migrations.strays():
-            carry_strays(args)
-        return
-    if plan(args) != 0:
-        raise HmError("\n".join(["Nothing was changed. When this is solved, run: hm update", *_way_back(steps[0])]))
-    # Known when an older hm update started this one. The way back then names that version.
-    old = args.finish or ""
-    try:
-        project.confirm(["Do this now?"], args.yes)
-    except HmError as e:
-        raise HmError("\n".join([f"{e} Your projects wait, and nothing is lost. When you are ready: hm update", *_way_back(steps[0])])) from None
-    migrations.run_steps(steps, args.stop_running, old)
-    show("", "Done. Start each project with: hm start PROJECT. The first time takes a few minutes.",
-         "Then see them with: hm ls. Check this machine with: hm doctor",
-         "Your old data is still there. To go back: hm update --undo")
-
-
-def carry_strays(args):
-    show("", f"There are settings of hm 0.2 that hm does not use: {migrations.stray_names()}", "")
-    lines, busy = migrations.stray_plan()
-    show(*lines)
-    if busy and not args.stop_running:
-        raise HmError(f"Still running: {', '.join(busy)}. Finish there first, or add --stop-running. Nothing was changed.")
-    try:
-        project.confirm(["", "Carry them over now?"], args.yes)
-    except HmError as e:   # hm itself is up to date, so this is no failure
-        show(f"{e} hm goes on without them. To carry them over later: hm update")
-        return
-    migrations.carry_strays()
-
-
-def undo(args):
-    step, backup = migrations.last_step()
-    if step is None:
-        waiting = migrations.pending()
-        if waiting:
-            raise HmError("\n".join(["There is nothing to take back: your projects were not moved yet.", *_way_back(waiting[0])]))
-        raise HmError("There is nothing to take back.")
-    problems = migrations.undo_problems(step, backup, args.stop_running)
-    if problems:
-        raise HmError("\n".join([*problems, "Nothing was changed."]))
-    old = migrations.old_version(step)
-    project.confirm([f"This takes back: {step.title}", *step.undo_plan(migrations.Context(migrations.backups() / backup))], args.yes)
-    migrations.undo_step(step, backup)
-    show(f"Taken back. Your data is as hm {old} left it, and this hm does not work with that.",
-         f"To use hm {old} again: {_reinstall(old)}",
-         "To go forward again: hm update")
+def move_project(name):
+    """hm update PROJECT, and --undo PROJECT"""
+    if not (old.is_old(name) or config.exists(name)):
+        raise HmError(f"No project called '{name}'. See: hm ls")
+    raise HmError(f"This version of hm cannot move projects between the old and the new setup yet. {name} stays where it is. Nothing was changed.")
 
 
 @contextlib.contextmanager
@@ -304,56 +236,37 @@ def lock():
 # --- hm update
 
 def parser():
-    ap = argparse.ArgumentParser(prog="hm update", description="Installs the newest hm and brings your projects and logins along. It shows what is new and "
-                                 "what changes, and asks first. Use it for every upgrade. The coding tools are updated with: hm tools update",
-                                 epilog="The guide for every version: hm help migrate")
+    ap = argparse.ArgumentParser(prog="hm update", description="Installs the newest hm. It shows what is new and asks first. No project restarts. "
+                                 "The coding tools are updated with: hm tools update",
+                                 epilog="Moving from hm 0.2: hm help migrate")
+    ap.add_argument("project", nargs="?", help=argparse.SUPPRESS)
     what = ap.add_mutually_exclusive_group()
     what.add_argument("--check", action="store_true", help="only look for a new version")
-    what.add_argument("--dry-run", action="store_true", help="show everything that would happen, and change nothing")
-    what.add_argument("--undo", action="store_true", help="take back the last change to your data, where that is possible")
+    what.add_argument("--undo", metavar="PROJECT", help=argparse.SUPPRESS)
     what.add_argument("--plan", nargs="?", const="", metavar="OLD", help=argparse.SUPPRESS)     # an older hm runs these two
     what.add_argument("--finish", nargs="?", const="", metavar="OLD", help=argparse.SUPPRESS)
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask")
-    ap.add_argument("--stop-running", action="store_true", help="go on even when a tool is running in a project that has to stop")
     return ap
 
 
 def update(argv):
     args = parser().parse_args(argv)
-    if args.plan is not None:
-        return plan(args)
-    if args.finish is not None or args.undo:
-        with lock():
-            return undo(args) if args.undo else finish(args)
-    have = migrations.version()
-    try:
-        new = latest()
-    except HmError as e:
-        if args.check or (migrations.layout() or 0) > migrations.current() or not migrations.pending():
-            raise
-        show(str(e), "Your projects still have to be brought to the version you have, so hm goes on with that.")
-        new = None
-    if new and number(new) > number(have):
+    if args.project or args.undo:
+        return move_project(args.project or args.undo)
+    if args.plan is not None or args.finish is not None:
+        return show(*next_steps())
+    have = version()
+    new = latest()
+    if number(new) > number(have):
         show(f"hm {new} is available. You have {have}.")
         show_notes(have, new)
         if args.check:
-            show("To install it: hm update")
-            return 0
+            return show("To install it: hm update")
         if ROOT != PACKAGE:
-            raise HmError(f"This hm runs from {ROOT}, not from the package. Update it there with git pull, then run hm update again. "
+            raise HmError(f"This hm runs from {ROOT}, not from the package. Update it there with git pull. "
                           f"Or install the package: curl -fsSL {INSTALL} | bash")
-        if args.dry_run:
-            return upgrade(have, new, args)
         with lock():
             return upgrade(have, new, args)
-    if new:
-        show(f"hm {have} is the newest version.")
-    if (migrations.layout() or 0) > migrations.current():
-        raise HmError("But your data is from a newer hm, and there is no release of that yet. Install that hm again. Nothing was changed.")
-    if args.check:
-        show(*(f"Your projects still need: {step.title}. Run: hm update" for step in migrations.pending()), *_stray_note())
-        return 0
-    if args.dry_run:
-        return plan(args)
-    with lock():
-        return finish(args)
+    show(f"hm {have} is the newest version." if new == have else f"You have hm {have}. The newest normal release is {new}, so there is nothing to install.")
+    if not args.check:
+        show(*next_steps())

@@ -339,7 +339,7 @@ class Boot(TempTest):
         self.assertEqual(self.log(), [])                       # nothing before setup.sh is done
         (self.t / "state/ready").touch()
         self.wait_for(self.log)
-        self.assertEqual(self.log(), [f"start --host=unix://{self.t}/run/docker.sock --group docker --default-address-pool base=10.213.0.0/16,size=24 container=docker lock=held"])
+        self.assertEqual(self.log(), [f"start --host=unix://{self.t}/run/docker.sock --group docker --default-address-pool base=10.212.0.0/16,size=24 container=docker lock=held"])
         self.assertFalse((self.t / "run/docker").exists())
         packages = self.t / "home/.hm/packages"
         self.wait_for(packages.exists)

@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, docker, plan, project
+from . import config, disk, docker, old, plan, project
 from .errors import HmError
 from .project import say
 
@@ -145,15 +145,35 @@ def cmd_enter(argv):
 
 # --- the other commands
 
+def container_states(projects):
+    """{container: state}. None when hm's Docker does not answer: the projects are still listed then."""
+    if not projects:
+        return {}
+    try:
+        code, out = docker.try_run(["ps", "-a", "--filter", "label=hm.role=project", "--format", "{{.Names}}\t{{.State}}"])
+        if code != 0:
+            docker.info()   # says what to do when Docker cannot be reached
+            raise HmError(out.strip())
+    except HmError as e:
+        say(str(e))
+        return None
+    return dict(line.split("\t", 1) for line in out.splitlines())
+
+
+def old_section():
+    """The projects of hm 0.2, below the new ones. It needs only the machine's own Docker."""
+    rows = old.rows()
+    if rows:
+        print("\nOld setup (0.2)")
+        table(rows, "")
+
+
 def cmd_ls(args):
-    code, out = docker.try_run(["ps", "-a", "--filter", "label=hm.role=project", "--format", "{{.Names}}\t{{.State}}"])
-    if code != 0:
-        docker.info()   # says what to do when Docker cannot be reached
-        raise HmError(out.strip())
-    states = dict(line.split("\t", 1) for line in out.splitlines())
+    projects = config.all_projects()
+    states = container_states(projects)
     normal, isolated = [], []
-    for p in config.all_projects():
-        row = (p.name, states.get(p.container, "no container"), " ".join(map(str, p.ports)) or "-",
+    for p in projects:
+        row = (p.name, "unknown" if states is None else states.get(p.container, "no container"), " ".join(map(str, p.ports)) or "-",
                "in a Docker volume" if p.isolated else p.dir)
         (isolated if p.isolated else normal).append(row)
     if not args.isolated:
@@ -162,6 +182,11 @@ def cmd_ls(args):
         print("\nIsolated")
     if isolated or args.isolated:
         table(isolated, "No isolated projects. Create one with: hm init --isolated")
+    if not args.isolated:
+        old_section()
+    if projects and disk.warning():
+        say(disk.warning())
+    return 1 if states is None else 0
 
 
 def table(rows, nothing):
@@ -264,41 +289,7 @@ def cmd_version(args):
 
 
 def cmd_doctor(args):
-    from . import migrations
-    problems = 0
-
-    def check(good, text, fix):
-        nonlocal problems
-        problems += not good
-        print(f"ok       {text}" if good else f"PROBLEM  {text}: {fix}")
-
-    info = docker.info()
-    print(f"hm {version()}, Docker {info.get('ServerVersion', 'unknown')}")
-    check(docker.remapped(info), "root in a container is not root here (userns-remap)", "run hm setup")
-    check(info.get("LiveRestoreEnabled"), "projects survive a restart of Docker (live-restore)", "run hm setup")
-    host = project.this_host(info)
-    if host.apparmor:
-        check(os.path.exists(project.APPARMOR_PROFILE), "AppArmor profile", "install hm from its .deb package")
-    check(os.access(host.seccomp_path, os.R_OK), "hm's own files", "install hm again")
-    for device in ("/dev/net/tun", "/dev/fuse"):
-        check(os.path.exists(device), device, f"Docker inside a project needs it; try: sudo modprobe {Path(device).name}")
-    check(migrations.layout() in (None, migrations.current()), "your data fits this hm", "run hm update")
-    if migrations.strays():
-        check(False, f"settings of hm 0.2 that are not used: {migrations.stray_names()}", "run hm update to carry them over")
-    projects = config.all_projects()
-    made = {p.name: docker.inspect(p.container) for p in projects}
-    if docker.inspect("hm-tools", "volume") or any(made.values()):
-        check(docker.inspect("hm-tools", "volume"), "shared tools", "run hm tools update")
-    else:
-        print("note     shared tools: hm gets them when the first project starts")
-    for p in projects:
-        if made[p.name]:
-            check(True, f"project {p.name}, {made[p.name]['State']['Status']}", "")
-        else:   # normal after hm update has carried it over
-            print(f"note     project {p.name} has no container yet: hm start {p.name} makes it")
-        if not p.isolated:
-            check(os.path.isdir(p.dir), f"folder of {p.name}", f"{p.dir} does not exist")
-    return 1 if problems else 0
+    return cmd_setup(["--check"])
 
 
 def cmd_help(args):
@@ -319,6 +310,7 @@ def cmd_up(args):
         if p is None:
             config.check_apart(folder)
             name = config.check_name(config.slug(folder))
+            old.check_name(name)
             if config.exists(name):
                 raise HmError(f"There is already a project called {name}. Use: hm init {folder} --name OTHER-NAME")
             p = config.Project(name, folder, config.PRESETS["node"], docker=not args.no_docker)
@@ -373,7 +365,7 @@ def parser():
     def ask_first(c):
         c.add_argument("-y", "--yes", action="store_true", help="do not ask")
 
-    add("setup", help="prepare this machine: install and set up Docker (hm setup --help)")
+    add("setup", help="prepare this machine: give hm its own Docker service (hm setup --help)")
     add("init", help="create a project, step by step (hm init --help)")
     add("window", help="open the project's terminal workspace, which keeps running when you disconnect",
         usage="hm window [PROJECT] [TOOL[@ACCOUNT]] [-n NAME]")
@@ -401,12 +393,12 @@ def parser():
     ask_first(c)
     add("auth", help="set up Git in a project: login, commit name, repository (hm auth --help)")
     add("account", help="list, change, export and import tool accounts (hm account --help)")
-    add("update", help="update hm itself, and your projects if they need it (hm update --help)")
+    add("update", help="update hm itself (hm update --help)")
     c = add("tools", cmd_tools, "show the versions of the shared tools, or update them",
             usage="hm tools [update [NAME...]]", epilog="A tool that is running keeps its version until you start it again.")
     c.add_argument("action", nargs="?", choices=("update",))
     c.add_argument("names", nargs="*", metavar="NAME")
-    add("doctor", cmd_doctor, "check this machine and the projects")
+    add("doctor", cmd_doctor, "check this machine and the projects, like hm setup --check")
     add("version", cmd_version, "show the version of hm")
     c = add("help", cmd_help, "show this, or help for a command; hm help migrate: moving from hm 0.2")
     c.add_argument("topic", nargs="?")
@@ -442,13 +434,11 @@ def run(argv):
     if not argv:
         parser().print_help(sys.stderr)
         return 1
+    if name not in ("setup", "version", "help") and not name.startswith("-"):
+        docker.join_group([sys.executable, "-I", str(ROOT / "hm"), *argv])
+        old.route(argv)   # first: projects of hm 0.2 work also when the rest of this hm does not
     raw = name in RAW and not (argv[1:2] in (["-h"], ["--help"]) and name not in OWN_HELP)
     args = None if raw else parser().parse_args(argv)   # leaves here for --help and mistakes
-    if name not in ("version", "help"):
-        if os.getuid() == 0:
-            raise HmError("Run hm as your normal user, not with sudo.")
-        if name != "setup":
-            docker.join_group([sys.executable, "-I", str(ROOT / "hm"), *argv])
-    from . import migrations
-    migrations.gate(name)   # everything after this only knows the newest way to store data
+    if name not in ("version", "help") and os.getuid() == 0:
+        raise HmError("Run hm as your normal user, not with sudo.")
     return RAW[name](argv[1:]) if raw else args.func(args)
