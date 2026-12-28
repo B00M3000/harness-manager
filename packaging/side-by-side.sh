@@ -281,8 +281,9 @@ side() {
 
   # What hm says before you change the settings of an old project is true.
   docker exec -u root hm-old touch /opt/by-hand; docker exec hm-old docker volume create kept
-  echo HM_MEM=3g >> "$HOME/.config/harness-manager/old.env"
+  sed -i 's/^HM_MEM=.*/HM_MEM=3g/' "$HOME/.config/harness-manager/old.env"   # 0.2 takes the first such line
   check "hm up after a change of the settings" hm up old
+  same "the new setting counts" 3221225472 docker inspect -f '{{.HostConfig.Memory}}' hm-old
   refuses "it makes the container again" "No such file" docker exec hm-old ls /opt/by-hand
   check "the data of its Docker stays" retry 90 docker exec hm-old docker volume inspect kept
 }

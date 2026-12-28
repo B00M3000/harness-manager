@@ -171,7 +171,7 @@ that you installed by hand are lost. Code, logins and databases stay.
 
 | I want to | Command |
 |---|---|
-| Change its settings | Edit `~/.config/harness-manager/app.env`, then `up`, see above |
+| Change its settings | Edit `~/.config/harness-manager/app.env`, then `up`, see above. After a change of the image or packages, `build` first |
 | Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
 | The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
 | Take it back | `hm update --undo app` |
