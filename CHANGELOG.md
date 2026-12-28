@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-28
+
 - `hm update` upgrades `hm` itself. It shows what is new, checks the download, lets the
   new version say what it would change in your projects, and asks before installing.
   Use it for every upgrade from now on. `hm update --check` only looks.
