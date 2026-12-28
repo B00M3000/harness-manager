@@ -5,15 +5,18 @@
 #   git-login rewrite URL   makes git reach this server's SSH addresses over HTTPS,
 #                           because the container has no SSH keys
 #   git-login sync [all]    the same for every server the project is logged in to
-#                           (without "all", only those not done yet)
+#                           (without "all", only those not done yet). What you removed
+#                           from the Git settings since then stays removed
 #   git-login run TOOL ...  runs fj, gt or gh, and "sync all" after a login
 #   git-login login gitea|forgejo URL   logs in with a token from stdin
 # hm runs "login" and "rewrite" from its own copy, because containers made before 0.2.3 do
 # not have this file. So those two may not depend on anything else in the image.
 set -euo pipefail
-conf="${GIT_CONFIG_GLOBAL:-/home/dev/.config/git/config}"; conf="${conf%/git/config}"
+# Not from GIT_CONFIG_GLOBAL: scripts often change that, and the logins must not move with it.
+conf="${HM_GIT_CONF:-/home/dev/.config}"   # only the tests set HM_GIT_CONF
 store="$conf/git/credentials"          # written by "hm auth"
 fj_keys="$conf/data/forgejo-cli/keys.json"
+note() { git config --file "$conf/git/hm-servers" "$@"; }   # what this script remembers per server
 
 tool() {   # NAME args...   Same login whichever harness account is running.
   local path; path="$(dirname "$0")/$1"; shift
@@ -21,6 +24,9 @@ tool() {   # NAME args...   Same login whichever harness account is running.
   HOME="${conf%/.config}" XDG_CONFIG_HOME="$conf" XDG_DATA_HOME="$conf/data" "$path" "$@"
 }
 
+# fj does not record whether a login is for http or https, so "run" notes it when the login
+# was made for http://. Without that note it is https: a token must never fall back to http.
+fj_scheme() { if note "hm.http://$1.fj" >/dev/null 2>&1; then echo http; else echo https; fi; }
 fj_key() { jq -r --arg h "$1" '.hosts[$h] // empty | "\(.type) \(.token)"' "$fj_keys" 2>/dev/null || true; }
 get() {
   local line protocol='' host='' username='' request='' type='' token='' out
@@ -37,10 +43,10 @@ get() {
   out="$(printf '%s\n' "$request" | git credential-store --file="$store" get)" || out=
   [ -z "$out" ] || return 0
 
-  # fj does not record whether its login is for http or https. So it goes over plain http
-  # only when fj's login names the port too.
-  if [ "$protocol" = https ] || [[ "$host" == *:* ]]; then
-    read -r type token <<<"$(fj_key "$host")" || true
+  read -r type token <<<"$(fj_key "$host")" || true
+  if [ -n "$token" ] && [ "$protocol" != "$(fj_scheme "$host")" ]; then
+    [ "$protocol" = https ] || echo "fj's login for $host is not used over plain http. If the server has no https, run this on the machine: hm auth ${HM_PROJECT:-PROJECT} forgejo http://$host" >&2
+  elif [ -n "$token" ]; then
     if [ "$type" = OAuth ]; then   # these expire; fj renews its own when it is used
       tool fj --host "$protocol://$host" whoami </dev/null >/dev/null 2>&1 || true
       read -r type token <<<"$(fj_key "$host")" || true
@@ -64,7 +70,7 @@ get() {
 # The start of the server's SSH addresses, such as ssh://git@git.example.com:2222/. Only
 # the server knows the port, and it says so for any repository the login can see.
 ssh_prefix() {   # URL
-  local url="$1" login token out code='' prefix host ssh parent
+  local url="$1" login token out code='' prefix host ssh
   for _ in 1 2; do
     login="$(printf 'url=%s\n\n' "$url" | env -u GIT_ASKPASS -u SSH_ASKPASS GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null)" || return 0
     token="$(sed -n 's/^password=//p' <<<"$login")"
@@ -81,11 +87,10 @@ ssh_prefix() {   # URL
     | select(endswith($r)) | .[:length - ($r | length)]' <<<"${out%$'\n'*}" 2>/dev/null)" || return 0
   [[ "$prefix" =~ ^ssh://[A-Za-z0-9_-]+@([A-Za-z0-9.-]+)(:[0-9]+)?/$ || "$prefix" =~ ^[A-Za-z0-9_-]+@([A-Za-z0-9.-]+):$ ]] || return 0
   ssh="${BASH_REMATCH[1],,}"
-  # A server speaks only for itself and names next to it, like ssh.example.com for
-  # git.example.com. Otherwise it could claim the addresses of, say, GitHub.
-  host="$(host_of "$url")"; parent="${host#*.}"
-  [[ "$ssh" == "$host" || "$ssh" == *."$host" ]] \
-    || [[ "$parent" == *[a-z]*.* && ( "$ssh" == "$parent" || "$ssh" == *."$parent" ) ]] || return 0
+  # A server speaks only for its own name and names below it. Otherwise it could claim the
+  # addresses of, say, GitHub, or of another customer under the same co.uk or duckdns.org.
+  host="$(host_of "$url")"; host="${host,,}"
+  [[ "$ssh" == "$host" || "$ssh" == *."$host" ]] || return 0
   printf '%s\n' "$prefix"
 }
 host_of() { local h="${1#*://}"; h="${h%%/*}"; printf '%s\n' "${h%%:*}"; }
@@ -108,9 +113,10 @@ rewrite() {   # URL [keep]   With "keep", addresses that go to another server st
     done <<<"$(rewrites)"
     git config --global --add "url.$url/.insteadOf" "$form"
   done
+  note "hm.$url.ssh" done
 }
 rewrites() { git config --global --get-regexp '^url\..*\.insteadof$' || true; }
-is_done() { grep -qF "url.$1/.insteadof " <<<"$(rewrites)"; }
+is_done() { note "hm.$1.ssh" >/dev/null 2>&1; }
 
 servers() {   # the address of every server this project is logged in to
   local key s
@@ -119,19 +125,20 @@ servers() {   # the address of every server this project is logged in to
   sed -n 's/^\([A-Za-z0-9.-]*[.][A-Za-z0-9-]*\):$/https:\/\/\1/p' "$conf/gh/hosts.yml" 2>/dev/null || true
   while read -r key; do
     [[ "$key" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]] || continue
-    if [[ "$key" != *:* ]]; then echo "https://$key"; continue; fi
-    for s in https http; do   # as in get: fj does not say which
-      if is_done "$s://$key"; then echo "$s://$key"; break; fi
-      case "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$s://$key/api/v1/version" || true)" in
-        200|401|403) echo "$s://$key"; break ;;
-      esac
-    done
+    s="$(fj_scheme "$key")"
+    # An older login with a port may be for http, which fj does not say. Then leave it alone.
+    if [ "$s" = https ] && [[ "$key" == *:* ]] && ! is_done "https://$key"; then
+      curl -s -m 5 -o /dev/null "https://$key/api/v1/version" || continue
+    fi
+    echo "$s://$key"
   done < <(jq -r '.hosts | keys[]' "$fj_keys" 2>/dev/null || true)
 }
 sync() {   # [all]
   local url
   for url in $(servers | sort -u); do
-    [ "${1:-}" != all ] && is_done "$url" || rewrite "$url" keep || true
+    # Done before, but no longer in the settings: the user removed it, so leave it out.
+    if is_done "$url" && { [ "${1:-}" != all ] || ! grep -qF "url.$url/.insteadof " <<<"$(rewrites)"; }; then continue; fi
+    rewrite "$url" keep || true
   done
 }
 
@@ -170,22 +177,46 @@ login() {   # gitea|forgejo URL, with the token on stdin
 }
 
 run() {   # TOOL args...
-  local name="$1" extra=(); shift
-  case " $* " in
-    *" auth login "*|*" auth add-token "*|*" auth add-key "*) ;;
+  local name="$1" extra=() words=() url='' before='' a skip=''; shift
+  # Only the command itself counts, not a title or text that happens to say "auth login".
+  for a in "$@"; do
+    if [ -n "$skip" ]; then [ "$skip" != host ] || url="$a"; skip=; continue; fi
+    case "$a" in
+      --host|-H) skip=host ;; --host=*) url="${a#*=}" ;; -H*) url="${a#-H}"; url="${url#=}" ;;
+      --cwd|-C|--style|--user|--sudo) skip=value ;;
+      -*) ;; *) words+=("$a") ;;
+    esac
+  done
+  case "${words[*]:0:2}" in
+    "auth login"|"auth add-token"|"auth add-key") ;;
     *) tool "$name" "$@"; return ;;
   esac
   # gt keeps tokens in the desktop's keyring by default, and there is none here.
   if [ "$name" = gt ]; then case " $* " in *" --credential-store"*|*" --help "*|*" -h "*) ;; *) extra=(--credential-store file) ;; esac; fi
+  [ "$name" != fj ] || before="$(fj_logins)"
   tool "$name" "$@" ${extra[@]+"${extra[@]}"} || return
+  export GIT_CONFIG_GLOBAL="$conf/git/config"
+  [ "$name" != fj ] || note_scheme "$url" "$before" || true
   sync all </dev/null >/dev/null 2>&1 || true
+}
+fj_logins() { jq -r '.hosts | to_entries[] | "\(.key) \(.value.token)"' "$fj_keys" 2>/dev/null || true; }
+note_scheme() {   # URL LOGINS-BEFORE   notes http or https for the logins that are new
+  local url="${1,,}" key token old
+  url="${url%%/}"; [[ "$url" != http://* ]] || url="${url%:80}"
+  while read -r key token; do
+    [ -n "$key" ] && ! grep -qxF "$key $token" <<<"$2" || continue   # fj may keep an old login
+    old="$(fj_scheme "$key")"
+    if [ "$url" = "http://$key" ]; then note "hm.http://$key.fj" http
+    else note --unset "hm.http://$key.fj" || true; fi
+    [ "$old" != "$(fj_scheme "$key")" ] || continue
+    git config --global --remove-section "url.$old://$key/" 2>/dev/null || true
+    note --unset "hm.$old://$key.ssh" || true
+  done <<<"$(fj_logins)"
 }
 
 case "${1:-}" in
   get) get ;;
-  login) login "$2" "$3" ;;
-  rewrite) rewrite "$2" "${3:-}" ;;
-  sync) sync "${2:-}" ;;
+  login|rewrite|sync) export GIT_CONFIG_GLOBAL="$conf/git/config"; "$@" ;;
   run) shift; run "$@" ;;
   *) ;;   # Git also says "store" and "erase". The tools look after their own logins.
 esac

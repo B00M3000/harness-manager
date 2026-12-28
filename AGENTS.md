@@ -107,9 +107,9 @@ tested.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `package` and `init`. A `v*` tag
+Pushes to `main` and pull requests run the CI jobs `package`, `init` and `upgrade`. A `v*` tag
 also runs `release`, which publishes the `.deb`. To release: list changes under
-`## Unreleased`, push, wait for both jobs to pass, then run
+`## Unreleased`, push, wait for all three jobs to pass, then run
 `packaging/release.sh patch|minor|major`. Release only when the maintainer asks.
 Some agent sessions cannot push tags; then the
 maintainer pushes the tag, or publishes the release on the GitHub website.

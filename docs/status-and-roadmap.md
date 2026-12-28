@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed after 0.2.2. Check the releases page and the
+Written on 2026-12-28, last changed for 0.2.3. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -34,11 +34,12 @@ Added in 0.2.2:
   and mismatched downloads, no terminal, and a new version that refuses
 - A running 0.1.0 project upgraded to the current build
 
-Added after 0.2.2:
+Added in 0.2.3:
 
 - Clone, fetch and push on Gitea and Forgejo over `https://`, `git@HOST:`, `ssh://git@HOST/` and
-  `ssh://git@HOST:2222/` addresses, logged in with `hm` and with only `gt` or `fj`.
-  Check that an `init` run passed after this was added
+  `ssh://git@HOST:2222/` addresses, logged in with `hm` and with only `gt` or `fj`
+- With a stand-in server: an `fj` login for https is never sent over http, a server cannot
+  claim another's SSH addresses, and removed address settings stay removed
 
 ## Not verified
 
@@ -60,9 +61,10 @@ None open. After upgrading to a version that sets `GH_PATH`, projects that alrea
 had a GitHub login need `hm auth PROJECT github` once.
 
 Limits of Git logins made with `fj` itself; `hm auth` has neither: `git` cannot use them for
-a server under a path, such as `https://example.com/git`, or for a plain `http://` server on
-port 80. With any login, an SSH address with a port works only if the login could see
-a repository when it was made.
+a server under a path, such as `https://example.com/git`, or for an `http://` server if the
+login was made before 0.2.3. With any login, an SSH address with a port works only if the
+login could see a repository when it was made, and only if its host is the website's host or
+below it.
 
 ## Known security limits
 
