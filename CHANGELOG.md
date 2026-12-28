@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.4 - 2026-12-28
+
 - `hm ls` lists projects, not containers: one line each, with the state, whether its
   private Docker is ready, and the folder. Projects that are not started are listed too.
 - Tab completes commands, project names, tools and accounts in bash. Open a new
