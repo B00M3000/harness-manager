@@ -76,7 +76,7 @@ def convert(name, values):
             p.ports.append(port)
             if address != "127.0.0.1":
                 notes.append(f"Port {outside} is open to your network, as in 0.2. To close it later: hm set {name} port-={number}" + (
-                    f". This machine has ufw on, and in the new setup that counts: sudo ufw allow {outside}/tcp" if _ufw() else ""))
+                    f". This machine has {_firewall()} on, and in the new setup that counts: {ALLOW[_firewall()].format(outside)}" if _firewall() else ""))
         except HmError as e:
             notes.append(f"Port {word} is left out: {e}")
     try:
@@ -104,11 +104,16 @@ def _memory(values, with_docker):
     return f"{total >> 30}g" if total % (1 << 30) == 0 else f"{total >> 20}m"
 
 
-def _ufw():
-    """Docker's own rules, which 0.2 used, go around ufw. A port of a new project does not."""
+ALLOW = {"ufw": "sudo ufw allow {}/tcp",
+         "firewalld": "sudo firewall-cmd --add-port={0}/tcp, and the same with --permanent"}
+
+
+def _firewall():
+    """Docker's own rules, which 0.2 used, go around ufw and firewalld. A port of a new project does not."""
     with contextlib.suppress(OSError):
-        return bool(re.search(r"(?m)^ENABLED=yes", open("/etc/ufw/ufw.conf").read()))
-    return False
+        if re.search(r"(?m)^ENABLED=yes", open("/etc/ufw/ufw.conf").read()):
+            return "ufw"
+    return "firewalld" if setup._systemd() and setup._is_active("firewalld") else ""
 
 
 def _new_settings(name, there):

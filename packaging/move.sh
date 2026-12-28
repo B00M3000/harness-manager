@@ -91,14 +91,14 @@ old_app() {   # with something of everything that a move is about
   docker exec -d hm-old sh -c 'while :; do echo "{\"line\": 1}" >> ~/.accounts/claude/default/projects/x/growing.jsonl; sleep 0.01; done'
 }
 own_logins() {   # a login made with gt itself works for git since 0.2.3. The server is only there for that
-  gt_host=; if dpkg --compare-versions "$old_tag" lt 0.2.3; then return; fi
+  gt_host=; if older "$old_tag" 0.2.3; then return; fi
   local url ssh tok ip; bridge_ip; server gitea gitea/gitea:latest gitea 3101; gt_host="$ip:3101" gt_token="$tok"
   check "a login made with gt itself" bash -c "echo '$tok' | docker exec -i hm-app gt auth login --host '$url' --with-token"
   check "git uses it" docker exec -e GIT_TERMINAL_PROMPT=0 hm-app git ls-remote -q "$url/tester/demo.git"
   docker rm -fv srv-gitea >/dev/null
 }
 workers() {   # acpx is in hm since 0.2.5
-  conversations=; if dpkg --compare-versions "$old_tag" lt 0.2.5; then return; fi
+  conversations=; if older "$old_tag" 0.2.5; then return; fi
   conversations=1; bring app
   check "conversations with workers of acpx" docker exec -w "$APP" hm-app /tmp/acpx-directions.sh busy
   docker exec hm-app pkill -f acpx

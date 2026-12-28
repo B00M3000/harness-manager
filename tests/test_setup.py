@@ -118,11 +118,14 @@ class Machine(HmTest):
         for name in ("subuid", "subgid", "unit", "dockerd"):
             (self.etc / name).write_text(OTHERS if name.startswith("sub") else "")
         self.ran, self.user, self.accepts, self.starts, self.out = [], False, True, True, io.StringIO()
+        (self.etc / "os-release").write_text("NAME=Ubuntu\nID=ubuntu\n")
+        self.direct = ""
         self.version, self.active, self.addresses, self.firewall, self.rules = "28.0.4", set(), "", "", ""
         self.service(False)
         for target, name, value in (
                 (setup, "SUBUID", str(self.etc / "subuid")), (setup, "SUBGID", str(self.etc / "subgid")), (setup, "THEIRS", str(self.daemon)),
                 (setup, "NET", str(self.net)), (setup, "CONFIG", str(self.config)), (setup, "ENABLED", str(self.enabled)), (setup, "ENFORCING", str(self.etc / "enforce")),
+                (setup, "OS_RELEASE", str(self.etc / "os-release")), (setup, "FIREWALLD", str(self.etc / "firewalld")),
                 (setup, "UNIT", str(self.etc / "unit")), (setup, "DOCKERD", str(self.etc / "dockerd")), (disk, "DATA", str(self.etc / "data")),
                 (setup, "runner", self.runner), (setup, "_systemd", lambda: True), (setup, "WAIT", 2),
                 (setup, "_has_user", lambda: self.user), (setup, "_members", lambda group: [pwd.getpwuid(os.getuid()).pw_name]),
@@ -156,6 +159,8 @@ class Machine(HmTest):
         elif args[0] == "iptables":
             self.assertEqual(args[1:], ["-S", "DOCKER-USER"])
             out = "-N DOCKER-USER\n-A DOCKER-USER -j HM-FORWARD\n" + self.rules + "-A DOCKER-USER -j RETURN\n"
+        elif args[:2] == ["sh", "-c"] and "--direct" in args[2]:
+            out = self.direct
         elif args[0] == setup.FIREWALL:
             code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
         elif args[0] not in ("groupadd", "usermod", "curl", "journalctl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
@@ -267,6 +272,41 @@ class Setup(Machine):
                 (self.etc / "enforce").write_text("0")   # permissive: it only writes down what it would deny
                 self.active, self.version, self.old_docker.info = before[0], before[1], before[2]
         self.setup("--yes")
+
+    def fedora(self, conf="# FirewallBackend=iptables\nFirewallBackend=nftables\n"):
+        (self.etc / "os-release").write_text("NAME=Fedora\nID=fedora\nID_LIKE=x\n")
+        (self.etc / "enforce").write_text("1")
+        (self.etc / "firewalld").mkdir(exist_ok=True)
+        (self.etc / "firewalld/firewalld.conf").write_text(conf)
+        self.active.add("firewalld")
+
+    def test_fedora(self):
+        self.fedora()
+        self.setup("--yes")
+        self.assertRegex(self.out.getvalue(), r"A zone for firewalld, hm-projects, in .*Your zones and rules stay")
+        self.assertNotIn("--reload", str(self.ran))   # it would drop what the owner has not saved
+        self.assertEqual([c for c in self.services() if "firewalld" in c], [])
+        self.setup("--undo", "--yes")
+        self.assertIn("also the zone hm-projects of firewalld", self.out.getvalue())
+        self.assert_machine_untouched()
+
+    def test_firewalld_that_would_remove_the_rules(self):
+        before = self.files()
+        for words, conf, direct in (("uses iptables here", "FirewallBackend = iptables\n", ""), ("has direct rules", "", "ipv4 filter INPUT 0 -j DROP\n")):
+            self.fedora(conf)
+            self.direct = direct
+            with self.assertRaisesRegex(HmError, f"firewalld {words}.*removes hm's firewall rules.*Nothing was changed"):
+                self.setup("--yes")
+            self.assertEqual((self.services(), self.user), ([], False))
+            self.assertIn(f"PROBLEM  firewalld {words}", self.check_text())
+        self.assertEqual({k: v for k, v in self.files().items() if k in before and k != "os-release"}, {k: v for k, v in before.items() if k != "os-release"})
+        self.active.clear()   # without it, neither matters
+        self.setup("--yes")
+
+    def check_text(self):
+        self.out.truncate(0)
+        self.setup("--check")
+        return self.out.getvalue()
 
     def test_refuses_before_it_installs_docker(self):
         (self.etc / "dockerd").unlink()

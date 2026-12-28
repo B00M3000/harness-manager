@@ -6,11 +6,21 @@
 # projects of hm 0.2 would lose their network. So the rules are here, in a chain of their own.
 # hm names its bridges hmbr0 to hmbr127. hmbr255 is the default network of hm's Docker: with
 # none, or with "bridge": "none", it would delete docker0, which is the machine's Docker's.
+#
+# On Fedora there is firewalld as well. It refuses all traffic that no zone of it allows, whatever the rules
+# above say. So hm has a zone of its own there, in a file of its own. firewalld reads new zones only when it
+# reloads or starts. A reload would drop the rules that you have not saved, so hm never asks for one: until
+# it happens, firewalld's own zone "trusted" lets the bridges through. Only in memory, so none of your files changes.
 set -eu
+unset DBUS_SYSTEM_BUS_ADDRESS   # hm-docker.service hides firewalld from Docker, but not from this
 HM_NET="$(sed -n 's/^HM_NET=\(10\.[0-9]\{1,3\}\)$/\1/p' "${HM_NET_FILE:-/etc/hm/net}")"
 [ -n "$HM_NET" ] || { echo "hm-fw: /etc/hm/net has no line such as HM_NET=10.213. Run: hm setup" >&2; exit 1; }
 pool=$HM_NET.0.0/16
 ipt() { iptables -w 10 "$@"; }
+zone=/etc/firewalld/zones/hm-projects.xml
+# Two spellings of one thing, "every bridge of hm". The same one in two zones would be a conflict, which
+# "firewall-cmd --runtime-to-permanent" could save to your files.
+later=hmbr+ now=hmb+
 
 rules() {
   # Within one bridge. Only needed when the kernel passes bridged packets to iptables (br_netfilter).
@@ -23,6 +33,35 @@ rules() {
   echo '-A HM-FORWARD -i hmbr+ -o docker0 -j RETURN'
   echo '-A HM-FORWARD -i hmbr+ -o br-+ -j RETURN'
   echo '-A HM-FORWARD -i hmbr+ -j ACCEPT'
+}
+fedora() { grep -qx 'ID=fedora' /etc/os-release; }
+firewalld_runs() { fedora && firewall-cmd -q --state 2>/dev/null; }
+in_zone() { firewall-cmd -q --zone="$1" --query-interface="$2" 2>/dev/null; }
+let_through() { in_zone hm-projects "$later" || in_zone trusted "$now"; }
+zone_up() {
+  # Also while firewalld is off, for the day when it is turned on.
+  if fedora && [ -d "${zone%/*}" ] && [ ! -e "$zone" ]; then
+    cat > "$zone.new" <<EOT
+<?xml version="1.0" encoding="utf-8"?>
+<zone target="ACCEPT">
+  <short>hm projects</short>
+  <description>The projects of harness-manager. hm-fw writes and removes this file. Its chain HM-FORWARD keeps the projects apart.</description>
+  <interface name="$later"/>
+</zone>
+EOT
+    chmod 644 "$zone.new"; mv "$zone.new" "$zone"
+  fi
+  if firewalld_runs && ! let_through; then firewall-cmd -q --zone=trusted --add-interface="$now"; fi
+}
+zone_down() {
+  rm -f "$zone" "$zone.old"
+  if firewalld_runs; then
+    if in_zone hm-projects "$later"; then firewall-cmd -q --zone=hm-projects --remove-interface="$later" || :; fi
+    if in_zone trusted "$now"; then firewall-cmd -q --zone=trusted --remove-interface="$now" || :; fi
+    # Only there when you saved what was in memory.
+    if firewall-cmd -q --permanent --zone=trusted --query-interface="$now" 2>/dev/null; then
+      firewall-cmd -q --permanent --zone=trusted --remove-interface="$now" || :; fi
+  fi
 }
 up() {
   ip link show hmbr255 >/dev/null 2>&1 || ip link add hmbr255 type bridge
@@ -37,6 +76,7 @@ up() {
   ipt -C DOCKER-USER -j HM-FORWARD 2>/dev/null || ipt -I DOCKER-USER -j HM-FORWARD
   ipt -t nat -C POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null \
     || ipt -t nat -A POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE
+  zone_up   # last, when the rules that keep projects apart are there
 }
 down() {   # the machine's Docker keeps its own rules, and everybody else theirs
   # Docker leaves the bridges of the projects behind, and makes them again when it starts.
@@ -44,6 +84,7 @@ down() {   # the machine's Docker keeps its own rules, and everybody else theirs
   ipt -D DOCKER-USER -j HM-FORWARD 2>/dev/null || :
   ipt -F HM-FORWARD 2>/dev/null || :; ipt -X HM-FORWARD 2>/dev/null || :
   ipt -t nat -D POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null || :
+  zone_down
 }
 check() {
   bad=0; miss() { echo "$1"; bad=1; }
@@ -53,6 +94,7 @@ check() {
   ipt -C DOCKER-USER -j HM-FORWARD 2>/dev/null || miss "nothing leads to the chain HM-FORWARD"
   [ "$(ipt -S HM-FORWARD 2>/dev/null | grep '^-A')" = "$(rules)" ] || miss "the rules in HM-FORWARD are not hm's"
   ipt -t nat -C POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null || miss "projects have no way to the internet (MASQUERADE for $pool)"
+  if firewalld_runs && ! let_through; then miss "firewalld does not let projects through"; fi
   return $bad
 }
 case "${1:-}" in up|down|check) "$1" ;; *) sed -n '2,3s/^# //p' "$0" >&2; exit 1 ;; esac

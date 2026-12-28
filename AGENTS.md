@@ -50,7 +50,8 @@ changing how containers, logins or Docker work.
 | `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
 | `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git). Names the 0.2 whose scripts are in them |
 | `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
-| `packaging/hm-fw` | Its firewall rules |
+| `packaging/hm-docker-fedora.conf` | An addition to that service, in the `.rpm` only: hides firewalld from it |
+| `packaging/hm-fw` | Its firewall rules, and on Fedora its zone in firewalld |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` by the `.deb` only. Lets the Docker inside work; it is no protection |
 | `packaging/it.sh` | Tests on real Docker, in sections |
 | `packaging/side-by-side.sh`, `side-by-side.py` | Its section `side`: a real 0.2 project does not notice 0.3; the probes for that |

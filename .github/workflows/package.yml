@@ -175,18 +175,21 @@ jobs:
         with: { name: deb, path: dist }
       - run: packaging/install-test.sh ${{ matrix.image }}
 
-  # The first rule on a real Fedora with SELinux enforcing, where hm 0.3 has no new projects yet. moby is Fedora's own
-  # Docker, which also confines the containers; ce is the one that "hm setup" of 0.2 installs.
+  # The same on a real Fedora, in a virtual machine, with SELinux enforcing and firewalld on. moby is Fedora's own
+  # Docker, which also confines the containers of the machine; ce is the one that "hm setup" installs. "life" is one long
+  # story beside a project of 0.2: reloads and restarts of firewalld, both Dockers and the machine. The others are it.sh.
   fedora:
     needs: unit
     strategy:
       fail-fast: false
       matrix:
+        machine: [44-1.7 moby, 45-1.4 ce]
+        what: [life, core, isolated, side newest, move newest]
         include:
-          - { release: "44-1.7", docker: moby }
-          - { release: "45-1.4", docker: ce }
+          - { machine: 44-1.7 ce, what: life }
+          - { machine: 45-1.4 moby, what: life }
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -196,7 +199,15 @@ jobs:
           sudo chmod 666 /dev/kvm
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
-      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} old build project new enter tools acp inner port downup moved reboot kept back
+      - run: |
+          case "$WHAT" in
+            life) packaging/fedora-vm.sh $MACHINE old build project mine new setup beside enter tools acp inner port newport \
+                    reload olddocker downup moved reboot kept keptnew undo back ;;
+            *) packaging/fedora-vm.sh $MACHINE "it $WHAT" ;;
+          esac
+        env:
+          MACHINE: ${{ matrix.machine }}
+          WHAT: ${{ matrix.what }}
 
   # Only for a new number on main or trial, and only if every job above passed. The optional break-out.yml is not
   # one of them. It checks for the branch itself, because of the list at the top.

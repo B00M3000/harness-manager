@@ -80,7 +80,9 @@ for f in bash-completion/completions/hm "zsh/$zsh/_hm" fish/vendor_completions.d
 bash -c '. /usr/share/bash-completion/bash_completion; _comp_load hm 2>/dev/null || _completion_loader hm; complete -p hm' || fail "Tab completion in bash"
 if [ $kind = rpm ]; then [ ! -e /etc/apparmor.d/harness-manager ]; else [ -f /etc/apparmor.d/harness-manager ]; fi || fail "the AppArmor profile belongs in the .deb only"
 [ "$(dev 'hm __complete "hm wind"')" = window ] || fail "hm does not answer the Tab key"
+dropin=/usr/lib/systemd/system/hm-docker.service.d/fedora.conf
 [ -x /usr/share/harness-manager/hm-fw ] && [ -f /usr/lib/systemd/system/hm-docker.service ] || fail "no Docker service"
+if [ $kind = rpm ]; then [ -f $dropin ]; else [ ! -e $dropin ]; fi || fail "what hides firewalld from hm's Docker belongs in the .rpm only"
 [ "$(/usr/share/harness-manager/v02/hm version)" = "$v02" ] || fail "the scripts of hm 0.2 are not there"
 [ -f /usr/lib/sysctl.d/10-harness-manager.conf ] || fail "no settings for file watchers"
 out="$(dev 'hm help migrate')" && says "hm setup --undo" "$out" "no guide for moving"
@@ -158,10 +160,8 @@ ready=/etc/systemd/system/multi-user.target.wants/hm-docker.service
 mkdir -p "${ready%/*}"; ln -s /usr/lib/systemd/system/hm-docker.service "$ready"
 if out="$(run /srv/newer-02)"; then fail "went back to 0.2 with new projects"; fi
 says "hm setup --undo" "$out" "how to go back was not shown"
-if [ $kind = deb ]; then   # dnf cannot be stopped from that
-  if out="$(install_alone /srv/newer-02)"; then fail "apt went back to 0.2 with new projects"; fi
-  says "hm setup --undo" "$out" "apt did not show how to go back"
-fi
+if out="$(install_alone /srv/newer-02)"; then fail "the package manager went back to 0.2 with new projects: $out"; fi
+says "hm setup --undo" "$out" "the package did not show how to go back"
 [ "$(hm version)" = 99.0.0 ] || fail "0.2 was installed"
 rm "$ready"
 out="$(run /srv/newer-02)" || fail "0.2 after hm setup --undo: $out"

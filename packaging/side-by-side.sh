@@ -28,10 +28,11 @@ choose() {   # the words after "side" or "move". Leaves ufw or boot in $variant
 }
 old_package() {   # the released .deb, or one built from the commit when it is not released yet
   local base="https://github.com/B00M3000/harness-manager/releases/download/v$old_tag" d="$t/old"
-  if [ -z "$old_commit" ]; then curl -fsSL --retry 5 -o "$d/harness-manager.deb" "$base/harness-manager.deb" -o "$d/SHA256SUMS" "$base/SHA256SUMS" || return
+  if [ $kind = rpm ]; then cp "$repo/dist/test/v02/"* "$d/" || return   # "newest", made by install-test.sh
+  elif [ -z "$old_commit" ]; then curl -fsSL --retry 5 -o "$d/harness-manager.deb" "$base/harness-manager.deb" -o "$d/SHA256SUMS" "$base/SHA256SUMS" || return
   else command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null   # it makes an .rpm too
     mkdir "$d/src"; git archive "$old_commit" | tar -x -C "$d/src" && echo "$old_tag" > "$d/src/VERSION" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/" || return; fi
-  (cd "$d" && sha256sum --check SHA256SUMS)
+  (cd "$d" && sed 's/^# //' SHA256SUMS | grep "  harness-manager.$kind$" | sha256sum --check)
 }
 guide() {   # WORDS SED: runs the commands in docs/migrating.md that have these words in them, with other names
   local lines; lines="$(awk -v w="$1" '/^    /{b=b substr($0,5) "\n"; next} {if (b && index(b,w)) exit; b=""} END{if (index(b,w)) printf "%s", b}' "$repo/docs/migrating.md" | sed "${2:-}")"
@@ -44,8 +45,11 @@ old_side() {
   local n
   mkdir -p "$t/w" "$t/old" "$OLD"; chmod 777 "$OLD"   # the private Docker of 0.2 is always user 1000
   check "get hm $old_tag" old_package
-  check "install it" bash -c "cd '$t/old' && sudo apt-get install -y -qq ./harness-manager.deb && hm version | grep -x $old_tag"
-  hm setup; hm build > "$t/log" 2>&1 || tail -n 20 "$t/log"
+  check "install it" add_package "$t/old/harness-manager.$kind"; same "it is $old_tag" "$old_tag" hm version
+  hm setup
+  # What hm says to do for a port that is open to the network. Only in memory, so a reload that nobody asked for shows.
+  if [ $kind = rpm ]; then sudo firewall-cmd --add-port=8125/tcp; fi
+  hm build > "$t/log" 2>&1 || tail -n 20 "$t/log"
   check "an old project" hm init "$OLD" --yes --name old --ports 0.0.0.0:8123:8123 --git-name T --git-email t@example.com
   check "one with a name that is a word in 0.3" hm init "$HOME/ws/tools" --yes --name tools --no-docker
   mkdir -p "$HOME/ws/bare"; check "one without a settings file" hm up "$HOME/ws/bare" --no-docker
@@ -88,6 +92,16 @@ machine() {   # everything about the machine's own Docker that hm 0.3 may not ch
 }
 rules() {   # the firewall without counters. With "other": without hm's lines
   { sudo iptables-save; sudo ip6tables-save; } | grep -v '^#' | sed -E 's/\[[0-9]+:[0-9]+\]//' | if [ "${1:-}" = other ]; then grep -vE 'HM-FORWARD|hmbr'; else cat; fi
+  if command -v firewall-cmd >/dev/null; then firewalld_rules | if [ "${1:-}" = other ]; then sed '/^hm-projects/,/^$/d; s/ (.*)$//' | tr ' ' '\n' | grep -vxE 'hmbr[+]|hmb[+]|'; else cat; fi; fi
+}
+firewalld_rules() {   # every zone, policy and direct rule in memory, the same as saved, and its files. trusted.xml only appears
+  # when somebody saves what is in memory, and is in the lists anyway
+  local when what
+  for when in "" --permanent; do
+    sudo firewall-cmd $when --list-all-zones; sudo firewall-cmd $when --list-all-policies
+    for what in chains rules passthroughs; do sudo firewall-cmd $when --direct --get-all-$what; done
+  done
+  sudo find /etc/firewalld -type f ! -name hm-projects.xml ! -name "trusted.xml*" -exec sha256sum {} + | sort -k 2
 }
 untouched() {   # after every step
   check "$1: the machine's Docker is exactly as before" diff "$t/machine" <(machine)
@@ -111,6 +125,7 @@ old_works() {   # through the new hm
 
 # --- hm 0.3
 new_package() {   # with a high number, so this also works before the number is raised
+  if [ $kind = rpm ]; then cp -r "$repo/dist/test/new" "$t/new"; return; fi
   mkdir -p "$t/new"; dpkg-deb -R "$repo"/dist/harness-manager_*.deb "$t/pkg"
   sed -i 's/^Version: .*/Version: 99.0.0/' "$t/pkg/DEBIAN/control"; echo 99.0.0 > "$t/pkg/usr/share/harness-manager/VERSION"
   dpkg-deb --root-owner-group -b "$t/pkg" "$t/new/harness-manager.deb" >/dev/null
@@ -238,7 +253,7 @@ side() {
 
   phase undo
   refuses "going back to $old_tag needs hm setup --undo first" "hm setup --undo" env HM_DOWNLOAD_URL="file://$t/old" bash "$repo/install.sh"
-  refuses "also with apt alone" "hm setup --undo" sudo apt-get install -y --allow-downgrades "$t/old/harness-manager.deb"
+  refuses "also without the installer" "hm setup --undo" add_package "$t/old/harness-manager.$kind"
   same "and nothing was installed" 99.0.0 hm version
   agent_lives "after that"
   refuses "hm setup --undo asks" "nothing was changed" hm setup --undo
@@ -251,10 +266,10 @@ side() {
   agent; new_works "after hm setup again"
 
   phase remove
-  check "apt remove" sudo apt-get remove -y -qq harness-manager
+  check "remove the package" remove_package
   same "nothing of it runs without the package" "" bash -c "{ ip -br link | grep hmbr; systemctl is-active hm-docker | grep -x active; } || true"
-  untouched "after apt remove"
-  check "install again" sudo apt-get install -y -qq "$t/new/harness-manager.deb"
+  untouched "after the removal"
+  check "install again" add_package "$t/new/harness-manager.$kind"
   check "hm setup" hm setup --yes
   same "the new project survived that" keep hm run new -- sh -c 'cat ~/marker'
   check "hm rm" hm rm new --yes; check "hm rm" hm rm two --yes
@@ -292,7 +307,7 @@ side_boot() {   # what also interrupts the old side: Docker's own restarts and u
     for i in $(seq 40); do docker exec hm-old docker version >/dev/null 2>&1 && return; sleep 1; done
     echo "it needs hm down and hm up"; hm down old && hm up old && retry 60 docker exec hm-old docker version
   }
-  check "install" sudo apt-get install -y -qq "$t/new/harness-manager.deb"
+  check "install" add_package "$t/new/harness-manager.$kind"
   check "hm setup" hm setup --yes
   new_side; new_works "at first"
 

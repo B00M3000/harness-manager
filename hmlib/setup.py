@@ -33,6 +33,8 @@ UNIT = f"/usr/lib/systemd/system/{SERVICE}.service"
 ENABLED = f"/etc/systemd/system/multi-user.target.wants/{SERVICE}.service"
 FIREWALL = "/usr/share/harness-manager/hm-fw"
 ENFORCING = "/sys/fs/selinux/enforce"
+OS_RELEASE = "/etc/os-release"
+FIREWALLD = "/etc/firewalld"         # only read here. hm-fw adds one file to it, on Fedora
 OLDEST = 28            # older versions of Docker were never tested with a second one beside them
 COPIED = ("dns", "dns-opts", "dns-search", "registry-mirrors", "insecure-registries", "proxies")
 WAIT = 60              # seconds that the service gets to answer
@@ -285,7 +287,7 @@ def _docker_itself(yes):
     user = pwd.getpwuid(os.getuid()).pw_name
     install = not os.path.exists(DOCKERD)
     if install and shutil.which("docker"):
-        raise HmError(f"There is a docker command here, but not {DOCKERD}. hm needs Docker from a system package: docker-ce or docker.io. "
+        raise HmError(f"There is a docker command here, but not {DOCKERD}. hm needs Docker from a system package: docker-ce, docker.io or moby-engine. "
                       "One from snap, a rootless one or Podman's does not work. Nothing was changed.")
     join = user not in _members("docker")
     if not (install or join):
@@ -293,6 +295,8 @@ def _docker_itself(yes):
     lines = ["hm setup does this first, with sudo:"]
     if install:
         lines.append("  Install Docker, with the script from https://get.docker.com")
+        if _fedora() and _systemd() and _is_active("firewalld"):
+            lines.append("  Docker then reloads firewalld once, for a zone of its own. That drops firewall rules that you have not saved with --permanent.")
     if join:
         lines.append(f"  Add {user} to the docker group. Its members can do anything on this machine, like root.")
     ui.confirm(lines, yes)
@@ -323,12 +327,30 @@ def _can_run_here():
                       "important runs in it: that restarts your containers. Nothing was changed.")
 
 
+def _fedora():
+    return "ID=fedora" in _read(OS_RELEASE).splitlines()
+
+
 def _untested():
-    """What a normal Fedora has, and hm's own Docker was never tested with. Projects of 0.2 work there."""
-    if _systemd() and _is_active("firewalld"):
-        return "firewalld is active here. It would block hm's new projects, and hm was not tested with it."
+    """firewalld and SELinux belong to Fedora. Elsewhere nobody has tried them with hm's own Docker."""
+    firewalld = _systemd() and _is_active("firewalld")
+    if _fedora():
+        return _firewalld_empties() if firewalld else ""
+    if firewalld:
+        return "firewalld is active here. It would block hm's new projects, and hm was tested with it only on Fedora."
     if _read(ENFORCING).strip() == "1":
-        return "SELinux is on here, as on every normal Fedora, and hm's new projects were not tested with it. Leave it on. A later hm 0.3 brings this."
+        return "SELinux is on here, and hm's new projects were tested with it only on Fedora. Leave it on."
+    return ""
+
+
+def _firewalld_empties():
+    """In these two cases a reload of firewalld removes all rules of iptables, not only its own. Docker writes its rules
+    again then. hm's would stay away, and they are what keeps projects apart."""
+    if re.search(r"(?mi)^\s*FirewallBackend\s*=\s*iptables\s*$", _read(f"{FIREWALLD}/firewalld.conf")):
+        return f"firewalld uses iptables here (FirewallBackend in {FIREWALLD}/firewalld.conf). Then every reload of it removes hm's firewall rules."
+    ask = 'for when in "" --permanent; do for what in chains rules passthroughs; do firewall-cmd $when --direct --get-all-$what; done; done'
+    if _sh("sudo", "sh", "-c", ask, check=False)[0].strip():
+        return "firewalld has direct rules here (firewall-cmd --direct). With them, every reload of it removes hm's firewall rules. Rich rules and policies are fine."
     return ""
 
 
@@ -424,6 +446,9 @@ def plan():
     lines += [f"  Lines for {USER} in {path}, so that root in a project is not root here" for path in changed if path in (SUBUID, SUBGID)]
     lines += [f"  The network range {net}.0.0/16 for projects, with firewall rules of its own (the chain HM-FORWARD)",
               f"  Settings in {os.path.dirname(CONFIG)}"]
+    if _fedora() and shutil.which("firewall-cmd"):
+        lines.append(f"  A zone for firewalld, hm-projects, in {FIREWALLD}/zones/hm-projects.xml, so that projects reach the network. Until firewalld reloads or restarts "
+                     "by itself, its zone trusted lets them through, without a change in your files. hm does not reload it. Your zones and rules stay")
     copied = [key for key in COPIED if _theirs().get(key)]
     if copied:   # not the values: the address of a proxy can hold a password
         lines.append(f"  The same {', '.join(copied)} as in {THEIRS}")
@@ -487,7 +512,7 @@ def undo(yes):
     running = [p.name for p in config.all_projects() if answers and project.is_running(p)]
     moved = [p.name for p in config.all_projects() if p.extra.get("from")]
     ui.confirm([
-        "This turns hm's own Docker service off, and takes its firewall rules away.",
+        "This turns hm's own Docker service off, and takes its firewall rules away" + (", also the zone hm-projects of firewalld." if _fedora() else "."),
         f"Your new projects stop, with everything that runs in them: {', '.join(running)}" if running else
         "None of your new projects is running." if answers else
         "hm's Docker does not answer. What still runs in your new projects goes on until this machine restarts.",

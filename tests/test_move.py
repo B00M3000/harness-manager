@@ -139,7 +139,7 @@ class MoveTest(HmTest):
                       mock.patch.object(project, "APPARMOR_PROFILE", str(self.home / "profile")), mock.patch.object(old, "execv", side_effect=Passed),
                       mock.patch.object(old, "V02", self.home / "profile"), mock.patch.object(old, "_version", lambda: "0.3.0"),
                       mock.patch.object(move, "runner", self.v02), mock.patch.object(move.time, "sleep"), mock.patch.object(move, "WAIT", 0),
-                      mock.patch.object(move, "_ufw", lambda: False), mock.patch.object(setup, "ENABLED", str(self.home / "enabled")),
+                      mock.patch.object(move, "_firewall", lambda: ""), mock.patch.object(setup, "ENABLED", str(self.home / "enabled")),
                       mock.patch.object(move, "tools"), mock.patch.object(cli.docker, "join_group"), mock.patch.object(os, "getuid", wraps=os.getuid)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -435,8 +435,9 @@ class Moves(MoveTest):
             self.assertIn(words, notes[n])
         self.assertEqual(convert(HM_MEM="1g", DOCKER_MEM="512m")[0].memory, "1536m")
         self.assertEqual(convert(HM_MEM="1g", DOCKER_MEM="512m", HM_DOCKER="0")[0].memory, "1g")
-        with mock.patch.object(move, "_ufw", lambda: True):
-            self.assertIn("sudo ufw allow 8080/tcp", convert(HM_PORTS="8080:3000")[1][0])
+        for firewall, words in (("ufw", "has ufw on, .*: sudo ufw allow 8080/tcp$"), ("firewalld", "has firewalld on, .*: sudo firewall-cmd --add-port=8080/tcp")):
+            with mock.patch.object(move, "_firewall", lambda: firewall):
+                self.assertRegex(convert(HM_PORTS="8080:3000")[1][0], words)
         (self.home / "link").symlink_to(self.app)
         with self.assertRaisesRegex(HmError, "is a link"):
             move.convert("app", {"PROJECT_DIR": str(self.home / "link")})

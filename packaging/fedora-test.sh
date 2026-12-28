@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The first rule on Fedora, with SELinux enforcing and firewalld on: a project of hm 0.2 goes on while hm 0.3 is
-# installed over it, used and removed. New projects do not work on Fedora yet, and hm setup has to say so.
+# hm on Fedora, with SELinux enforcing and firewalld on. The first rule: a project of hm 0.2 goes on while hm 0.3 is
+# installed over it, set up, used and removed. New projects work beside it, whatever firewalld goes through.
 # Runs inside the machine that fedora-vm.sh starts, one part at a time, each in a new login. Changes that machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+repo="$PWD"; . packaging/side-by-side.sh   # for rules(). What has the same name in here replaces it
 p="$HOME/ws/smoke" state="$HOME/.fedora-test"; mkdir -p "$state"
 fail() { echo "FAILED: $*"; docker logs hm-smoke-docker 2>&1 | tail -30 || true; exit 1; }
 in_c() { docker exec hm-smoke "$@"; }
@@ -16,11 +17,12 @@ serve() { docker exec -d hm-smoke sh -c 'for p in 3456 3457; do python3 -m http.
 prepare() {
   enforcing; grep PRETTY_NAME /etc/os-release; uname -r; rpm -q selinux-policy
   # A desktop or server has a firewall and an audit log; the cloud image has less.
-  sudo dnf -y -q install audit firewalld git jq python3 >/dev/null
+  sudo dnf -y -q install audit firewalld git jq python3 procps-ng /usr/bin/script >/dev/null
   sudo systemctl enable --now auditd firewalld
   sudo firewall-cmd --get-default-zone
   if [ "$DOCKER_KIND" = moby ]; then sudo dnf -y -q install moby-engine docker-compose docker-buildx >/dev/null; fi
   command -v docker || echo "no Docker yet"
+  if [ "${1:-}" = docker-group ]; then sudo groupadd -f docker; sudo usermod -aG docker "$(id -un)"; fi   # it.sh uses docker itself
 }
 old() {   # the .rpm of hm 0.2, with the installer, and its hm setup
   HM_DOWNLOAD_URL="file://$PWD/dist/test/v02" bash install.sh
@@ -44,28 +46,121 @@ old() {   # the .rpm of hm 0.2, with the installer, and its hm setup
   hm ls
 }
 build() { hm build; docker image ls harness-manager; }
-# What hm 0.3 may not change. After "hm down" or a restart of the machine it is noted again.
+# What hm 0.3 may not change: the machine's Docker with all that is in it, and everything in the firewall that is not
+# hm's. After "hm down" or a restart of the machine it is noted again.
 machine() {
   docker ps -aq | xargs docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' | sort
   docker volume ls -q | sort; docker network ls --format '{{.ID}} {{.Name}}' | sort
-  systemctl show docker firewalld -p MainPID; sudo sh -c 'cat /etc/docker/daemon.json /etc/subuid /etc/subgid' 2>&1 || true   # the first is often missing
-  sudo nft list ruleset | sed -E 's/packets [0-9]+ bytes [0-9]+//'; sha256sum "$HOME"/.config/harness-manager/*.env
+  systemctl show docker firewalld -p MainPID; sudo sh -c 'cat /etc/docker/daemon.json' 2>&1 || true   # often missing
+  grep -v '^hm-remap:' /etc/subuid; grep -v '^hm-remap:' /etc/subgid
+  rules other; sha256sum "$HOME"/.config/harness-manager/*.env
 }
 untouched() { diff "$state/machine" <(machine) || fail "$1 changed something"; echo "$1 changed nothing"; ready; }
 says_no() {   # TEXT COMMAND...
   local out; if out="$("${@:2}" 2>&1 </dev/null)"; then fail "'${*:2}' should have refused: $out"; fi
   grep -- "$1" <<<"$out" || fail "'${*:2}' did not say '$1': $out"
 }
+mine() {   # what an owner may have in firewalld: a zone, rules that are saved, and one that is only in memory
+  sudo firewall-cmd -q --permanent --new-zone=mine
+  sudo firewall-cmd -q --permanent --zone=mine --add-source=198.51.100.0/24 --add-port=7001/tcp
+  sudo firewall-cmd -q --permanent --add-rich-rule='rule family=ipv4 source address=203.0.113.9 drop'
+  sudo firewall-cmd -q --reload; sleep 5; sudo firewall-cmd -q --add-port=7002/tcp
+  machine > "$state/machine"; ready; grep -cE '7001|7002|203.0.113.9' "$state/machine"
+}
 new() {   # hm update of 0.2 brings 0.3
   HM_DOWNLOAD_URL="file://$PWD/dist/test/new" HM_LATEST=99.0.0 hm update --yes
   [ "$(hm version)" = 99.0.0 ] || fail "not updated"
   rpm -V harness-manager || fail "rpm -V"   # also the files that only came with 0.3
   untouched "the update"
-  says_no "firewalld is active here.*Nothing was changed" hm setup --yes
   says_no "hm setup" hm init "$HOME/ws/new" --yes
-  says_no "PROBLEM  firewalld" hm setup --check
-  [ ! -e /etc/hm ] && ! systemctl is-active hm-docker && ! getent passwd hm-remap || fail "hm setup left something behind"
-  untouched "hm setup"
+  ! systemctl is-active hm-docker && [ ! -e /etc/hm ] || fail "it is on without hm setup"
+}
+hm_docker() { docker -H unix:///run/hm-docker.sock "$@"; }
+zones() { sudo firewall-cmd --get-active-zones | sed -n '/^[^ ]/{N;s/\n */ /;p}'; }
+setup() {
+  says_no "zone for firewalld, hm-projects.*" hm setup
+  hm setup --yes; untouched "hm setup"
+  sudo firewall-cmd --query-port=7002/tcp || fail "firewalld was reloaded: the rule that was not saved is gone"
+  hm setup --check
+  systemctl show hm-docker -p Environment -p After | grep -E 'dbus|firewalld'; zones
+  sudo ls -Z /etc/firewalld/zones /etc/hm; ls -Zd /etc/subuid /var/lib/hm-docker /run/hm-docker.sock
+  hm_docker info -f '{{.ServerVersion}} {{.Driver}} {{.SecurityOptions}}'
+}
+beside() {   # new projects next to the old one
+  local n="$HOME/ws/new"; mkdir -p "$n"; echo "from the new project" > "$n/hello"; ls -Zd "$n" "$n/hello" > "$state/labels"
+  hm update tools >/dev/null 2>&1 || echo "::warning::not every shared tool could be installed"
+  hm init "$n" --yes --name new --ports "8300 0.0.0.0:8301:8301" --git-name T --git-email t@example.com
+  hm init --isolated --docker --yes --name iso
+  hm ls; untouched "hm init"
+  ls -Zd "$n" "$n/hello" | diff "$state/labels" - || fail "hm changed the SELinux label of your files"
+  hm run new -- sh -c 'mkdir -p made && echo inside > made/file; echo keep > ~/marker'; ls -Z "$n/made/file"
+  [ "$(ls -Z "$n/made/file" | cut -d: -f3)" = "$(ls -Zd "$n" | cut -d: -f3)" ] || fail "a file from inside has another label than the folder"
+  echo moved > "$HOME/moved3"; mv "$HOME/moved3" "$n/"; [ "$(hm run new -- cat moved3)" = moved ] || fail "a moved file"
+  ps -eZ | grep -E 'dockerd|containerd|docker-proxy|portd|sleep' | sort -u -k1,1 -k5,5 || true
+  works "beside the old one"
+}
+address() { "${@:2}" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "hm-$1" | cut -d' ' -f1; }
+reaches() { "${@:3}" timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }   # ADDRESS PORT PREFIX...
+works() {   # new projects, and what keeps them apart
+  local n i s; hm run new -- true; hm run iso -- true
+  hm run new -- pgrep -f 'http.server 8300' >/dev/null || hm_docker exec -d -u dev -w "$HOME/ws/new" hm-new sh -c 'python3 -m http.server 8300 --bind 127.0.0.1 & python3 -m http.server 8301 & wait'
+  for n in new iso; do
+    hm run $n -- curl -fsS -m 10 --retry 5 --retry-all-errors -o /dev/null https://deb.debian.org/ || fail "$1: $n has no internet"
+    for i in $(seq 60); do hm run $n -- docker version >/dev/null 2>&1 && break; sleep 1; done
+    hm run $n -- docker run --rm busybox wget -q -T 10 -O /dev/null http://deb.debian.org/ || fail "$1: a container in $n has no internet"
+  done
+  [ "$(curl -fsS -m 5 --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8300/hello)" = "from the new project" ] || fail "$1: the port of new"
+  n="$(address new hm_docker)" i="$(address iso hm_docker)" s="$(address smoke docker)"
+  # Each has something that listens, or a closed door would prove nothing.
+  reaches "$n" 19999 && reaches "$i" 19999 || fail "$1: nothing listens in the new projects"
+  docker exec -d hm-smoke python3 -m http.server 8399; sleep 2; reaches 127.0.0.1 8399 docker exec hm-smoke || fail "$1: nothing listens in the old one"
+  ! reaches "$n" 19999 hm run iso -- || fail "$1: iso reaches new"
+  ! reaches "$i" 19999 hm run new -- || fail "$1: new reaches iso"
+  ! reaches "$n" 19999 docker exec hm-smoke || fail "$1: an old project reaches a new one"
+  ! reaches "$s" 8399 hm run new -- || fail "$1: a new project reaches an old one"
+  docker exec hm-smoke curl -fsS -m 10 --retry 5 --retry-all-errors -o /dev/null https://deb.debian.org/ || fail "$1: the old project has no internet"
+  sudo /usr/share/harness-manager/hm-fw check || fail "$1: hm's firewall rules"
+  ! sudo firewall-cmd --info-zone=docker | grep hmbr || fail "$1: hm's Docker changed the zone of the machine's Docker"
+  echo "$1: new projects work, and are kept apart"
+}
+ids() { hm_docker inspect -f '{{.State.StartedAt}}' hm-new hm-iso; docker inspect -f '{{.State.StartedAt}}' hm-smoke hm-smoke-docker; }
+reload() {   # what happens to firewalld in its life. Nobody runs hm in between
+  local how before; before="$(ids)"
+  # Whoever saves what is in memory gets hm's line too. That must not break the next start of firewalld.
+  sudo firewall-cmd --runtime-to-permanent; sudo firewall-cmd --check-config; machine > "$state/machine"
+  for how in "firewall-cmd --reload" "systemctl reload firewalld" "firewall-cmd --complete-reload" "systemctl restart firewalld" "systemctl restart hm-docker" "firewall-cmd --reload"; do
+    echo "== $how"; sudo $how; sleep 8; [ "$(sudo firewall-cmd --state)" = running ] || fail "firewalld after $how"
+    zones; works "$how"; serve; answers
+    [ "$(sudo firewall-cmd --get-zone-of-interface=hmbr+)" = hm-projects ] || fail "hm's own zone is not used after $how"
+    diff <(grep -v MainPID "$state/machine") <(machine | grep -v MainPID) || fail "$how: something else in the firewall or the old Docker is different"
+    [ "$(ids)" = "$before" ] || fail "$how restarted a project"
+  done
+  machine > "$state/machine"; ready
+}
+olddocker() {   # the machine's Docker restarts. That ends what is in it, and nothing new
+  local before; before="$(hm_docker inspect -f '{{.State.StartedAt}}' hm-new hm-iso)"
+  sudo systemctl restart docker; sleep 5; hm down smoke; hm up smoke
+  works "a restart of the machine's Docker"; [ "$(hm_docker inspect -f '{{.State.StartedAt}}' hm-new hm-iso)" = "$before" ] || fail "a new project restarted"
+  ready; serve; answers; machine > "$state/machine"
+}
+newport() { works "before the port"; echo "firewalld's default zone: $(sudo firewall-cmd --get-default-zone)"; }
+undo() {
+  # Refused with a reason, as nobody could keep the projects apart then. The old setup goes on.
+  local dir=/etc/firewalld
+  hm setup --undo --yes; untouched "hm setup --undo"
+  hm run new -- true && fail "a new project runs" || true
+  sudo grep -rl 'hmb' $dir && fail "something is left in $dir" || true
+  sudo nft list ruleset | grep -E 'hmb|HM-FORWARD' && fail "a rule is left" || true
+  sudo firewall-cmd --reload; sleep 5; ! sudo firewall-cmd --get-zones | grep -w hm-projects || fail "the zone is still there"
+  machine > "$state/machine"; ready; serve; answers
+  sudo firewall-cmd -q --permanent --direct --add-rule ipv4 filter INPUT 0 -p tcp --dport 7003 -j DROP
+  says_no "firewalld has direct rules.*Nothing was changed" hm setup --yes
+  sudo firewall-cmd -q --permanent --direct --remove-rule ipv4 filter INPUT 0 -p tcp --dport 7003 -j DROP; sudo rm -f $dir/direct.xml $dir/direct.xml.old
+  machine > "$state/machine"
+  hm setup --yes; untouched "hm setup once more"; works "after hm setup once more"
+  [ "$(hm run new -- sh -c 'cat ~/marker')" = keep ] || fail "the new project lost its home"
+  says_no "hm setup --undo" sudo dnf install -y "$PWD/dist/test/v02/harness-manager.rpm"; [ "$(hm version)" = 99.0.0 ] || fail "dnf went back to 0.2"
+  hm setup --undo --yes; untouched "the second undo"
 }
 project() {
   mkdir -p "$p/www"; echo "from the project" > "$p/www/hello"; ls -dZ "$p"
@@ -130,6 +225,11 @@ kept() {   # after "hm down" and "hm up", or a reboot
   in_c harness claude --version; hm accounts smoke | grep -x 'claude@two' >/dev/null || fail "accounts"
   serve; answers; machine > "$state/machine"
 }
+keptnew() {   # after a reboot, before anybody runs hm
+  for _ in $(seq 40); do [ "$(hm_docker inspect -f '{{.State.Running}}' hm-new hm-iso | sort -u)" = true ] && break; sleep 3; done
+  hm_docker ps --format '{{.Names}} {{.Status}}'; zones; works "after a reboot"; hm setup --check
+  [ "$(hm run new -- sh -c 'cat ~/marker')" = keep ] || fail "the home folder"
+}
 back() {   # to 0.2, and 0.3 again, and removed. The project runs all the time
   HM_DOWNLOAD_URL="file://$PWD/dist/test/v02" bash install.sh; ! hm version | grep 99 || fail "not back"; untouched "going back"
   HM_DOWNLOAD_URL="file://$PWD/dist/test/new" bash install.sh; [ "$(hm version)" = 99.0.0 ] || fail "not 0.3 again"; untouched "0.3 again"
@@ -145,6 +245,8 @@ denials() {   # what is new in the audit log since the last time, each kind once
   echo "$(($(wc -l < "$all.new") - n)) new"; mv "$all.new" "$all"
 }
 case "${1:-}" in
-  prepare|old|build|project|new|enter|moved|tools|acp|inner|port|downup|kept|back|denials) "$1" ;;
+  prepare|old|build|project|mine|new|setup|beside|reload|olddocker|newport|undo|enter|moved|tools|acp|inner|port|downup|kept|keptnew|back|denials) "$@" ;;
+  it) shift; HM_THROWAWAY=1 packaging/it.sh "$@" ;;
+  break-out) HM_THROWAWAY=1 packaging/break-out.sh ;;
   *) echo "no part called ${1:-}" >&2; exit 1 ;;
 esac

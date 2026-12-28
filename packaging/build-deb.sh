@@ -93,9 +93,11 @@ compiled=/usr/share/harness-manager/hmlib/__pycache__   # by after_install, so t
 # --- the .rpm: exactly that. cpio is for "hm update", which looks into the next .rpm.
 # bash-completion is required, because dnf can leave out what is only recommended.
 # The macros keep the files as they are and the name of this machine out of the package.
-# An rpm cannot refuse to be replaced by an older one, so only install.sh stops a step back to 0.2.
+# An rpm is not asked before another version replaces it, but the installed one may have a trigger on that. So hm
+# watches its own name, and stops a step back to 0.2 there, as the .deb does in its prerm.
 cp -a "$root" "$tmp/fedora"
 install -D -m 644 completion/_hm "$tmp/fedora/usr/share/zsh/site-functions/_hm"
+install -D -m 644 packaging/hm-docker-fedora.conf "$tmp/fedora/usr/lib/systemd/system/hm-docker.service.d/fedora.conf"
 in_spec() { sed 's/%/%%/g' <<<"$1"; }
 cat > "$tmp/spec" <<EOT
 Name: harness-manager
@@ -116,6 +118,11 @@ old="\$(cat /usr/share/harness-manager/VERSION 2>/dev/null)" || old=
 $(in_spec "$before_install")
 %post
 $(in_spec "$after_install")
+%triggerprein -- harness-manager < 0.3.0
+if [ -L /etc/systemd/system/multi-user.target.wants/hm-docker.service ]; then
+  echo "harness-manager: hm 0.2 cannot run the new projects. As your normal user, run this first: hm setup --undo" >&2
+  exit 1
+fi
 %preun
 if [ "\$1" = 0 ]; then
 $(in_spec "$before_removal")
@@ -125,7 +132,7 @@ fi
 $after_removal
 %files
 %defattr(-,root,root)
-$(cd "$tmp/fedora" && find usr/share/harness-manager usr/share/doc/harness-manager -type d -printf '%%dir /%p\n')
+$(cd "$tmp/fedora" && find usr/share/harness-manager usr/share/doc/harness-manager usr/lib/systemd/system/hm-docker.service.d -type d -printf '%%dir /%p\n')
 $(find "$tmp/fedora" \( -type f -o -type l \) -printf '/%P\n')
 EOT
 rpmbuild -bb --quiet --define "_topdir $tmp/rpm" --define '_buildhost localhost' --define '__os_install_post %{nil}' "$tmp/spec"
