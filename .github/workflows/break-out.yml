@@ -1,0 +1,25 @@
+name: break-out
+# An optional extra: acts as a hostile agent and tries to get out of throwaway containers on
+# GitHub's test machines. package.yml, which publishes releases, does not know about it.
+on:
+  workflow_dispatch:         # GitHub offers this only once the file is on the default branch
+  push:
+    branches: [break-out]    # until then
+
+permissions:
+  contents: read
+
+jobs:
+  break-out:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: shellcheck -s bash -S error packaging/break-out.sh packaging/it.sh
+      - run: packaging/build-deb.sh
+      - run: packaging/break-out.sh

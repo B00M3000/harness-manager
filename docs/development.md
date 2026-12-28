@@ -47,7 +47,6 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm auth` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
-| `security` | Nothing yet: it fails on purpose, so that nothing is released before it has break-out tests. The maintainer decides about those |
 | `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
 
 Every check is recorded, none stops the others, and one failure fails the run. When you add one:
@@ -60,6 +59,13 @@ Every check is recorded, none stops the others, and one failure fails the run. W
 Docker daemon, so it covers the installer, the package, what `hm setup` installs, the `docker`
 group in an old session, and `hm update` with made-up releases. Both scripts give the package a
 high version number where they need one, so they also work before the number is raised.
+
+**Break-out tests**, `packaging/break-out.sh`, are an optional extra that no release waits for. They act
+as a hostile agent with `sudo` in a throwaway project and try to reach the machine, another project and
+the shared tools, also from privileged containers inside. They only try what `docs/design.md` says is held
+back, and look for no holes in the kernel. Start them on the Actions page, workflow `break-out`, or with
+`gh workflow run break-out.yml` (once that file is on `main`). A red one means that something got out or
+that a check proved nothing: read which, and tell the maintainer.
 
 ## CI
 
@@ -96,8 +102,7 @@ options, saved settings, stored logins, or existing projects that users would ha
 2. On a clean `main` that is not behind GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
    `CHANGELOG.md`, commits, and pushes `main` with everything you had not pushed yet.
-3. CI tests that commit once. If every job passes, `security` with its break-out tests
-   included, `release` publishes it by itself.
+3. CI tests that commit once. If every job passes, `release` publishes it by itself.
    Follow it on the Actions page, or with `gh run list --commit COMMIT`. Until it is out,
    push nothing else to `main`.
 

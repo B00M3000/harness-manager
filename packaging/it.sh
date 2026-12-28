@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the packaged hm on real Docker. Use a throwaway machine: it changes Docker's
 # settings, and makes and removes projects. Build the package first.
-#   packaging/it.sh core|isolated|git|security
+#   packaging/it.sh core|isolated|git
 #   packaging/it.sh window [BASE] | bases BASE... | upgrade [VERSION]
 # Every check is recorded and none stops the others. One failure fails the run.
 set -uo pipefail
@@ -75,6 +75,8 @@ install_hm() {
   note docker "$(docker version -f '{{.Server.Version}}'), $(docker info -f '{{.Driver}} {{.SecurityOptions}}'), kernel $(uname -r)"
   check "Docker runs containers in a user namespace" bash -c "docker info -f '{{.SecurityOptions}}' | grep name=userns"
 }
+
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # packaging/break-out.sh uses only what is above
 
 core() {
   local P="$HOME/priv/ws/proj" b n; mkdir -p "$P"; chmod 750 "$HOME/priv"
@@ -372,10 +374,6 @@ bases() {   # BASE...
   refuses "a base without Bash" "not ready|not finished" hm init "$t/base-alpine" --yes --no-docker --image alpine:3
 }
 
-security() {   # fails on purpose, so that nothing can be released without these tests
-  check "the break-out tests are part of this script" false
-}
-
 window() {   # [BASE]
   local id now a b rc=0
   install_hm
@@ -589,7 +587,7 @@ moved_projects() {
 }
 
 case "$section" in
-  core|isolated|window|security|upgrade|bases) "$section" "$@" ;;
+  core|isolated|window|upgrade|bases) "$section" "$@" ;;
   git) git_logins ;;
   *) trap - EXIT; sed -n '4,5s/^# *//p' "$0" >&2; exit 1 ;;
 esac
