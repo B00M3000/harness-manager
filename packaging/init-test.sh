@@ -18,7 +18,7 @@ echo "== interactive, without a repository"
 printf '\n%s\n\n\n\nTest Person\ntest@example.com\nn\n2g\n3456\ny\n' "$t/tty1" > "$t/answers"
 script -qec "hm init" /dev/null < "$t/answers" | tail -25
 [ "$(docker exec hm-tty1 git config --global user.email)" = test@example.com ] || fail "commit email"
-docker port hm-tty1 | grep -q '127.0.0.1:3456' || fail "port"
+docker port hm-tty1 | grep '127.0.0.1:3456' >/dev/null || fail "port"
 [ -z "$(docker ps -q --filter name=hm-tty1-docker)" ] || fail "Docker daemon started"
 mem() { docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' "hm-$1"; }
 [ "$(mem tty1)" = "2147483648 2147483648" ] || fail "2g memory cap: $(mem tty1)"
