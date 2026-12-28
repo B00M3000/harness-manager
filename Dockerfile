@@ -66,6 +66,8 @@ ARG GID=1000
 ARG EXTRA_PACKAGES=
 
 # The dnf list is longer because Debian has tools such as find and tar already.
+# fj needs OpenSSL 3. Asking for the library finds its package on Fedora 45, which has
+# moved to OpenSSL 4, and on older versions.
 RUN if command -v apt-get >/dev/null; then \
       apt-get update \
       && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -76,7 +78,7 @@ RUN if command -v apt-get >/dev/null; then \
       dnf install -y --setopt=install_weak_deps=False \
         ca-certificates curl git openssh-clients ripgrep fd-find jq less procps-ng \
         gcc gcc-c++ make patch python3 shadow-utils findutils diffutils gawk \
-        which tar gzip xz ${EXTRA_PACKAGES} \
+        which tar gzip xz 'libssl.so.3()(64bit)' ${EXTRA_PACKAGES} \
       && dnf clean all; \
     else echo "The base image must be based on Debian, Ubuntu or Fedora: it has neither apt-get nor dnf." >&2; exit 1; fi
 

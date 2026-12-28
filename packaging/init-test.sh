@@ -79,7 +79,10 @@ for b in go:'go version' rust:'cargo --version' java:'java -version' ubuntu:'cat
   if [ "$n" = base-fedora ]; then
     docker exec -e HM_PROJECT="$n" "hm-$n" bash -ec '
       gh --version; gt --version; docker --version; rpm -q ImageMagick nss_wrapper; magick -version
-      if command -v fj; then fj version; fi
+      if command -v fj; then
+        fj version
+        fj --host https://codeberg.org repo view forgejo-contrib/forgejo-cli || echo "::warning::fj could not read Codeberg"
+      fi
       find --version; which tar xz gcc make; python3 -m venv /tmp/venv
       git init -q .; git config user.name T; git config user.email t@example.com
       date > new.txt; git add .; git commit -qm test

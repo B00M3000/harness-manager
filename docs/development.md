@@ -107,7 +107,8 @@ new tools by upgrading `hm`, then running `hm build` and `hm up PROJECT`.
 - **Antigravity's installer** takes only `--dir`. Third-party guides list other
   flags that do not exist.
 - **`tea` was retired** in favour of `gt`, which needs Gitea 28 or newer.
-- **`fj`** needs glibc 2.38 or newer, and its version command is `fj version`, not
+- **`fj`** needs glibc 2.38 or newer and OpenSSL 3 (Fedora 45 has 4, so the `Dockerfile`
+  adds the older library), and its version command is `fj version`, not
   `fj --version`.
 - **Codeberg has outages** (504 errors). Builds continue without `fj`, so a missing
   `fj` may just mean the build ran during one. A cached layer keeps it missing:
