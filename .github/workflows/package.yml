@@ -19,14 +19,11 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
-      - name: Test hm setup on a clean Ubuntu
+      - name: Test install.sh on clean systems
         run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -ec '
-            apt-get update -qq && apt-get install -y -qq sudo /dist/*.deb >/dev/null
-            useradd -m dev && echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev
-            su dev -c "hm setup"
-            docker compose version
-            id -nG dev | grep -w docker'
+          for image in ubuntu:24.04 debian:13; do
+            docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
+          done
       - run: packaging/smoke-test.sh
       - run: packaging/init-test.sh
         env:
@@ -35,7 +32,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: deb
-          path: dist/*.deb
+          path: dist
 
   release:
     if: github.ref_type == 'tag'
@@ -47,6 +44,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: deb
-      - run: gh release create "$GITHUB_REF_NAME" *.deb --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - uses: actions/checkout@v5
+        with:
+          path: repo
+      - name: Publish with the changelog entry as notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$1=="##"{on=($2==v)} on && $1!="##"' repo/CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" *.deb latest/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Install from the published release
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | bash
+          test "v$(hm version)" = "$GITHUB_REF_NAME"

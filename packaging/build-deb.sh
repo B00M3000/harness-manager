@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="$(cat VERSION)"
+[[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "VERSION must be MAJOR.MINOR.PATCH, not $version" >&2; exit 1; }
 root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 share="$root/usr/share/harness-manager"
@@ -44,3 +45,7 @@ chmod 755 "$root/DEBIAN/postinst"
 
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$root" "dist/harness-manager_${version}_all.deb"
+# Fixed names, so install.sh can always fetch the latest release.
+mkdir -p dist/latest
+cp "dist/harness-manager_${version}_all.deb" dist/latest/harness-manager.deb
+(cd dist/latest && sha256sum harness-manager.deb > SHA256SUMS)

@@ -9,11 +9,13 @@ inside, and connect editors over ACP.
 Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.
 
 ```bash
-gh release download --repo B00M3000/harness-manager --pattern '*.deb' --dir /tmp --clobber
-sudo apt install /tmp/harness-manager_*_all.deb
-hm setup       # first install only; then log out and back in
+curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 hm init        # asks a few questions, then builds and starts the project
 ```
+
+The installer checks the download, installs the `.deb` and runs `hm setup`. Log out
+and back in before `hm init` if it adds you to the `docker` group. To do it by
+hand, download the `.deb` from the releases page and `sudo apt install` it.
 
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
 to the `docker` group. That group is equivalent to root access on the machine.
@@ -23,10 +25,9 @@ On other distros, clone the repo and link the script instead:
 
 ### Upgrade
 
-Delete older downloads (`rm -f /tmp/harness-manager_*.deb`), repeat the first two
-commands, then run `hm build`, and `hm up PROJECT` for each project. Logins, code and
-Docker images inside projects are kept. `hm up` tells you if the image is out of
-date.
+Run the install command again, then `hm build`, and `hm up PROJECT` for each
+project. Logins, code and Docker images inside projects are kept. `hm up` tells
+you if the image is out of date.
 
 ## Set up a project
 
@@ -104,10 +105,12 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 
 ## Release
 
-1. Change the tool versions in `Dockerfile` if needed. Antigravity has no pinned
-   version; each day's first build takes the latest.
-2. Set the new number in `VERSION` and commit.
-3. Tag it and push: `git tag v0.2.0 && git push origin main v0.2.0`
+Versions follow [semantic versioning](https://semver.org).
 
-GitHub Actions builds the image, tests it, and attaches the `.deb` to a release.
-To build the package locally, run `packaging/build-deb.sh`.
+1. Change the tool versions in `Dockerfile` if needed. Antigravity and `gh` have
+   no pinned version; each build takes the latest.
+2. List the changes under `## Unreleased` in `CHANGELOG.md`, commit and push.
+3. Run `packaging/release.sh patch`, `minor` or `major`.
+
+GitHub Actions builds the image, tests it, and publishes the `.deb`. To build the
+package locally, run `packaging/build-deb.sh`.
