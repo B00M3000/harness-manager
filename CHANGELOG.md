@@ -7,9 +7,9 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## 0.2.1 - 2026-12-28
 
-- `hm` works right after the install. No `newgrp docker` or logging out. On systems
-  without `sg`, such as some Ubuntu 26.04 installs, it uses `sudo`, which may ask for
-  your password. The plain `docker` command still needs a new login.
+- `hm` works right after the install. No `newgrp docker` or logging out. Where
+  `sg` is missing or cannot do this (Ubuntu 26.04, Debian 13), it uses `sudo`, which
+  may ask for your password. The plain `docker` command still needs a new login.
 - CI also tests Ubuntu 26.04.
 - GitHub logins work for `git` inside Antigravity too.
 - Plain `claude`, `qwen` or `agy` in `hm enter` uses the default account, so the
