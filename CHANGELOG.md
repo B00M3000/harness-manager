@@ -5,6 +5,13 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- `hm ls` lists projects, not containers: one line each, with the state, whether its
+  private Docker is ready, and the folder. Projects that are not started are listed too.
+- Tab completes commands, project names, tools and accounts in bash. Open a new
+  terminal after the upgrade.
+- Clear messages instead of Docker's own when a project is stopped or does not exist.
+  `hm up` and `hm down` no longer print container names.
+
 ## 0.2.3 - 2026-12-28
 
 - Git logins just work. After `hm init`, `hm auth`, or a login with `fj`, `gt` or `gh`

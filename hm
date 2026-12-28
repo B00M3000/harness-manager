@@ -14,7 +14,7 @@
 # hm accounts PROJECT            list the harness accounts you have used
 # hm config PROJECT              show its settings and where they are saved
 # hm down PROJECT                remove its containers; code, logins, images stay
-# hm ls                          list containers
+# hm ls                          list your projects
 # hm update [--check]            upgrade hm itself (hm update --help)
 # hm version                     show the installed version
 #
@@ -120,7 +120,6 @@ enter_project() {   # [PROJECT] [--] [CMD...]
     not_root
     if [ -f "$conf_dir/$name.env" ] || [ -z "$dir" ]; then load_project "$name"; else load_project "$dir"; fi
     name="$PROJECT_NAME" dir="$PROJECT_DIR"
-    echo "Starting $name" >&2
     start_project "$name" >&2
   fi
   # Same folder as outside, when that is inside the project.
@@ -138,7 +137,7 @@ start_project() {
   local old built files p
   [ -d "$PROJECT_DIR" ] || die "$PROJECT_DIR does not exist"
   old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
-  [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "hm-$PROJECT_NAME already belongs to $old"
+  [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "There already is a project called $PROJECT_NAME, in $old"
   built="$(image_version)" || die "No image yet. Run: hm build${1:+ $1}"
   [ "$built" = "$version" ] \
     || echo "Note: the image is from version ${built:-unknown}, hm is $version. Run: hm build" >&2
@@ -158,9 +157,53 @@ start_project() {
     files+=(-f "$conf_dir/$PROJECT_NAME.ports.yaml")
   fi
   docker volume create hm-accounts >/dev/null
-  docker compose "${files[@]}" up -d --no-build --remove-orphans
+  echo "Starting $PROJECT_NAME. The first time, this can take a minute." >&2
+  docker compose --progress quiet "${files[@]}" up -d --no-build --remove-orphans
   # For logins made before the image had this. Older images do not have it at all.
   timeout 30 docker exec "hm-$PROJECT_NAME" /opt/hm/libexec/git-login sync </dev/null >/dev/null 2>&1 || true
+}
+need_running() {   # NAME: says what to do, where Docker would only name a container
+  local running; running="$(docker inspect -f '{{.State.Running}}' "hm-$1" 2>/dev/null || true)"
+  [ "$running" != true ] || return 0
+  need_docker
+  if [ -n "$running" ] || [ -f "$conf_dir/$1.env" ]; then die "$1 is not running. Start it with: hm up $1"; fi
+  die "There is no project called $1. See yours with: hm ls"
+}
+# Projects, not containers: one line each, also for a project that was never started.
+list_projects() {
+  local f name project service state status dir docker width=7
+  local -A folder=() main=() side=()
+  for f in "$conf_dir"/*.env; do
+    [ -f "$f" ] || continue
+    name="$(basename "$f" .env)"; main[$name]="not started"
+    folder[$name]="$(sed -n 's/^PROJECT_DIR=//p' "$f")"
+  done
+  while IFS='|' read -r name project service state status; do
+    [ -n "$project" ] || continue
+    if [ "$service" = docker ] && [ "$name" = "$project-docker" ]; then
+      case "$state $status" in
+        running*"(healthy)"*) side[${project#hm-}]=ready ;;
+        running*starting*) side[${project#hm-}]=starting ;;
+        running*) side[${project#hm-}]="not answering" ;;
+        *) side[${project#hm-}]=stopped ;;
+      esac
+    elif [ "$service" = agent ] && [ "$name" = "$project" ]; then
+      status="${status%% (*}"; status="${status#Up }"
+      case "$state" in running) state="running ($(tr '[:upper:]' '[:lower:]' <<<"$status"))" ;; exited|created|dead) state=stopped ;; esac
+      main[${name#hm-}]="$state"
+    fi
+  done < <(docker ps -a --filter name='^hm-' --format \
+    '{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Status}}')
+  while IFS='|' read -r name dir; do [ -z "${main[$name]:-}" ] || folder[$name]="$dir"; done \
+    < <(docker ps -aq --filter name='^hm-' | xargs -r docker inspect -f '{{slice .Name 4}}|{{.Config.WorkingDir}}')
+  [ "${#main[@]}" -gt 0 ] || { echo "No projects yet. Make one with: hm init"; return; }
+  for name in "${!main[@]}"; do [ "${#name}" -le "$width" ] || width="${#name}"; done
+  printf "%-${width}s  %-26s  %-13s  %s\n" PROJECT STATE DOCKER FOLDER
+  while IFS= read -r name; do
+    docker=-; case "${main[$name]}" in running*) docker="${side[$name]:--}" ;; esac
+    dir="${folder[$name]:-}"; case "$dir/" in "$HOME"/*) dir="~${dir#"$HOME"}" ;; esac
+    printf "%-${width}s  %-26s  %-13s  %s\n" "$name" "${main[$name]}" "$docker" "$dir"
+  done < <(printf '%s\n' "${!main[@]}" | sort)
 }
 in_project() { docker exec -i "hm-$PROJECT_NAME" "$@"; }
 # Sent along, not taken from the image: projects made before 0.2.3 do not have it.
@@ -193,7 +236,7 @@ auth_server() {   # gitea|forgejo URL; token from HM_GIT_TOKEN, otherwise asked 
   # The token travels on stdin, so it never shows in a process list.
   printf '%s\n' "$token" | git_login login "$kind" "$url"
 }
-case "${1:-}" in setup|update|version|"") ;; *) join_docker_group "$@" ;; esac
+case "${1:-}" in setup|update|version|__complete|"") ;; *) join_docker_group "$@" ;; esac
 export HM_VERSION="$version" HM_UID="$(id -u)" HM_GID="$(id -g)"
 
 case "${1:-}" in
@@ -241,16 +284,14 @@ case "${1:-}" in
     echo "Ready: hm run $PROJECT_NAME claude" ;;
   run)
     [ $# -ge 3 ] || usage
-    name="$2"; shift 2
+    name="$2"; shift 2; need_running "$name"
     exec docker exec -it "hm-$name" harness "$@" ;;
   acp)
-    [ $# -eq 3 ] || usage
+    [ $# -eq 3 ] || usage; need_running "$2"
     exec docker exec -i "hm-$2" harness --acp "$3" ;;   # no -t: a TTY corrupts the JSON
   auth)
     [ $# -ge 3 ] || usage
-    PROJECT_NAME="$2"
-    need_docker
-    [ "$(docker inspect -f '{{.State.Running}}' "hm-$PROJECT_NAME" 2>/dev/null || true)" = true ] || die "$PROJECT_NAME is not running. Start it with: hm up $PROJECT_NAME"
+    PROJECT_NAME="$2"; need_running "$2"
     case "$3" in
       github) auth_github ;;
       gitea|forgejo) [ $# -eq 4 ] || usage; auth_server "$3" "$4" ;;
@@ -259,7 +300,7 @@ case "${1:-}" in
   enter|shell)
     need_docker; shift; enter_project "$@" ;;
   accounts)
-    [ $# -eq 2 ] || usage
+    [ $# -eq 2 ] || usage; need_running "$2"
     docker exec "hm-$2" bash -c 'cd ~/.accounts && for d in */*/; do [ -d "$d" ] || continue; d="${d%/}"; echo "${d/\//@}"; done' ;;
   config)
     [ $# -eq 2 ] || usage
@@ -267,12 +308,15 @@ case "${1:-}" in
     echo "# $conf_dir/$2.env"; cat "$conf_dir/$2.env" ;;
   down)
     [ $# -eq 2 ] || usage
-    docker compose -p "hm-$2" down ;;
+    docker compose --progress quiet -p "hm-$2" down
+    echo "$2 is stopped. Its code and logins are kept. Start it again with: hm up $2" ;;
   update)
     shift; . "$here/update.sh"; hm_update "$@" ;;
+  __complete)   # for Tab in the shell; not in the help
+    . "$here/complete.sh"; complete_line "${2:-}" ;;
   version)
     echo "$version" ;;
   ls)
-    docker ps -a --filter name='^hm-' --format 'table {{.Names}}\t{{.Status}}' ;;
+    need_docker; list_projects ;;
   *) usage ;;
 esac

@@ -16,6 +16,7 @@ changing how containers, logins or Docker work.
 | `hm` | The CLI on the host. The comment block at the top is also the help text |
 | `init.sh` | `hm init`; sourced by `hm`, so it uses `hm`'s functions and variables |
 | `update.sh` | `hm update`; sourced by `hm`. The new version finishes the upgrade |
+| `complete.sh` | What Tab suggests; sourced by `hm` |
 | `harness` | Runs inside the container: picks the account, starts the tool |
 | `git-login` | Runs inside the container: Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth`. `hm` also sends it into older containers |
 | `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
@@ -31,6 +32,7 @@ changing how containers, logins or Docker work.
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
 | `packaging/git-login-test.sh` | Tests `git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
+| `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
 | `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |
@@ -65,6 +67,7 @@ Behaviour:
 When you add something:
 
 - **A command:** add it to the `case` in `hm` and to the comment block at the top.
+  Say in `suggest` in `complete.sh` what Tab offers after it.
   `usage` prints lines 2-21, so change that range if the block grows.
 - **A setting:** add it to the `settings` array and `finish_settings` in `hm`,
   export it if Compose needs it, then add the option, question, summary line and
