@@ -8,6 +8,7 @@
 # It updates VERSION and CHANGELOG.md, commits, and pushes main with any commits you
 # have not pushed yet. GitHub Actions tests that commit. If everything passes, it
 # publishes the .deb it tested and makes the tag. Do not make the tag yourself.
+# Only the newest commit on main is published, so a later push starts the tests over.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "$*" >&2; exit 1; }
@@ -17,7 +18,7 @@ case "${1:-}" in
   minor) minor=$((minor + 1)) patch=0 ;;
   patch) patch=$((patch + 1)) ;;
   current) ;;
-  *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
 esac
 old="$(cat VERSION)" new="$major.$minor.$patch"
 actions=https://github.com/B00M3000/harness-manager/actions
@@ -27,7 +28,7 @@ actions=https://github.com/B00M3000/harness-manager/actions
 git fetch -q --tags origin main
 git merge-base --is-ancestor origin/main HEAD || die "GitHub has commits that your main does not. Pull first."
 released() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
-! released "$new" || die "v$new is already released."
+! released "$new" || die "v$new is already released. Use patch, minor or major for a new number."
 
 # After failed tests, the number has its heading already. Take that out, so that its
 # notes and any new ones end up under one heading.
@@ -43,8 +44,11 @@ if [ "$old" = "$new" ] && cmp -s "$log" CHANGELOG.md && [ "$before" = "$(git rev
 fi
 echo "Release v$new:"; echo "$notes"
 if [ "$before" != "$(git rev-parse origin/main)" ]; then echo "Commits that go out with it:"; git --no-pager log --oneline origin/main..HEAD; echo; fi
-[ "$old" = "$new" ] || released "$old" || echo "Careful: v$old is not released. Its tests are running, or one failed. To finish that one instead, use: current"
+[ "$old" = "$new" ] || released "$old" || echo "Careful: v$old is not released. Its tests are running, or one failed. If you go on, it never will be, and its notes are not in those of v$new. To finish that one instead, use: current"
 if [ -z "${YES:-}" ]; then read -rp "Push it, and publish it if the tests pass? [y/N]: " reply; [[ "$reply" = [Yy]* ]] || die "Nothing was changed."; fi
+# While the question waited, an earlier commit with this number can have been published.
+git fetch -q --tags origin main
+! released "$new" || die "v$new was released just now, from an earlier commit. Nothing was changed. Use patch, minor or major for a new number."
 echo "$new" > VERSION
 cat "$log" > CHANGELOG.md
 git diff --quiet || git commit -qam "Release v$new"
@@ -54,4 +58,6 @@ cat <<END
 v$new is not released yet. GitHub now tests commit $(git rev-parse --short HEAD), and publishes it by itself if every test passes.
 Follow it at $actions, or with: gh run list --commit $(git rev-parse HEAD)
 If a test fails, nothing is published and there is no tag. Push a fix to main; the number stays the same.
+Until it is out, any other push to main starts the tests over: only the newest commit is published.
+To stop it, put the last released number back in VERSION and push main before the tests are done.
 END

@@ -113,15 +113,22 @@ Pushes to `main` and pull requests run the CI jobs `build`, `package`, `init` an
 **A new number in `VERSION` on `main` publishes a release**, whether you push it or
 merge it. If every job passes, the same run publishes the `.deb` it tested and makes
 the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
-release, and only with `packaging/release.sh`. While a new number on `main` is not
-released yet, the next push to `main` that passes publishes it.
+release, and only with `packaging/release.sh`.
+
+**Only the newest commit on `main` is published.** While a new number waits for its tests,
+do not push anything else to `main`: the earlier commit is then not published, and the
+tests start over for yours. A fix for the release is the exception.
+
+**To stop a release** before its tag exists, put the last released number back in `VERSION`
+and push `main`. Cancelling the run on the Actions page stops it only until the next push.
 
 To release: list the changes under `## Unreleased`, commit, and run
 `packaging/release.sh patch|minor|major`. It pushes your commits and the number
 together. If a test fails there is no tag and no release: push a fix, the number stays.
 
-Never push a `v*` tag or make a release on the GitHub website. A tag starts nothing, and
-it blocks that number. Sessions that cannot push tags can release, because only `main`
+Never push a `v*` tag or make a release on the GitHub website. A tag blocks that number.
+On a commit from before releases worked this way, it also starts the old release job, which
+publishes after fewer tests. Sessions that cannot push tags can release, because only `main`
 is pushed. If you cannot push `main` either, see `docs/development.md`.
 
 ## Read more

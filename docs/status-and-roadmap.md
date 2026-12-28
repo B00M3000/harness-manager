@@ -36,7 +36,8 @@ Added in 0.2.2:
 
 Changed after 0.2.2: a release is published by the CI run that tested it, and gets its
 tag last. `packaging/release-test.sh` covers `release.sh` and `publish.sh` with a
-stand-in for `gh`: failures half way, a second run, and two commits with one number.
+stand-in for `gh`: failures half way, a second run, left-over drafts, two commits with one
+number, and taking a number back.
 
 ## Not verified
 

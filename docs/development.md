@@ -51,9 +51,14 @@ publishes it.
 | `package` | same, after `build` | The `.deb` installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade |
-| `release` | `main`, if `VERSION` is new and every job above passed | Publishes the release, then installs from it |
+| `release` | `main`, if `VERSION` is new and every job above passed | If the commit is still the newest on `main`: publishes the release, then installs from it |
 
-Forks never publish. `v*` tags start nothing.
+Forks and other branches never publish.
+
+`v*` tags start nothing on commits that have this workflow. GitHub reads the workflow from
+the tagged commit, so on an older commit, or a branch that was not updated since, a tag
+still starts the old `release` job. That one waits for `package` only and publishes before
+the files are there. To close this for a branch, merge `main` into it.
 
 ## Release
 
@@ -72,7 +77,8 @@ options, saved settings, or stored logins that existing users would have to fix.
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
    `CHANGELOG.md`, commits, and pushes `main` with everything you had not pushed yet.
 3. CI tests that commit once. If every job passes, `release` publishes it by itself.
-   Follow it on the Actions page, or with `gh run list --commit COMMIT`.
+   Follow it on the Actions page, or with `gh run list --commit COMMIT`. Until it is out,
+   push nothing else to `main`.
 
 `release` runs `packaging/publish.sh`. It makes a draft, adds
 `harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`, and
@@ -86,13 +92,21 @@ a tag always means that the tests passed, and "latest", which `install.sh` and
 |---|---|
 | A test, because of the change | Push a fix to `main`. The number is still new, so that push is published if it passes. To add notes for the fix, put them under `## Unreleased` and run `packaging/release.sh current`, which moves them under the same number |
 | A test, because of an outage | Run the failed jobs again on the Actions page, or `gh run rerun RUN --failed` |
-| `release` | The same. It replaces a draft that was left behind, or sees that the release is out and only installs from it |
+| `release`, because of an outage | The same. It replaces a draft that was left behind, or sees that the release is out and only installs from it |
+| `release`, and it says that the commit is NOT in the release | The commit was pushed in the seconds in which the one before it was published. Move its notes back under `## Unreleased` and release a new number |
 
-While a number is waiting, every push to `main` that passes can publish it. If two
-commits have the same new number, the first to pass is released and the other is only
-tested. If the other is the later commit, its changes go out with the next number.
-`release` jobs run one at a time, and GitHub keeps only the newest one waiting: an older
-one shows as cancelled.
+**Only the newest commit on `main` is published.** If you push while a number is waiting,
+the earlier commit is not published, even if it passes. Its `release` job says so and stays
+green. The tests start over for your commit, and that one is published if it passes. So a
+fix under the same number is never left out, but every push delays the release. Running the
+jobs of the earlier commit again publishes nothing.
+
+**To stop a release**, put the last released number back in `VERSION` and push `main`
+before the tag exists. The notes can stay where they are; the next `release.sh` moves them.
+Cancelling the run stops it too, but the next push to `main` starts it again.
+
+`release` jobs run one at a time, and GitHub keeps only one waiting: another one shows as
+cancelled. If that is the job of the newest commit, run it again.
 
 **If you cannot push tags:** you do not need to. **If you cannot push `main`:** ask the
 maintainer to run `release.sh`, or open a pull request that changes `VERSION` and gives
@@ -135,7 +149,7 @@ new tools with `hm update`, then running `hm build` and `hm up PROJECT`.
   files, so "latest" would point to a release that `install.sh` and `hm update` cannot
   download. A tag without a release makes `release` stop, unless it is at the commit
   that was tested. To repair either, delete the release and the tag, then run all jobs
-  of the CI run again. v0.1.0 was made this way and has no files; ignore it. `upgrade-test.sh`
+  of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it. `upgrade-test.sh`
   builds it from its tag.
 - **Release tags are made by GitHub**, so they are not in your clone until you run
   `git fetch --tags`. `release.sh` does that itself.

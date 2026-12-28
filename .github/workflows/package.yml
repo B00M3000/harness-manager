@@ -1,6 +1,8 @@
 name: package
-# A push to main with a new number in VERSION is a release: if every job passes, the
-# last one publishes it and makes the tag. Tags themselves start nothing.
+# A push to main with a new number in VERSION is a release: if every job passes, and no
+# newer commit is on main by then, the last job publishes it and makes the tag. Tags are
+# not in this list. But GitHub reads the list from the tagged commit, so a tag on an old
+# commit that still has them there starts the old release job.
 on:
   push:
     branches: [main]
@@ -86,10 +88,11 @@ jobs:
           path: dist
       - run: packaging/upgrade-test.sh 0.1.0
 
-  # Only for a new number on main, and only if every job above passed.
+  # Only for a new number on main, and only if every job above passed. It checks for
+  # main itself, in case someone adds a branch to the list at the top.
   release:
     needs: [build, package, init, upgrade]
-    if: github.event_name == 'push' && needs.build.outputs.new == 'true' && !github.event.repository.fork
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -101,10 +104,12 @@ jobs:
         with:
           name: deb
           path: dist
-      - run: packaging/publish.sh dist
+      - id: publish
+        run: packaging/publish.sh dist
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Install from the published release
+        if: steps.publish.outputs.published != 'false'   # false: a newer commit is on main
         run: |
           tag="v$(cat VERSION)"
           curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/install.sh" | bash

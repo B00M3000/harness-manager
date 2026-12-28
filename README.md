@@ -141,5 +141,6 @@ Versions follow [semantic versioning](https://semver.org).
    new number to `main` together.
 
 GitHub Actions tests that commit. If every test passes, it publishes the `.deb` it
-tested and makes the tag. If one fails, there is no tag and no release. To build the
-package locally, run `packaging/build-deb.sh`.
+tested and makes the tag. If one fails, there is no tag and no release. Push nothing else
+to `main` until it is out: only the newest commit is published. To build the package
+locally, run `packaging/build-deb.sh`.
