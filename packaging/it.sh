@@ -103,7 +103,7 @@ core() {
   check "Docker inside is ready" docker_ready proj
   same "commit identity" t@example.com hm run proj -- git config --global user.email
   same "1 GB of shared memory" 1048576 hm run proj -- sh -c "df -k /dev/shm | awk 'NR==2{print \$2}'"
-  check "hm ls" bash -c "hm ls | grep proj"
+  check "hm ls: since when, and its Docker is ready" retry 60 bash -c "hm ls | grep -E '(^|[^a-z])proj +running \\([a-z0-9 ]+\\) +ready '"
   same "the list for scripts" "proj running True" bash -c "hm ls --json | python3 -c 'import json, sys; [p] = json.load(sys.stdin); print(p[\"name\"], p[\"state\"], p[\"docker\"])'"
   check "hm setup --check" hm setup --check
 

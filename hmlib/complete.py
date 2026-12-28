@@ -109,6 +109,8 @@ def suggest(words):
         return config.ALL_TOOLS
     if command not in OPTIONS:
         return []
+    if before[0] == "up":   # from hm 0.2: a project or a folder
+        return ["--no-docker", *(["--help"] if word.startswith("-") else [])] if word.startswith("-") or [a for a in args if a != "--no-docker"] else [*projects(), ":dirs"]
     if args and command in ("init", "git", "window") and value(args[-1]) is not None:
         return value(args[-1])
     given = [a for n, a in enumerate(args) if not a.startswith("-") and not (n and command in ("init", "git", "window") and value(args[n - 1]) is not None)]

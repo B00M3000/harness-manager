@@ -30,7 +30,7 @@ class FakeDocker:
     def __init__(self):
         self.calls = []        # arguments of every call, without "docker"
         self.inputs = []       # what each call got on stdin (bytes or None), same order
-        self.containers = {}   # name -> {"State": "running"|"exited"|"created", "Labels": {}, "Args": [...]}
+        self.containers = {}   # name -> {"State": "running"|"exited"|"created", "Status": "Up 3 hours", "Labels": {}, "Args": [...]}
         self.volumes = {}      # name -> labels
         self.networks = {}     # name -> labels
         self.rules = []
@@ -131,7 +131,7 @@ class FakeDocker:
         for name, thing in things.items():
             labels = thing["Labels"] if "Labels" in thing else thing
             if all(labels.get(w.partition("=")[0]) == w.partition("=")[2] for w in wanted):
-                rows.append(f"{name}\t{thing['State']}" if "{{.State}}" in " ".join(rest) else name)
+                rows.append(f"{name}\t{thing['State']}\t{thing.get('Status', 'Up 3 hours')}" if "{{.State}}" in " ".join(rest) else name)
         return "".join(r + "\n" for r in rows), "", 0
 
 

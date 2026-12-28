@@ -77,7 +77,7 @@ class Flow(Story, HmTest):
         self.assertIn("hm-app-port-3000", self.docker.containers)
 
         out, _ = self.hm("ls")
-        self.assertRegex(out, rf"app +running +yes +{re.escape(str(self.dir))}")
+        self.assertRegex(out, rf"app +running \(3 hours\) +ready +{re.escape(str(self.dir))}")
         run = self.becomes("run", "app", "claude@work", "-p", "hi")
         self.assertEqual(self.inside(run), ["/opt/hm/launch", "claude@work", "-p", "hi"])
         os.chdir(self.dir)

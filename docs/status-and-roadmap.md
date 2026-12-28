@@ -95,8 +95,6 @@ path, such as `https://example.com/git`, or for an `http://` server if the login
 any login, an SSH address with a port works only if the login could see a repository when it was made,
 and only if its host is the website's host or below it.
 
-Not as in 0.2.4: `hm ls` does not say whether a project's Docker is ready, or since when the project runs.
-
 Limits of `acpx`: prompts that wait in the queue are lost when the project stops; a
 cancelled job also ends with exit code 0; if a tool cannot load an old conversation, acpx starts
 a new one without saying so; Antigravity cannot ask the coordinator multiple-choice questions.

@@ -16,7 +16,7 @@
 | Continue the last Claude conversation | `hm run app claude -c` |
 | Open a shell in the project | `hm enter app` |
 | Run one command inside | `hm run app -- npm test` |
-| See all projects | `hm ls`, or `hm ls --isolated` |
+| See all projects: what runs, since when, and whether its Docker is ready | `hm ls`, or `hm ls --isolated` |
 | See one in full: ports, memory, accounts, what runs | `hm ls app` |
 | Not type names | Press Tab. It knows projects, tools, accounts and options |
 

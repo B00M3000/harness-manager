@@ -45,9 +45,12 @@ def run(args, input=None, check=True, quiet=False):
     return _text(done.stdout)
 
 
-def try_run(args):
-    """(exit code, output). The output includes docker's messages when it failed."""
-    done = _call(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+def try_run(args, timeout=None):
+    """(exit code, output). The output includes docker's messages when it failed. After timeout seconds it is (124, "")."""
+    try:
+        done = _call(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, ""
     out = _text(done.stdout)
     return done.returncode, out if done.returncode == 0 else out + _text(done.stderr)
 

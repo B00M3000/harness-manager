@@ -33,7 +33,7 @@ def check():
         test(docker.inspect("hm-tools", "volume"), "shared tools", "the shared tools are missing", "run: hm update tools")
     else:
         ui.checked(None, "shared tools", "hm gets them when the first project starts")
-    state = projects.states()
+    state, _ = projects.states()
     for p in found:
         if made[p.name]:
             test(state(p) != "unfinished", f"project {p.name}, {state(p)}", f"the setup of project {p.name} did not finish", f"run: hm enter {p.name}")

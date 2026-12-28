@@ -185,10 +185,10 @@ class Projects(CliTest):
     def test_ls(self):
         self.docker.containers["hm-iso"]["State"] = "exited"
         self.hm("ls")
-        self.assertEqual(self.lines(), ["PROJECT  STATE    DOCKER  FOLDER", f"app      running  yes     {self.p.dir}", "",
-                                        "Isolated", "PROJECT  STATE    DOCKER  FOLDER", "iso      stopped  yes     (inside)"])
+        self.assertEqual(self.lines(), ["PROJECT  STATE              DOCKER   FOLDER", f"app      running (3 hours)  ready    {self.p.dir}", "",
+                                        "Isolated", "PROJECT  STATE              DOCKER   FOLDER", "iso      stopped            stopped  (inside)"])
         self.hm("ls", "--isolated")
-        self.assertEqual(self.lines()[1:], ["iso      stopped  yes     (inside)"])
+        self.assertEqual(self.lines()[1:], ["iso      stopped  stopped  (inside)"])
         self.hm("ls", "-q")
         self.assertEqual(self.lines(), ["app", "iso"])
         del self.docker.containers["hm-app"]
@@ -197,6 +197,24 @@ class Projects(CliTest):
         project._unfinished(self.p).touch()
         self.hm("ls")
         self.assertRegex(self.out.getvalue(), r"app +unfinished")
+
+    def test_ls_docker(self):
+        self.docker.on("exec hm-app docker version", code=1)
+        self.docker.containers["hm-iso"]["Status"] = "Up About an hour (healthy)"
+        for status, wanted in (("Up 40 seconds", "starting"), ("Up Less than a second", "starting"), ("Up 2 days", "not answering")):
+            self.docker.containers["hm-app"]["Status"] = status
+            self.hm("ls")
+            self.assertRegex(self.out.getvalue(), rf"app +running \({status[3:].lower()}\) +{wanted}  ")
+        self.assertRegex(self.out.getvalue(), r"iso +running \(about an hour\) +ready  ")
+        self.docker.runner = mock.Mock(side_effect=lambda argv, **kw: type(self.docker).runner(self.docker, argv, **kw) if "version" not in argv
+                                       else (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, kw["timeout"])))   # a project whose programs hang
+        with mock.patch.object(docker, "runner", self.docker.runner):
+            self.hm("ls", "app")
+        self.assertIn("Docker    not answering", self.out.getvalue())
+        self.p.docker = False
+        config.save(self.p)
+        self.hm("ls")
+        self.assertRegex(self.out.getvalue(), r"app +running \(2 days\) +no  ")
 
     def test_ls_nothing(self):
         for p in (self.p, self.iso):
@@ -209,8 +227,8 @@ class Projects(CliTest):
     def test_ls_json(self):
         self.hm("ls", "--json")
         self.assertEqual(json.loads(self.out.getvalue()), [
-            {"name": "app", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir},
-            {"name": "iso", "state": "running", "isolated": True, "docker": True, "folder": None}])
+            {"name": "app", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir, "running_for": "3 hours", "docker_state": "ready"},
+            {"name": "iso", "state": "running", "isolated": True, "docker": True, "folder": None, "running_for": "3 hours", "docker_state": "ready"}])
 
     def test_one_project_in_full(self):
         self.p.ports, self.p.packages, self.p.memory = [3000, "0.0.0.0:8080:80"], ["jq"], "8g"
@@ -218,7 +236,7 @@ class Projects(CliTest):
         self.docker.on("exec hm-app sh -c", out="memory 3221225472 1073741824\naccount claude@work\naccount evil@x\naccount claude@$(id)\nservice db-1\nservice \x1b[2J\n")
         self.docker.on("exec hm-app bash -s", out="claude@work\nbash\n")
         self.hm("ls", "app")
-        self.assertEqual(self.lines(), ["app", "  State     running", f"  Code      {self.p.dir}", "  Image     node:24-trixie plus jq", "  Docker    yes, running: db-1",
+        self.assertEqual(self.lines(), ["app", "  State     running (3 hours)", f"  Code      {self.p.dir}", "  Image     node:24-trixie plus jq", "  Docker    ready, running: db-1",
                                         "  Memory    8g at most, 2.0 GB in use", "  Ports     127.0.0.1:3000 -> 3000, 0.0.0.0:8080 -> 80", "  Accounts  claude@work",
                                         "  Running   claude@work, bash"])
         self.hm("ls", "app", "--json")

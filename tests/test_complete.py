@@ -73,7 +73,7 @@ class Words(unittest.TestCase):
                 ("hm account ", "ls set unset rm export import"), ("hm account set claude@", "claude@work"), ("hm account set claude@work ANTHROPIC_M", "ANTHROPIC_MODEL"), ("hm account export ", ":files"),
                 ("hm account ls --project ", "odd-lib"), ("hm account rm -p odd-lib qw", "qwen qwen@router"), ("hm account rm --y", "--yes"),
                 ("hm setup ", "--check --undo --yes"), ("hm update t", "tools"), ("hm update tools g", "gh gt"), ("hm update --d", "--dry-run"),
-                ("hm up sho", "shop"), ("hm auth shop git", "github gitea"), ("hm accounts sho", "shop")):
+                ("hm up sho", "shop :dirs"), ("hm up ", "odd-lib shelf shop :dirs"), ("hm up shop ", "--no-docker"), ("hm up shop --", "--no-docker --help"), ("hm up --no-docker ", "odd-lib shelf shop :dirs"), ("hm auth shop git", "github gitea"), ("hm accounts sho", "shop")):
             with self.subTest(line):
                 self.assertEqual(self.tab(line), wanted.split())
 
@@ -187,6 +187,7 @@ class RealTab(unittest.TestCase):
         for text, wanted in (("hm wind", ["window"]), ("hm stop sho", ["stop", "shop"]), ("hm run shop claude@w", ["run", "shop", "claude@work"]), ("hm run shop qwen@", ["run", "shop", "qwen@router"]),
                              ("hm set shop mem", ["set", "shop", "memory="]), ("hm set shop memory=n", ["set", "shop", "memory=none"]), ("hm set shop port-=3", ["set", "shop", "port-=3000"]),
                              ("hm git shop --us", ["git", "shop", "--use"]), ("hm git shop --use g", ["git", "shop", "--use", "github-me"]), ("hm init fol", ["init", "folder/"]),
+                             ("hm up fol", ["up", "folder/"]), ("hm up sho", ["up", "shop"]), ("hm up shop --no", ["up", "shop", "--no-docker"]),
                              ("hm account export fol", ["account", "export", "folder/"])):
             with self.subTest(shell=shell, text=text):
                 got = self.tab(text)

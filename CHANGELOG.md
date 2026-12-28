@@ -32,8 +32,7 @@ What works differently:
   `accounts` is `account ls`; `config` is `ls PROJECT`; `enter PROJECT -- COMMAND` is
   `run PROJECT -- COMMAND`; `version` is `--version`.
 - `hm down` and `hm stop` ask first. Scripts need `--yes`.
-- `hm ls` says under DOCKER whether a project has its own Docker, not whether that is ready, and no longer
-  since when a project runs. Scripts should read `hm ls --json`.
+- `hm ls` prints different columns, with isolated projects in a table of their own. Scripts should read `hm ls --json`.
 - A new project cannot be called `claude`, `qwen` or `agy`.
 - `acpx`, and new models for Qwen Code, need no `hm build` and no restart: every project has them.
 - A new account needs `hm run --new`, so a typing mistake does not make one.

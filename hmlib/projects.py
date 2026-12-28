@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from . import config, docker, plan, project, ui
@@ -9,6 +10,7 @@ from .errors import HmError
 
 SIGNS = {"running": "on", "unfinished": "half", "stopped": "off"}
 COLOURS = {"running": "green", "unfinished": "yellow", "stopped": "dim"}
+DOCKER_COLOURS = {"ready": "green", "starting": "yellow", "not answering": "red"}
 
 
 def add_yes(parser):
@@ -26,17 +28,35 @@ true"""
 
 
 def states():
-    """A function that says of a project: "running", "stopped", or "unfinished" when its setup failed."""
-    code, text = docker.try_run(["ps", "-a", "--filter", "label=hm.role=project", "--format", "{{.Names}}\t{{.State}}"])
+    """Two functions that say of a project: "running", "stopped", or "unfinished" when its setup failed; and since
+    when it runs, for example "3 hours", or None."""
+    code, text = docker.try_run(["ps", "-a", "--filter", "label=hm.role=project", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"])
     if code != 0:
         docker.info()   # says what to do when Docker cannot be reached
         raise HmError(f"Docker does not list the projects. {docker.reason(text)}")
-    found = dict(line.split("\t", 1) for line in text.splitlines())
-    return lambda p: ("unfinished" if project._unfinished(p).exists() else "running" if found.get(p.container) == "running" else "stopped")
+    found = {name: status.partition(" (")[0].removeprefix("Up ").lower() for name, state, status in
+             (line.split("\t", 2) for line in text.splitlines()) if state == "running"}
+    return (lambda p: "unfinished" if project._unfinished(p).exists() else "running" if p.container in found else "stopped",
+            lambda p: found.get(p.container))
 
 
-def _facts(p, state):
-    return {"name": p.name, "state": state, "isolated": p.isolated, "docker": p.docker, "folder": None if p.isolated else p.dir}
+def docker_states(shown, state, since):
+    """{name: state of the project's own Docker}, None for a project without one. Asks all at once, as one that hangs
+    takes seconds. Only the exit code counts, because a project can answer what it likes."""
+    def ask(p):
+        if not p.docker:
+            return None
+        if state(p) != "running":
+            return "stopped"
+        code, _ = docker.try_run(plan.exec_args(p, ["docker", "version", "--format", "{{.Server.Version}}"], tty=False, cwd="/", interactive=False), timeout=5)
+        return "ready" if code == 0 else "starting" if "second" in since(p) else "not answering"
+    with ThreadPoolExecutor(16) as pool:
+        return dict(zip([p.name for p in shown], pool.map(ask, shown)))
+
+
+def _facts(p, state, since, inner):
+    return {"name": p.name, "state": state(p), "isolated": p.isolated, "docker": p.docker, "folder": None if p.isolated else p.dir,
+            "running_for": since(p) if state(p) == "running" else None, "docker_state": inner[p.name]}
 
 
 def _more(p, state):
@@ -70,43 +90,48 @@ def ls(argv):
         for p in found:
             ui.out(p.name)
         return
-    state = states()
+    state, since = states()
+    inner = docker_states(found, state, since)
     if a.json:
-        facts = [_facts(p, state(p)) | (_more(p, state(p)) if a.project else {}) for p in found]
+        facts = [_facts(p, state, since, inner) | (_more(p, state(p)) if a.project else {}) for p in found]
         ui.out(json.dumps(facts[0] if a.project else facts, indent=2))
     elif a.project:
-        show(found[0], state(found[0]))
+        show(found[0], state(found[0]), since(found[0]), inner[found[0].name])
     elif not found:
         ui.say("No isolated projects. Make one with: hm init --isolated" if a.isolated else "No projects yet. Make one with: hm init")
     else:
         normal, isolated = [p for p in found if not p.isolated], [p for p in found if p.isolated]
         if normal:
-            _table(normal, isolated, state)
+            _table(normal, isolated, state, since, inner)
         if normal and isolated:
             ui.out()
         if isolated:
             if not a.isolated:
                 ui.title("Isolated")
-            _table(isolated, normal, state)
+            _table(isolated, normal, state, since, inner)
 
 
-def _table(shown, others, state):
-    rows, beside = ([[p.name, (state(p), COLOURS[state(p)]), "yes" if p.docker else "no", "(inside)" if p.isolated else ui.home(p.dir)] for p in these]
+def _running(state, since):
+    return (f"running ({since})" if state == "running" and since else state, COLOURS[state])
+
+
+def _table(shown, others, state, since, inner):
+    rows, beside = ([[p.name, _running(state(p), since(p)), (inner[p.name] or "no", DOCKER_COLOURS.get(inner[p.name], "dim")), "(inside)" if p.isolated else ui.home(p.dir)] for p in these]
                     for these in (shown, others))
     ui.table(("PROJECT", "STATE", "DOCKER", "FOLDER"), rows, signs=[SIGNS[state(p)] for p in shown], beside=beside)
 
 
-def show(p, state):
+def show(p, state, since, inner):
     more = _more(p, state)
     ui.title(p.name)
     memory = "no cap" if p.memory == "none" else f"{p.memory} at most"
     if more.get("memory_used") is not None:
         memory += f", {more['memory_used'] / (1 << 30):.1f} GB in use"
     services = more.get("services")
-    rows = [("State", (state, COLOURS[state])),
+    rows = [("State", _running(state, since)),
             ("Code", f"only inside, in {p.code_dir}" if p.isolated else ui.home(p.dir)),
             ("Image", p.image + (f" plus {' '.join(p.packages)}" if p.packages else "")),
-            ("Docker", ("yes" + (f", running: {', '.join(services)}" if services else "")) if p.docker else "no"),
+            ("Docker", (inner or "no") + (f", running: {', '.join(services)}" if services else "")),
             ("Memory", memory),
             ("Ports", ", ".join(f"{x['address']}:{x['port']} -> {x['port_inside']}" for x in more["ports"]) or "none")]
     if "accounts" in more:
