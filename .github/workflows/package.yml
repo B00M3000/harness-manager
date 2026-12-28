@@ -1,0 +1,29 @@
+name: package
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches VERSION
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - run: packaging/build-deb.sh
+      - run: sudo apt-get install -y ./dist/*.deb
+      - name: Allow rootless Docker on Ubuntu
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: packaging/smoke-test.sh
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --verify-tag --generate-notes

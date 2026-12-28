@@ -10,6 +10,7 @@ services:
         UID: ${HM_UID:-1000}
         GID: ${HM_GID:-1000}
         AGY_REFRESH: ${AGY_REFRESH:-none}
+        HM_VERSION: ${HM_VERSION:-dev}
     container_name: hm-${PROJECT_NAME}
     init: true
     restart: unless-stopped

@@ -6,13 +6,25 @@ inside, and connect editors over ACP.
 
 ## Setup
 
-Needs Docker with Compose on Linux. Run as a normal user who can use Docker.
+Needs Debian or Ubuntu with Docker and its Compose plugin. Run `hm` as a normal
+user who can use Docker, not with sudo.
 
 ```bash
-sudo ln -sf "$PWD/hm" /usr/local/bin/hm
+gh release download --repo B00M3000/harness-manager --pattern '*.deb' --dir /tmp --clobber
+sudo apt install /tmp/harness-manager_*_all.deb
 hm build
 hm up ~/code/myproject
 ```
+
+On other distros, clone the repo and link the script instead:
+`sudo ln -sf "$PWD/hm" /usr/local/bin/hm`
+
+### Upgrade
+
+Delete older downloads (`rm -f /tmp/harness-manager_*.deb`), repeat the first two
+commands, then run `hm build` and `hm up` for each project. Logins, code and
+Docker images inside projects are kept. `hm up` tells you if the image is out of
+date.
 
 ## Use
 
@@ -59,7 +71,12 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
   able to write to the project folder.
 - Ubuntu 24.04+ may need `kernel.apparmor_restrict_unprivileged_userns=0`.
 
-## Update
+## Release
 
-Change the versions in `Dockerfile`, run `hm build`, then `hm up` again.
-Antigravity has no pinned version; each day's first build takes the latest.
+1. Change the tool versions in `Dockerfile` if needed. Antigravity has no pinned
+   version; each day's first build takes the latest.
+2. Set the new number in `VERSION` and commit.
+3. Tag it and push: `git tag v0.2.0 && git push origin main v0.2.0`
+
+GitHub Actions builds the image, tests it, and attaches the `.deb` to a release.
+To build the package locally, run `packaging/build-deb.sh`.

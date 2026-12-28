@@ -44,5 +44,9 @@ RUN echo "agy refresh: ${AGY_REFRESH}" \
 
 COPY --chmod=755 harness /usr/local/bin/harness
 
+# hm up compares this with its own version after an upgrade.
+ARG HM_VERSION=dev
+LABEL harness-manager.version=${HM_VERSION}
+
 USER node
 CMD ["sleep", "infinity"]

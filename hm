@@ -7,19 +7,31 @@
 # hm accounts NAME               list the accounts you have used
 # hm down NAME                   remove its containers; code, logins, images stay
 # hm ls                          list containers
+# hm version                     show the installed version
 #
 # HARNESS is claude, qwen or agy, plus an optional account: claude@work
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-usage() { sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 1; }
-export HM_UID="$(id -u)" HM_GID="$(id -g)"
+usage() { sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+version="$(cat "$here/VERSION")"
+image=harness-manager:latest
+not_root() {
+  [ "$(id -u)" -ne 0 ] || { echo "Run hm as your normal user, not with sudo." >&2; exit 1; }
+}
+export HM_VERSION="$version" HM_UID="$(id -u)" HM_GID="$(id -g)"
 
 case "${1:-}" in
   build)
+    not_root
     AGY_REFRESH="$(date +%F)" PROJECT_NAME=build PROJECT_DIR=/tmp \
       docker compose -f "$here/compose.yaml" build --pull ;;
   up)
     [ -d "${2:-}" ] || usage
+    not_root
+    built="$(docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$image" 2>/dev/null)" \
+      || { echo "No image yet. Run: hm build" >&2; exit 1; }
+    [ "$built" = "$version" ] \
+      || echo "Note: the image is from version ${built:-unknown}, hm is $version. Run: hm build" >&2
     PROJECT_DIR="$(realpath "$2")"
     PROJECT_NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-')"
     old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
@@ -52,6 +64,8 @@ case "${1:-}" in
   down)
     [ $# -eq 2 ] || usage
     docker compose -p "hm-$2" down ;;
+  version)
+    echo "$version" ;;
   ls)
     docker ps -a --filter name='^hm-' --format 'table {{.Names}}\t{{.Status}}' ;;
   *) usage ;;
