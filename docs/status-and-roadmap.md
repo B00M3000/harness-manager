@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed for 0.2.5. Check the releases page and the
+Written on 2026-12-28, last changed for 0.2.6. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -66,6 +66,22 @@ that `acpx` starts gets new models with its own key, also when the caller has an
 
 Running projects from 0.1.0, 0.2.2 and 0.2.4 are upgraded, the last two with `hm update`.
 
+Added in 0.2.6, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
+
+- In the regular CI, on 44 with Fedora's `moby-engine` and on 45 with Docker from get.docker.com:
+  installing the `.rpm` with `install.sh`; Tab completion; `hm setup`; image build; tool versions;
+  ACP `initialize`; the nine directions of `acpx`, also after a restart, and new models for Qwen Code,
+  both with made-up models; Docker inside a project; `hm enter`; ports; `hm down` and `hm up`; `hm update`
+  and going back next to a running project; a reboot
+- By hand: the two the other way around, get.docker.com's Docker with its SELinux support on, a login
+  to Gitea, `init-test.sh` and `smoke-test.sh`
+- SELinux denied nothing, except reading a file that was moved into the project, which is
+  described in the README
+
+Added in 0.2.6, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
+checksum, a package that cannot be installed, going back to an older version, and (not on
+Fedora) an update from the published 0.2.2, 0.2.3 and 0.2.4.
+
 ## Not verified
 
 - `acpx` with real logins and real models: whether they use the skill by themselves, and
@@ -79,7 +95,10 @@ Running projects from 0.1.0, 0.2.2 and 0.2.4 are upgraded, the last two with `hm
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
   can reach port 26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor
-- Fedora and other systems that are not Debian or Ubuntu, including SELinux
+- Systems other than Ubuntu (24.04, 26.04) and Fedora (44, 45). They are not supported.
+  Debian 13 is tested for `install.sh` and `hm update` only, and not promised
+- A published release with an `.rpm`. CI tests the same files and scripts before they are published
+- Fedora Workstation and Server: the tests use the Cloud image. Atomic is not supported
 - arm64
 - The sidecar writing to the project with a UID other than the CI runner's
 

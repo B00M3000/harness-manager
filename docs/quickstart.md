@@ -1,7 +1,7 @@
 # Quick start
 
 From nothing to a working agent in about ten minutes. Most of that is the first image
-build. You need Debian or Ubuntu, and a user that can use `sudo`.
+build. You need Ubuntu (24.04 or 26.04) or Fedora (44 or 45), and a user that can use `sudo`.
 
 **1. Install**
 

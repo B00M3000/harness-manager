@@ -55,9 +55,12 @@ fi
 [ "$newest" = "$version" ] || die "v$newest came out while $tag was being tested, so $tag is not published."
 [ -z "$at" ] || [ "$at" = "$commit" ] \
   || die "The tag $tag already exists, at $at. The tests passed for $commit. Remove the tag if it is a mistake, or use a new number."
-files=("$dir/harness-manager_${version}_all.deb" "$dir/latest/harness-manager.deb" "$dir/latest/SHA256SUMS")
+files=("$dir/harness-manager_${version}_all.deb" "$dir/latest/harness-manager.deb" "$dir/harness-manager-$version-1.noarch.rpm" "$dir/latest/harness-manager.rpm" "$dir/latest/SHA256SUMS")
 for f in "${files[@]}"; do [ -s "$f" ] || die "$f is missing."; done
-(cd "$dir/latest" && sha256sum --check --quiet SHA256SUMS) && cmp "${files[0]}" "${files[1]}" || die "The files in $dir do not belong together."
+for f in "${files[@]:0:4}"; do   # only the line of harness-manager.deb is not a comment; see build-deb.sh
+  sed 's/^# //' "$dir/latest/SHA256SUMS" | grep -xF "$(sha256sum < "$f" | cut -d' ' -f1)  $(basename "$f")" >/dev/null || die "The files in $dir do not belong together."
+done
+cmp "${files[0]}" "${files[1]}" && cmp "${files[2]}" "${files[3]}" || die "The files in $dir do not belong together."
 
 # GitHub can need a moment before it shows what was just done.
 wait_for() { for _ in 1 2 3 4 5 6; do "$@" && return; sleep "${HM_PUBLISH_WAIT:-5}"; done; return 1; }   # shorter in the tests

@@ -51,7 +51,15 @@ The project is mounted at its host path in both containers.
 - **Rejected:** a fixed path such as `/workspace`, which breaks both.
 
 The mounts use `selinux: z` so that both containers can use the folder on SELinux
-systems (inferred; not tested on Fedora).
+systems (tested on Fedora 44 and 45). Where Docker's SELinux support is on, Docker gives the folder
+the type `container_file_t` at every start of a container, and the project container
+runs as `container_t`: it can read the project, but not files with
+the label of your home folder. The sidecar is privileged, so it runs as `spc_t`, which SELinux does not confine.
+
+- **Docker from get.docker.com has that support off**, also on Fedora. Then the project
+  container runs as `spc_t` too, and folders keep their label. `hm` leaves this as it is.
+- **A file moved into the project** keeps its old label (`user_home_t`), so the container
+  cannot read it until the next start or a `chcon`. Copied and new files get the right one.
 
 ## Tools stage in `/opt/hm`
 
@@ -210,7 +218,7 @@ it at `tcp://docker:2376` and starts only once it is healthy. Turn it off with
 ## AppArmor profile
 
 Ubuntu 23.10 and later block user namespaces for ordinary processes, which stops
-rootless Docker. The `.deb` installs a profile named `harness-manager` that allows
+rootless Docker. The `.deb` (not the `.rpm`: Fedora has no such block) installs a profile named `harness-manager` that allows
 them. `hm up` adds `compose.apparmor.yaml` when the kernel setting
 `apparmor_restrict_unprivileged_userns` is 1, and stops with a message if the
 profile file is missing.
@@ -301,11 +309,22 @@ only when there is one.
 
 ## Packaging
 
-A `.deb` puts everything in `/usr/share/harness-manager` and links `/usr/bin/hm`.
+A `.deb` for Ubuntu and an `.rpm` for Fedora put everything in `/usr/share/harness-manager`
+and link `/usr/bin/hm`. `packaging/build-deb.sh` fills one folder and makes both from it, so
+they cannot differ. Only the `.deb` adds the AppArmor profile. The `.rpm` needs nothing for
+SELinux: its files get the label for `/usr/share`, and Docker labels the project folder.
 Images are built on the user's machine because they depend on its UID, base image and
 packages. The `.deb` cannot install Docker from `postinst`, since apt holds its lock
-then, so `hm setup` does it. `install.sh` and `hm update` check a SHA-256 file from the same release:
-that catches damaged downloads, not a compromised release.
+then, so `hm setup` does it, on both systems. `install.sh` and `hm update` check a SHA-256 file from the same release:
+that catches damaged downloads, not a compromised release. In that file, every line but the
+one for `harness-manager.deb` starts with `# `. `sha256sum` skips those, and `hm update` in
+0.2.2 to 0.2.5 stops unless the check gives exactly that one line.
+
+- **Supported systems:** Ubuntu and Fedora, no more, so that CI can test all of them.
+  `install.sh` stops on systems without `apt` that are not Fedora. It does not stop on
+  Debian and its relatives, where the `.deb` may work.
+- **Rejected:** `rpm -U` instead of `dnf install`. It is faster but does not install what the
+  package needs.
 
 ## Docker group without a new login
 

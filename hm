@@ -249,7 +249,7 @@ case "${1:-}" in
       sudo sh "$script"
     fi
     docker compose version >/dev/null 2>&1 \
-      || die "Docker is installed without its Compose plugin. Install docker-compose-plugin (or docker-compose-v2 with docker.io)."
+      || die "Docker is installed without its Compose plugin. Install docker-compose-plugin (docker-compose-v2 with Ubuntu's docker.io, docker-compose with Fedora's moby-engine)."
     if [ -d /run/systemd/system ]; then sudo systemctl enable --now docker; fi
     if id -nG "$(id -un)" | tr ' ' '\n' | grep -qx docker; then
       echo "Docker is ready. Next: hm init"

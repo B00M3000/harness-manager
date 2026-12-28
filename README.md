@@ -9,21 +9,30 @@ inside, and connect editors over ACP.
 
 ## Setup
 
-Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.
+Supported systems: **Ubuntu** 24.04 and 26.04, and **Fedora** 44 and 45, with SELinux on.
+Nothing else is supported, including Fedora's Atomic editions. Debian may work with the
+`.deb`, but that is not promised. Run `hm` as your normal user, not with sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 hm init        # asks a few questions, then builds and starts the project
 ```
 
-The installer checks the download, installs the `.deb` and runs `hm setup`. To do
-it by hand, download the `.deb` from the releases page and `sudo apt install` it.
+The installer checks the download, installs the `.deb` on Ubuntu or the `.rpm` on Fedora,
+and runs `hm setup`. To do it by hand, download the package from the releases page, install
+it with `sudo apt install ./FILE` or `sudo dnf install ./FILE`, then run `hm setup`.
+To go back to an older version, put `HM_INSTALL_VERSION=1.2.3` before `bash` in the command
+above. Releases up to 0.2.5 have no `.rpm`.
 
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
 to the `docker` group. That group is equivalent to root access on the machine.
 
-On other distros, clone the repo and link the script instead:
-`sudo ln -sf "$PWD/hm" /usr/local/bin/hm`
+On Fedora, leave SELinux on. Docker from get.docker.com does not use it for containers,
+and `hm` does not change that. Fedora's own Docker does: before you install `hm`, run
+`sudo dnf install moby-engine docker-compose docker-buildx`. Then an agent cannot read a
+file that you *moved* into the project, only copied ones. To correct that, run
+`chcon -R --reference=. .` in the project folder, or `hm down` and `hm up`. Never use your
+home folder as a project there: Docker would change the SELinux label of everything in it.
 
 ### Upgrade
 
@@ -32,10 +41,10 @@ hm update           # shows what is new, asks, then installs it
 hm update --check   # only looks
 ```
 
-Use `hm update` for every upgrade. Before installing, it asks the new version what it
-would change in your projects, and stops if something is in the way. If a new version
-stores things differently, this command converts your projects, and says first what
-is kept and what is not.
+Use `hm update` for every upgrade of the package. Before installing, it asks the new
+version what it would change in your projects, and stops if something is in the way. If a
+new version stores things differently, this command converts your projects, and says first
+what is kept and what is not.
 
 Versions before 0.2.2 do not have it: run the install command once more instead.
 Projects, code and logins from 0.1.0 and later work as they are.
@@ -184,7 +193,7 @@ Versions follow [semantic versioning](https://semver.org).
 3. Run `packaging/release.sh patch`, `minor` or `major`. It pushes your commits and the
    new number to `main` together.
 
-GitHub Actions tests that commit. If every test passes, it publishes the `.deb` it
-tested and makes the tag. If one fails, there is no tag and no release. Push nothing else
-to `main` until it is out: only the newest commit is published. To build the package
-locally, run `packaging/build-deb.sh`.
+GitHub Actions tests that commit. If every test passes, it publishes the `.deb` and the
+`.rpm` it tested and makes the tag. If one fails, there is no tag and no release. Push
+nothing else to `main` until it is out: only the newest commit is published. To build
+both locally, run `packaging/build-deb.sh`.

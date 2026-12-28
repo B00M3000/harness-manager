@@ -85,7 +85,9 @@ note() { sed -i "s/^## Unreleased\$/## Unreleased\n\n- $1/" CHANGELOG.md; git co
 build() {   # what build-deb.sh leaves, different for every commit
   local v; v="$(cat VERSION)"; rm -rf dist; mkdir -p dist/latest
   echo "$v from $(git rev-parse HEAD)" > "dist/harness-manager_${v}_all.deb"; cp "dist/harness-manager_${v}_all.deb" dist/latest/harness-manager.deb
-  (cd dist/latest && sha256sum harness-manager.deb > SHA256SUMS)
+  echo "rpm $v from $(git rev-parse HEAD)" > "dist/harness-manager-$v-1.noarch.rpm"; cp "dist/harness-manager-$v-1.noarch.rpm" dist/latest/harness-manager.rpm
+  (cd dist/latest && sha256sum harness-manager.deb && sha256sum harness-manager.rpm | sed 's/^/# /') > dist/latest/SHA256SUMS
+  (cd dist && sha256sum ./*.deb ./*.rpm | sed 's/^/# /; s/ \.\// /') >> dist/latest/SHA256SUMS
 }
 works() { local text="$1"; shift; "$@" > "$t/out" 2>&1 </dev/null || fail "'$*' failed"; grep -qF -- "$text" "$t/out" || fail "'$*' did not say: $text"; }
 refuses() { local text="$1"; shift; if "$@" > "$t/out" 2>&1 </dev/null; then fail "'$*' should have failed"; fi; grep -qF -- "$text" "$t/out" || fail "'$*' did not say: $text"; }
@@ -96,7 +98,7 @@ nothing_published() { is "tag $1" "$(on_github "$1")" none; is latest "$(cat "$G
 published() {   # TAG COMMIT: from this commit, with exactly its own files, and nothing else has this tag
   r="$(dirname "$(grep -lx "$1" "$GH_STATE"/*/tag)")"; is "releases and drafts for $1" "$(wc -l <<<"$r")" 1
   is "$1 draft" "$(cat "$r/draft")" false; is "$1 commit" "$(on_github "$1")" "$2"; is latest "$(cat "$GH_STATE/latest")" "$1"
-  is "$1 files" "$(LC_ALL=C ls "$r/files" | tr '\n' ' ')" "SHA256SUMS harness-manager.deb harness-manager_${1#v}_all.deb "
+  is "$1 files" "$(LC_ALL=C ls "$r/files" | tr '\n' ' ')" "SHA256SUMS harness-manager-${1#v}-1.noarch.rpm harness-manager.deb harness-manager.rpm harness-manager_${1#v}_all.deb "
   (cd "$r/files" && sha256sum --check --quiet SHA256SUMS && grep -q "$2" harness-manager.deb && cmp harness-manager.deb harness-manager_*) || fail "$1 has mixed files"
 }
 
@@ -210,6 +212,8 @@ refuses "already exists" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/
 start_release; echo x >> dist/latest/harness-manager.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
 start_release; echo x | tee -a dist/harness-manager_0.1.1_all.deb >> dist/latest/harness-manager.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
 start_release; echo x >> dist/harness-manager_0.1.1_all.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; echo x | tee -a dist/harness-manager-0.1.1-1.noarch.rpm >> dist/latest/harness-manager.rpm; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; rm dist/latest/harness-manager.rpm; refuses "is missing" packaging/publish.sh dist; nothing_published v0.1.1
 start_release; mv dist/harness-manager_0.1.1_all.deb dist/harness-manager_0.1.0_all.deb; refuses "is missing" packaging/publish.sh dist; nothing_published v0.1.1
 (unset GITHUB_REPOSITORY; refuses "Only CI publishes" packaging/publish.sh dist)
 echo "release test passed"

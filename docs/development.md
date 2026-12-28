@@ -13,8 +13,9 @@ packaging/release-test.sh   # needs only git
 packaging/qwen-models-test.py   # QWEN=FILE also tests with the real Qwen Code, FILE is its cli-entry.js
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3; ACPX=FILE skips the download
-packaging/build-deb.sh
+packaging/build-deb.sh   # needs dpkg-deb and rpmbuild: the package rpm on Ubuntu, rpm-build and dpkg on Fedora
 dpkg-deb -c dist/latest/harness-manager.deb
+rpm -qlp dist/latest/harness-manager.rpm
 ```
 
 `-s bash` is needed because `init.sh` has no `#!` line. Without `-S error`,
@@ -33,12 +34,27 @@ To run the CI tests, use a throwaway machine with Docker:
 ```bash
 packaging/build-deb.sh
 sudo apt-get install -y ./dist/*.deb
-docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash /repo/packaging/install-test.sh
+packaging/install-test.sh ubuntu:24.04   # or fedora:45; in a container, with made-up releases
 packaging/smoke-test.sh
 packaging/init-test.sh
 packaging/acpx-image-test.sh
 packaging/upgrade-test.sh 0.2.4   # installs that version first; needs the git tags
 ```
+
+For Fedora, `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own
+kernel and SELinux enforcing, installs the `.rpm` with `install.sh`, and runs `packaging/fedora-test.sh`
+in it. It needs KVM. A container would not do: it uses the kernel and SELinux of its host.
+
+```bash
+packaging/fedora-vm.sh 45-1.4 moby install build project enter tools acp agents inner port git_login downup update moved reboot kept
+packaging/fedora-vm.sh 45-1.4 ce-selinux install init   # or smoke
+```
+
+The numbers such as `45-1.4` are a release and its compose, from the file names in
+`fedora/linux/releases/45/Cloud/x86_64/images` on dl.fedoraproject.org. Fedora supports a
+release for about 13 months and later moves it to an archive, so the job then fails to
+download it, and no release is published until that is changed. Change the numbers in `package.yml` for each new release, and the supported
+ones in the README, quick start, cheat sheet and `AGENTS.md`.
 
 `init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
 named `tty1`, `gh1`, `gitea1`, `gitea2`, `forgejo1`, `forgejo2` and `base-*`. It removes containers but
@@ -51,13 +67,15 @@ It stops if real ones are there.
 ## CI
 
 `.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. The token is read-only except in
-`release`. `build` makes one `.deb`; the other jobs install that file, and `release`
-publishes it.
+`release`. `build` makes one `.deb` and one `.rpm`; the other jobs install those files, and `release`
+publishes them.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` and `qwen-models` against stand-in servers; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; the `.deb` builds |
-| `package` | same, after `build` | The `.deb` installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; new models reach a running Qwen and an ACP session; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` and `qwen-models` against stand-in servers; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; both packages build |
+| `package` | same, after `build` | The `.deb` installs; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; new models reach a running Qwen and an ACP session; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `install` | same | In clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: `install.sh`, with a damaged download, a missing checksum, a package that cannot be installed, and a second run; Tab completion is found; `hm` without a new login; `hm update`, with the same failures and a new version that refuses; back to an older version; and from the published 0.2.2, 0.2.3 and 0.2.4 (`.deb` only) |
+| `fedora` | same | The `.rpm` in a virtual machine with SELinux enforcing: Fedora 44 with its own `moby-engine`, Fedora 45 with Docker from get.docker.com. Image build, `hm init` with options, `hm enter`, tools, ACP, the three tools giving work to each other as in `acpx`, new models for Qwen, Docker inside, ports and the firewall, `hm down` and `hm up`, `hm update` and back next to a running project, a reboot |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `acpx` | same | The `acpx` command with a made-up agent. In the image, the three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container; a Qwen worker gets new models with its own key. A problem with Antigravity is only a warning |
 | `upgrade` | same | A running project from 0.1.0, 0.2.2 and 0.2.4 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container; `acpx` and `qwen-models` are there after `hm build` and `hm up`. From 0.2.2 on, the upgrade is `hm update` |
@@ -91,10 +109,14 @@ options, saved settings, or stored logins that existing users would have to fix.
    push nothing else to `main`.
 
 `release` runs `packaging/publish.sh`. It makes a draft, adds
-`harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`, and
-publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
+`harness-manager_VERSION_all.deb`, `harness-manager-VERSION-1.noarch.rpm`,
+`harness-manager.deb`, `harness-manager.rpm` and `SHA256SUMS`, and publishes the draft last.
+GitHub makes the tag at that moment, at the tested commit. So
 a tag always means that the tests passed, and "latest", which `install.sh` and
 `hm update` read, always has its files.
+
+To check all of a release's files at once: `sed 's/^# //' SHA256SUMS | sha256sum --check`.
+Only `harness-manager.deb` has a plain line, because `hm update` in 0.2.2 to 0.2.5 accepts no other.
 
 **If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 

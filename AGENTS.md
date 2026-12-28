@@ -3,8 +3,9 @@
 `hm` is a Bash CLI that runs coding harnesses (Claude Code, Qwen Code,
 Antigravity CLI) in one container per project. A tool can run under several named
 accounts. Each project can have its own rootless Docker daemon. Editors connect
-over ACP (Agent Client Protocol) through `docker exec`. It ships as a `.deb` for
-Debian and Ubuntu; the repo is public.
+over ACP (Agent Client Protocol) through `docker exec`. Supported systems are
+Ubuntu (24.04, 26.04) and Fedora (44, 45), no others; Debian may work but is not promised.
+It ships as a `.deb` and an `.rpm`, built from one list of files. The repo is public.
 
 Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
@@ -28,11 +29,11 @@ changing how containers, logins or Docker work.
 | `compose.yaml` | The project container |
 | `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
 | `compose.apparmor.yaml` | Adds the AppArmor profile to the sidecar, where the host needs it |
-| `install.sh` | One-line installer; downloads the latest release's `.deb` |
+| `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
 | `zed-settings.json` | Example ACP entries for the Zed editor |
 | `VERSION`, `CHANGELOG.md` | Release number and notes; `packaging/release.sh` updates both |
-| `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
-| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
+| `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git) |
+| `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` by the `.deb` only |
 | `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
 | `packaging/git-login-test.sh` | Tests `git-login` with real git and a stand-in server; needs no Docker |
@@ -40,13 +41,15 @@ changing how containers, logins or Docker work.
 | `packaging/acpx-image-test.sh` | Builds the image, runs `acpx-directions.sh` in it, and restarts the container in between |
 | `packaging/acpx-directions.sh` | Runs in the container: every tool gives work to every other, each with its own key, with and without `--approve-all`, and new models for a Qwen worker |
 | `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
-| `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
+| `packaging/install-test.sh` | Tests `install.sh` and `hm update` in a clean container of a given image |
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/qwen-models-test.py` | Tests `qwen-models` with stand-in servers; `smoke-test.sh` runs it with the real Qwen Code too |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release, with `hm update` where that has it; checks nothing is lost |
+| `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM, installs the `.rpm` and runs `fedora-test.sh` in it |
+| `packaging/fedora-test.sh` | Tests `hm` on Fedora with SELinux enforcing, and lists what SELinux denied |
 | `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |
-| `packaging/publish.sh` | Run by CI only: publishes the tested `.deb`, which makes the tag |
+| `packaging/publish.sh` | Run by CI only: publishes the tested packages, which makes the tag |
 | `packaging/release-test.sh` | Tests those two with throwaway repositories and a stand-in `gh` |
 | `.github/workflows/package.yml` | CI, and publishing when `VERSION` on `main` is new |
 
@@ -80,6 +83,9 @@ Behaviour:
 - A worker may change files only if the caller passes `--approve-all`. Never make that
   the default, and never let a worker start workers.
 - Do not restart containers automatically: that cuts off running agents.
+- Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.
+- Keep the plain line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in
+  0.2.2 to 0.2.5 refuses the file otherwise.
 
 When you add something:
 
@@ -90,7 +96,7 @@ When you add something:
   export it if Compose needs it, then add the option, question, summary line and
   help in `init.sh`. Values are single lines.
 - **A file needed at run time:** add it to the `install` lines in
-  `packaging/build-deb.sh`, or the `.deb` will not contain it.
+  `packaging/build-deb.sh`, or the packages will not contain it.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and
   `## Unreleased` in `CHANGELOG.md`, and `docs/quickstart.md` if the first steps
   change. Add a check to a test script. `packaging/docs-test.sh` must pass.
@@ -115,7 +121,7 @@ packaging/release-test.sh
 packaging/qwen-models-test.py
 packaging/git-login-test.sh   # needs jq and python3
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3
-packaging/build-deb.sh
+packaging/build-deb.sh        # needs dpkg-deb and rpmbuild
 ```
 
 With Docker, run the checkout directly:
@@ -127,19 +133,19 @@ mkdir -p /tmp/hm-try && ./hm up /tmp/hm-try --no-docker
 ./hm down hm-try
 ```
 
-The full tests need `hm` installed from the `.deb`, and they create and remove
+The full tests need `hm` installed from its package, and they create and remove
 containers. Use a throwaway machine or let CI run them. See
 `docs/development.md`. If you had no Docker, say so instead of calling a change
 tested.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `build`, `package`, `init`,
-`acpx` and `upgrade`.
+Pushes to `main` and pull requests run the CI jobs `build`, `package`, `install`,
+`fedora`, `init`, `acpx` and `upgrade`.
 
 **A new number in `VERSION` on `main` publishes a release**, whether you push it or
-merge it. If every job passes, the same run publishes the `.deb` it tested and makes
-the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
+merge it. If every job passes, the same run publishes the packages it tested and
+makes the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
 release, and only with `packaging/release.sh`.
 
 **Only the newest commit on `main` is published.** While a new number waits for its tests,

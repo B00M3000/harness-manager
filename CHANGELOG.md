@@ -5,6 +5,14 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
+  `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
+  it from a clone, run the install command, then remove your link as it says.
+- The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
+  work with the `.deb`, but that is not promised.
+
+## 0.2.5 - not released yet
+
 - **Agents work together.** Claude Code, Qwen Code and Antigravity can each give work to any of
   the three, under any account. Say "ask qwen to review this". They use the new `acpx` command
   inside the project and keep the conversation for follow-up questions, also after `hm down`

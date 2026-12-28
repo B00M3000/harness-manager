@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  # Quick checks, and the one .deb that every other job tests and that gets published.
+  # Quick checks, and the one .deb and .rpm that the other jobs test and that get published.
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -52,13 +52,48 @@ jobs:
           name: deb
           path: dist
       - run: sudo apt-get install -y ./dist/*.deb
-      - name: Test install.sh on clean systems
-        if: matrix.os == 'ubuntu-24.04'   # these run in containers, so once is enough
-        run: |
-          for image in ubuntu:24.04 ubuntu:26.04 debian:13; do
-            docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
-          done
       - run: packaging/smoke-test.sh
+
+  # install.sh and hm update on clean systems. Debian is tested, but not promised.
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "fedora:44", "fedora:45"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: packaging/install-test.sh ${{ matrix.image }}
+
+  # The .rpm in a real Fedora with SELinux enforcing. moby is Fedora's own Docker, which
+  # also confines the containers; ce is the one that "hm setup" installs.
+  fedora:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "44-1.7", docker: moby }
+          - { release: "45-1.4", docker: ce }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} install build project enter tools acp agents inner port downup update moved reboot kept
 
   init:
     needs: build
@@ -115,7 +150,7 @@ jobs:
   # Only for a new number on main, and only if every job above passed. It checks for
   # main itself, in case someone adds a branch to the list at the top.
   release:
-    needs: [build, package, init, acpx, upgrade]
+    needs: [build, package, install, fedora, init, acpx, upgrade]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04
