@@ -321,18 +321,21 @@ class ProjectsTest(UpdateTest):
             self.assertIn("To try it: hm setup", text)
         (self.home / "enabled").symlink_to("x")
         self.assertNotIn("hm setup", self.hm("--finish", "0.2.2")[0])
+        self.assertIn("hm update PROJECT", self.hm("--finish", "0.2.2")[0])
         self.assertEqual((file.read_text(), file.stat().st_mtime), (before[0], before[1].st_mtime))
         self.assertEqual({c[0] for c in self.old_docker.calls}, {"ps"})
         self.assertEqual((self.docker.calls, self.ran), ([], []))
 
-    def test_moving_is_not_there_yet(self):
-        self.old_project()
-        for args in (["app"], ["--undo", "app"]):
-            self.assert_nothing_changed(self.hm(*args, "--yes")[1], "cannot move projects")
-        self.assert_nothing_changed(self.hm("typo")[1], "No project called 'typo'")
+    def test_a_project_goes_to_move(self):
+        with mock.patch.object(update, "move") as move:
+            move.move.return_value = move.undo.return_value = None
+            self.hm("app", "--yes", "--stop-running")
+            self.hm("--undo", "app")
+        self.assertEqual(move.mock_calls, [mock.call.move("app", True, True), mock.call.undo("app", False)])
+        self.assertEqual(self.urls, [])
 
     def test_options_that_do_not_go_together(self):
-        for args in (["--check", "--undo", "app"], ["--plan", "0.2.2", "--finish"], ["--undo"], ["--dry-run"]):
+        for args in (["--check", "--undo", "app"], ["--plan", "0.2.2", "--finish"], ["--undo"], ["--dry-run"], ["app", "--check"], ["app", "--undo", "app"], ["app", "--finish", "0.2.2"]):
             with self.assertRaises(SystemExit):
                 self.hm(*args)
 

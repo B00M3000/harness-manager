@@ -34,7 +34,7 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
   Docker, it restarts it, hides every container and image, and so stops all projects of 0.2 at once.
   This way 0.2 and 0.3 work side by side, and a mistake in 0.3 cannot reach an old project.
 - **The first rule:** nothing in `hm` stops, restarts, changes or hides what is in the machine's Docker.
-  `docker.old_try` is the only way to it, and is only used to look.
+  `docker.old_try` is the way to it, and is only used to look. Only a move changes something, see below.
 - **It writes no firewall rules.** Two daemons that both do delete each other's. `hm-fw` adds one chain,
   `HM-FORWARD`, which the machine's Docker leads to from `DOCKER-USER`, and one rule for the internet.
   Without rules of its own Docker does not keep networks apart either, so these rules do: a project gets answers
@@ -277,6 +277,32 @@ every load and never executed. Settings of a newer `hm` that this one does not k
   with files from the package that 0.2 does not have.
 - **Rejected:** moving data in the package's `postinst`. It runs as root, cannot ask, and does not
   know whose projects these are.
+
+## Moving a project from 0.2
+
+`hm update PROJECT` and `hm update --undo PROJECT`, in `hmlib/move.py`.
+
+- **One file decides.** With `projects/NAME.json` a project is new, without it old. A move writes that file as
+  its last step, and going back sets it aside before the old side starts. So a cut at any moment leaves the project
+  on one side, and running the command again finishes it.
+- **Both sides never run at once**, because they share the folder. The new container exists before the file
+  does, and Docker starts it again with the machine. So a mark, `moving/NAME.unfinished`, is there during a move,
+  and before an old project is used `hm` looks for it, waits for a move that goes on, and stops what a dead one left.
+  A new project that came from 0.2 does not start while its old containers run. `hm` does not stop those without
+  asking: only someone who started them by hand can be the reason.
+- **Going back starts the same containers.** `hm up` of 0.2 could make them again. Only when the
+  private Docker does not answer, `hm` offers to do that. It happened with Docker 28.0.4 after a restart of the
+  machine's Docker.
+- **Sign-ins are never copied**, not even into a temporary file. A refresh token works once, so of two copies the
+  first one to use it logs the other out. `SIGN_INS` in `move.py` has the file names; a new tool needs a line there.
+- **The accounts volume is read while other old projects write to it.** `tar` ends with 1 then, which is fine. The
+  end of the copy is checked. The container for this uses an image of 0.2 that is there, sees only that volume,
+  read-only, and has no network.
+- **Merging:** what is missing is added. A file that is an unchanged beginning of the old one is replaced by it,
+  which is what a conversation is that went on in the old setup. In all other cases the new one stays, and the old one
+  goes to `from-0.2`. The accounts folder is only written through open folders, without following links.
+- **Rejected:** carrying changes back, or a second time. That needs a merge of settings and logins for a rare case.
+- **Rejected:** changing the owner of files that containers wrote into the folder. It would break the way back.
 
 ## Packaging
 

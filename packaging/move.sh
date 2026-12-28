@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Sourced by it.sh for "it.sh move [current]", after side-by-side.sh. A real project of hm 0.2 moves to the
+# new setup and back, with "hm update app" and "hm update --undo app", cut off on the way too. Meanwhile
+# another one, called old, keeps working, and everything of it is watched as in the section "side".
+APP="$HOME/ws/app" DATA="$HOME/.local/share/harness-manager"
+in_app() { docker exec hm-app "$@"; }                    # the old one, whoever hm thinks it is
+row() { local i; for i in $(seq 60); do in_app docker exec db psql -U postgres -Atc 'select * from t' 2>/dev/null && return; sleep 1; done; return 1; }
+state() { docker inspect -f '{{.Id}} {{.State.Running}}' hm-app hm-app-docker | cut -c1-12,65- | xargs; }
+ids() { docker inspect -f '{{.Id}}' hm-app hm-app-docker | xargs; }
+new_state() { hd inspect -f '{{.State.Running}}' hm-app; }
+app_volumes() { docker volume ls -q | grep '^hm-app_' | sort | xargs; }
+marks='hm-app'                                           # what belongs to app in the lists of side-by-side.sh
+remember_net() {   # its rules come and go with it, and hm down gives it another network
+  local id net
+  id="$(docker network inspect -f '{{slice .Id 0 12}}' hm-app_default)"; net="$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' hm-app_default)"
+  marks="$marks|br-$id|[^0-9]$(sed -E 's/\.0\.0\/16$/./; s/\.0\/[0-9]+$/./; s/\./\\./g' <<<"$net")"
+}
+others_untouched() {
+  check "$1: all but app is exactly as before" diff <(grep -vE "$marks" "$t/machine") <(machine | grep -vE "$marks")
+  check "$1: so are the firewall rules" diff <(grep -vE "$marks" "$t/rules") <(rules other | grep -vE "$marks")
+  same "$1: the volumes of app are all there" "$volumes" app_volumes
+  asked=$((asked + 1)); check "$1: the editor is still connected to the other project" still_connected
+}
+
+old_app() {   # with something of everything that a move is about
+  local slug; slug="$(sed 's/[^A-Za-z0-9]/-/g' <<<"$APP")"
+  mkdir -p "$APP"; chmod 777 "$APP"; cp "$repo/packaging/side-by-side.py" "$APP/w.py"; echo code > "$APP/code.txt"
+  check "the project that moves" hm init "$APP" --yes --name app --ports "3131 0.0.0.0:8125:8125" --git-name App --git-email app@example.com
+  retry 60 in_app docker version
+  in_app sh -c 'git config --global credential.https://git.example.com.helper "store --file=/home/dev/.config/git/credentials"
+    git config --global credential.https://github.com.helper "!/opt/hm/bin/gh auth git-credential"
+    printf "protocol=https\nhost=git.example.com\nusername=me\npassword=made-up\n\n" | git credential approve'
+  in_app sh -c 'cd ~/.accounts; mkdir -p claude/work claude/default/projects/x "claude/default/projects/$1/memory" qwen/default agy/default/.gemini/antigravity-cli
+    for f in claude/default/.credentials.json claude/work/.credentials.json qwen/default/oauth_creds.json agy/default/.gemini/antigravity-cli/antigravity-oauth-token; do
+      echo "{\"accessToken\": \"SIGN-IN\"}" > "$f"; done
+    echo "{\"theme\": \"dark\"}" > claude/default/settings.json; echo KEY=k > qwen/default/.env; echo old > claude/default/history.jsonl
+    echo one > "claude/default/projects/$1/1.jsonl"; echo remember > "claude/default/projects/$1/memory/MEMORY.md"' sh "$slug"
+  talk="claude/default/projects/$slug/1.jsonl"
+  for n in 1 2 3; do in_app docker run -d --name db --restart unless-stopped -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=x postgres:17-alpine && break; done >/dev/null
+  retry 90 in_app docker exec db psql -h 127.0.0.1 -U postgres -c 'create table t (x text)'
+  check "a database in its private Docker" in_app docker exec db psql -U postgres -c "insert into t values ('before')"
+  check "a file of another user in its folder" in_app docker run --rm -v "$APP:/w" busybox sh -c 'mkdir /w/pgdata && chown 70 /w/pgdata'
+  # The other old project writes to the shared accounts all the time.
+  docker exec -d hm-old sh -c 'while :; do echo "{\"line\": 1}" >> ~/.accounts/claude/default/projects/x/growing.jsonl; sleep 0.01; done'
+}
+old_app_works() {
+  check "$1: hm enter app" hm enter app -- true
+  check "$1: its private Docker answers" retry 60 hm enter app -- docker version
+  same "$1: its database is as it was" before row
+  docker exec -d hm-app python3 "$APP/w.py" serve 8125
+  same "$1: its port is open to the network" old in_lan curl -fsS --retry 10 --retry-all-errors --retry-delay 1 -m 3 10.98.7.1:8125
+  same "$1: the new one does not run" false bash -c "docker -H unix:///run/hm-docker.sock inspect -f '{{.State.Running}}' hm-app 2>/dev/null || echo false"
+  same "$1: it is an old project" old side_of app
+}
+side_of() { hm ls 2>/dev/null | awk -v p="$1" '/^Old setup/ {old=1} $1 == p {print old ? "old" : "new"}'; }
+new_app_works() {
+  same "$1: the old containers are the same, and stopped" "$app_ids false false" bash -c "$(declare -f ids); echo \"\$(ids) \$(docker inspect -f '{{.State.Running}}' hm-app hm-app-docker | xargs)\""
+  same "$1: it is a new project" new side_of app
+  same "$1: in the same folder" "$APP" bash -c "cd '$APP' && hm enter -- pwd"
+  check "$1: Docker in it" retry 90 hm enter app -- docker version
+  hd exec -d -u dev -w "$APP" hm-app python3 -m http.server 8125
+  hd exec -d -u dev -w "$APP" hm-app python3 -m http.server 3131 --bind 127.0.0.1
+  same "$1: its port is open to the network" code in_lan curl -fsS --retry 10 --retry-all-errors --retry-delay 1 -m 3 10.98.7.1:8125/code.txt
+  same "$1: its other port only here" code web 127.0.0.1:3131/code.txt
+  same "$1: nothing of a sign-in is on the new side" "" bash -c "grep -rl SIGN-IN '$DATA'; find '$DATA' -name '.import-*' -o -name '*.tar' -o -name '*.unfinished'"
+}
+cut_at() {   # TEXT: hm dies as soon as it says this. What it started goes on, as after a real kill
+  local pid i
+  hm update app --yes --stop-running > "$t/cut" 2>&1 </dev/null & pid=$!
+  for i in $(seq 1200); do grep -q "$1" "$t/cut" && break; kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  check "cut off at: $1" kill -KILL $pid; wait $pid 2>/dev/null
+}
+move_app() { local began=$SECONDS; hm update app --yes "$@" > "$t/moved" 2>&1; local rc=$?; cat "$t/moved"; echo "it took $((SECONDS - began)) seconds"; return $rc; }
+
+move() {
+  local n
+  unset DOCKER_HOST
+  if [ "${1:-}" = current ]; then curl -fsSL https://get.docker.com | sudo sh > "$t/log" 2>&1 || tail -n 5 "$t/log"; retry 60 docker version; fi
+  note docker "$(docker version -f '{{.Server.Version}}'), kernel $(uname -r)"
+  old_side; new_package; old_app
+  watch_old; editor; sleep 5
+  remember_net; volumes="$(app_volumes)"; app_ids="$(ids)"
+  machine > "$t/machine"; rules other > "$t/rules"
+
+  phase install
+  check "hm update of $old_tag installs it" new_update
+  check "hm setup" hm setup --yes
+  hm tools update > "$t/log" 2>&1 || { tail -n 30 "$t/log"; echo "::warning::not every shared tool could be installed, see above"; }
+  check "a new project beside them" hm init "$HOME/ws/try" --yes --name try --no-docker
+  hm enter try -- sh -c 'mkdir -p ~/.accounts/claude/default; echo new > ~/.accounts/claude/default/history.jsonl'
+
+  phase ask
+  refuses "hm update app asks" "nothing was changed" hm update app
+  refuses "it says what does not come along" "volumes: pgdata" hm update app
+  refuses "and which files nobody can open" "made them: .*pgdata" hm update app
+  docker exec -d hm-app bash -c 'exec -a claude sleep 3000'
+  refuses "it does not cut off a tool" "claude.*--stop-running. Nothing was changed" hm update app --yes
+  refuses "a name that 0.3 does not allow" "goes on in the old setup" hm update tools --yes
+  untouched "after asking"
+
+  phase cut-off
+  cut_at "Copying settings"
+  check "hm up brings the old one back" hm up app
+  old_app_works "after the first cut"; others_untouched "after the first cut"
+  cut_at "Setting up app"
+  same "the new one runs already" true new_state
+  same "but it is still an old project" old side_of app
+  check "hm up brings the old one back" hm up app
+  old_app_works "after the second cut"
+  same "the same containers" "$app_ids" ids
+  cut_at "Setting up app"
+
+  phase move
+  check "running it again finishes the move" move_app; cat "$t/moved"
+  new_app_works "moved"
+  check "it says where to sign in, not for Qwen with its API key" grep -E 'hm run app agy, hm run app claude, hm run app claude@work$' "$t/moved"
+  same "settings came along" '{"theme": "dark"}' cat "$DATA/accounts/claude/default/settings.json"
+  same "API keys too" KEY=k cat "$DATA/accounts/qwen/default/.env"
+  same "conversations too" one cat "$DATA/accounts/$talk"
+  check "also one that grows all the time" grep line "$DATA/accounts/claude/default/projects/x/growing.jsonl"
+  same "what the new side has was not replaced" new cat "$DATA/accounts/claude/default/history.jsonl"
+  same "and the old one is kept beside it" old cat "$DATA/from-0.2/claude/default/history.jsonl"
+  same "Claude's notes came along" remember hm enter app -- cat /home/dev/.hm/notes/claude/MEMORY.md
+  same "the Git login works" password=made-up hm enter app -- sh -c 'printf "protocol=https\nhost=git.example.com\n\n" | git credential fill | grep password'
+  same "commits have your name" app@example.com hm enter app -- git config --global user.email
+  same "gh is found where it is now" '!gh auth git-credential' hm enter app -- git config --global credential.https://github.com.helper
+  same "the old accounts were only read" SIGN-IN docker exec hm-old sh -c 'grep -o SIGN-IN ~/.accounts/claude/default/.credentials.json'
+  check "hm run app claude" bash -c "hm run app claude --version | grep '[0-9]'"
+  check "ACP in it" acp app claude
+  check "moving it again changes nothing" hm update app --yes
+  others_untouched "moved"
+
+  phase by-hand
+  check "hm stop" hm stop app --yes
+  docker start hm-app >/dev/null
+  refuses "with the old one started by hand, the new one does not start" "runs in your old setup" hm start app
+  same "really" false new_state
+  refuses "hm update asks before it stops that one" "nothing was changed" hm update app
+  check "hm update stops it and starts the new one" hm update app --yes
+  new_app_works "after that"; others_untouched "after that"
+
+  phase back
+  hm enter app -- sh -c 'echo changed > code.txt; echo keep > ~/marker'
+  refuses "hm update --undo asks" "nothing was changed" hm update --undo app
+  check "hm update --undo app" hm update --undo app --yes
+  same "the same containers run again" "$app_ids" ids
+  old_app_works "back"
+  same "changes to the code stay" changed cat "$APP/code.txt"
+  in_app sh -c 'echo two >> ~/.accounts/"$1"' sh "$talk"
+  others_untouched "back"
+
+  phase again
+  check "hm update app again" move_app
+  same "the new home folder is as you left it" keep hm enter app -- sh -c 'cat ~/marker'
+  same "what was said meanwhile came along" "one two" xargs -a "$DATA/accounts/$talk"
+  echo code > "$APP/code.txt"; new_app_works "again"; others_untouched "again"
+
+  phase broken-docker
+  printf '#!/bin/sh\nexec sleep 1000\n' > "$t/entry"; chmod 755 "$t/entry"
+  check "its private Docker cannot start any more" docker cp "$t/entry" hm-app-docker:/usr/local/bin/dockerd-entrypoint.sh
+  refuses "hm update --undo says so" "private Docker does not answer" bash -c "yes | head -n 1 | script -qec 'hm update --undo app' /dev/null"
+  same "without it the old one runs" "true true" bash -c "docker inspect -f '{{.State.Running}}' hm-app hm-app-docker | xargs"
+  check "hm update --undo again repairs it" hm update --undo app --yes
+  remember_net; old_app_works "repaired"; others_untouched "repaired"
+  app_ids="$(ids)"
+
+  phase rm
+  check "hm update app" move_app
+  refuses "hm rm says that the old one is still there" "hm up app" bash -c "hm rm app --yes; exit 1"
+  same "it is an old project again" old side_of app
+  check "hm up" hm up app
+  old_app_works "after hm rm"; others_untouched "after hm rm"
+  check "it can move again" move_app
+  same "Claude's notes came along" remember hm enter app -- cat /home/dev/.hm/notes/claude/MEMORY.md
+  new_app_works "after hm rm"; others_untouched "at the end"
+
+  phase end; sleep 5
+  cp "$OLD"/*.probe "$t/w/"
+  py summary "$t/w" > "$t/summary"; n=$?; cat "$t/summary"
+  check "nothing of the other project failed at any moment" bash -c "tail -n 1 '$t/summary'; exit $n"
+  check "all of it was watched" bash -c "head -n 1 '$t/summary'; [ \$(head -n 1 '$t/summary' | wc -w) = 10 ]"
+  exec 9>&-
+
+  echo "== the machine's Docker restarts, which ends old projects"
+  sudo systemctl restart docker; retry 60 docker version
+  new_app_works "after a restart of Docker"
+  check "going back still works" hm update --undo app --yes
+  old_app_works "after a restart of Docker"
+  echo "== back to $old_tag"
+  check "hm setup --undo" hm setup --undo --yes
+  check "install $old_tag" env HM_DOWNLOAD_URL="file://$t/old" bash "$repo/install.sh"
+  same "it is $old_tag" "$old_tag" hm version
+  check "it leaves the project running" hm up app
+  same "with its database" before row
+}

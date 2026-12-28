@@ -105,6 +105,25 @@ jobs:
         with: { name: deb, path: dist }
       - run: packaging/it.sh side ${{ matrix.variant }}
 
+  # One project of hm 0.2 moves to the new setup and back, while another one keeps working. "current" has the
+  # newest Docker; without it, Ubuntu 24.04 has the oldest one that hm supports.
+  move:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, variant: "" }
+          - { os: ubuntu-24.04, variant: current }
+          - { os: ubuntu-26.04, variant: current }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh move ${{ matrix.variant }}
+
   install:
     needs: unit
     strategy:
@@ -122,7 +141,7 @@ jobs:
   # Only for a new number on main, and only if every job above passed. "security" is one of the
   # sections of "test". It checks for main itself, because of the list at the top.
   release:
-    needs: [unit, test, bases, side-by-side, install]
+    needs: [unit, test, bases, side-by-side, move, install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.outputs.new == 'true' && !github.event.repository.fork
     concurrency: release   # one at a time; the next one sees what this one published
     runs-on: ubuntu-24.04

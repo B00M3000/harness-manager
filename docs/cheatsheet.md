@@ -113,6 +113,13 @@ with `https://` and with SSH addresses.
 They are under "Old setup (0.2)" in `hm ls`, and keep the commands of 0.2: `up`, `down`, `run`, `enter`, `auth`,
 `acp`, `accounts`, `config` and `build`. The guide: `hm help migrate`.
 
+| I want to | Command |
+|---|---|
+| Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
+| The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
+| Take it back | `hm update --undo app` |
+| Finish a move that was cut off | `hm update app` again. To leave it in the old setup, start it with `up` instead |
+
 ## Where things are
 
 | What | Where |
@@ -124,4 +131,5 @@ They are under "Old setup (0.2)" in `hm ls`, and keep the commands of 0.2: `up`,
 | The project's home folder, with its Git logins | Docker volume `hm-app-home` |
 | The project's own Docker images and data | Docker volume `hm-app-docker` |
 | Volumes, images and containers of all new projects | `/var/lib/hm-docker` |
+| Old files that differed from new ones at a move | `~/.local/share/harness-manager/from-0.2` |
 | Settings of a project from `hm` 0.2 | `~/.config/harness-manager/app.env` |

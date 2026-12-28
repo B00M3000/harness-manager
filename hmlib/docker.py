@@ -2,7 +2,7 @@
 
 hm has a Docker service of its own, hm-docker. Everything here talks to that one, whatever DOCKER_HOST
 says. Only old_try() asks the machine's own Docker, where the projects of hm 0.2 are: hm looks there,
-and never changes anything."""
+and changes nothing. The one exception is old_change(), for the project that you move with hm update."""
 import grp
 import json
 import os
@@ -62,6 +62,15 @@ def not_as_old():
 def old_try(args):
     """try_run for the machine's own Docker, reached the way that 0.2 does it. Only to look."""
     return try_run(args, ("docker",))
+
+
+def old_change(args, stdout=None):
+    """The same, for what changes something there. ONLY move.py may use this, for the one project that you said
+    yes to. stdout: an open file for the output."""
+    if stdout is None:
+        return try_run(args, ("docker",))
+    done = _call(args, ("docker",), stdin=DEVNULL, stdout=stdout, stderr=subprocess.PIPE)
+    return done.returncode, _text(done.stderr)
 
 
 def call(args, stdin=None, stdout=None):

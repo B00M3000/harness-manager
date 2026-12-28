@@ -49,6 +49,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
 | `security` | How containers are made; root in a project against the VM, also from privileged nested containers that are shown to have started; one project against another; no project without user namespaces |
 | `side [ufw\|boot]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders |
+| `move [current]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times. The private Docker is broken once. Another old project is watched all the time, as in `side`. `current`: updates Docker first |
 
 Every check is recorded, none stops the others, and one failure fails the run. When you add one:
 
@@ -72,6 +73,7 @@ read-only except in `release`.
 | `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
 | `bases` | Every base image, two per job |
 | `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04, each also with `boot`, and with `ufw` on 24.04 |
+| `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, and with the newest Docker on 24.04 and 26.04 |
 | `install` | `install-test.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13 |
 | `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
 

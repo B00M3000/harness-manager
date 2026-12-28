@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import replace
 
-from . import config, disk, docker, plan
+from . import config, disk, docker, old, plan
 from .errors import HmError
 
 APPARMOR_PROFILE = "/etc/apparmor.d/harness-manager"
@@ -118,6 +118,7 @@ def _ensure(p):
                       f"Rename or remove it, then run: hm start {p.name}")
     if not _running(found):
         _check_dir(p)
+        _check_old_side(p)
     if found is None:
         if docker.inspect(f"hm-{p.name}-home", "volume") and not _unfinished(p).exists():
             say(f"The container of {p.name} is gone, so hm makes it again. Your code, home folder and logins are kept, "
@@ -150,6 +151,13 @@ def _check_dir(p):
                       f"run: hm rm {p.name}, then make the project again with hm init in the new folder.")
 
 
+def _check_old_side(p):
+    """A project that came from hm 0.2 still has its old containers. The agents of both would overwrite each other's work."""
+    if p.extra.get("from") and old.running(p.name):
+        raise HmError(f"{p.name} runs in your old setup (hm 0.2) right now, and only one of the two may use its folder. Someone started the old one "
+                      f"by hand. To stop that one and go on here: hm update {p.name}. To go back to it: hm update --undo {p.name}")
+
+
 def _make(p):
     info = docker.info()
     if not docker.remapped(info):
@@ -159,9 +167,7 @@ def _make(p):
     from . import tools
     tools.ensure_tools()
     host = this_host(info)
-    if p.docker and host.apparmor and not os.path.exists(APPARMOR_PROFILE):
-        raise HmError("Docker inside a project needs the AppArmor profile from hm's .deb package. "
-                      "Install hm from the package, or make the project with --no-docker.")
+    check_profile(p, host)
     if not p.isolated:
         config.private_dir(host.accounts_dir)   # Docker would make it as root
     if os.getuid() and os.stat(host.guest_dir).st_uid == os.getuid():
@@ -189,7 +195,18 @@ def _make_network(p):
 
 def _around(p):
     """The name of a project whose folder holds this one's. hm makes none like that, but 0.2 did."""
-    return "" if p.isolated else next((q.name for q in config.all_projects() if not q.isolated and q.dir != p.dir and config.inside(p.dir, q.dir)), "")
+    if p.isolated:
+        return ""
+    folders = {q.name: q.dir for q in config.all_projects() if not q.isolated}
+    if p.extra.get("from"):
+        folders |= old.folders()
+    return next((name for name, folder in folders.items() if folder != p.dir and config.inside(p.dir, folder)), "")
+
+
+def check_profile(p, host):
+    if p.docker and host.apparmor and not os.path.exists(APPARMOR_PROFILE):
+        raise HmError("Docker inside a project needs the AppArmor profile from hm's .deb package. "
+                      "Install hm from the package, or make the project with --no-docker.")
 
 
 def this_host(info):
@@ -263,6 +280,7 @@ def restart(p):
     with lock(p):
         if docker.inspect(p.container):
             _check_dir(p)
+            _check_old_side(p)
             docker.run(["restart", "-t", STOP_SECONDS, p.container], quiet=True)
         _ensure(p)
 

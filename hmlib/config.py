@@ -1,4 +1,5 @@
 """Saved settings and the checks for everything a user types. Settings are data: JSON, never executed."""
+import contextlib
 import ipaddress
 import json
 import os
@@ -221,10 +222,21 @@ def write_private(path, text):
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temp, path)
+        rename(temp, path)
     except BaseException:
-        os.unlink(temp)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp)
         raise
+
+
+def rename(file, target):
+    """In one step, and still so after a power cut."""
+    os.replace(file, target)
+    folder = os.open(os.path.dirname(target), os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def settings_file(name):
@@ -235,8 +247,13 @@ def exists(name):
     return settings_file(name).is_file()
 
 
-def load(name):
-    file = settings_file(name)
+def aside_file(name):
+    """The settings of a project that went back to hm 0.2. Without its settings file, it is an old project again."""
+    return settings_file(name).parent / "back" / f"{name}.json"
+
+
+def load(name, file=None):
+    file = file or settings_file(name)
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:

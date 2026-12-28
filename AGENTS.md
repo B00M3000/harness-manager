@@ -21,6 +21,7 @@ changing how containers, logins or Docker work.
 | `hmlib/project.py` | Create, start, stop, remove, ports, memory |
 | `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup`, with `--check` and `--undo` |
 | `hmlib/old.py` | Projects of hm 0.2: finds them, and hands their commands to the scripts of 0.2 |
+| `hmlib/move.py` | `hm update PROJECT` and `--undo PROJECT`: moves one project of 0.2, and takes it back |
 | `hmlib/update.py`, `disk.py` | `hm update`; checks for free disk space |
 | `hmlib/gitcmd.py`, `ask.py` | `hm auth`, and the Git questions that `hm init` shares with it; questions on the terminal |
 | `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
@@ -42,6 +43,7 @@ changing how containers, logins or Docker work.
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
 | `packaging/it.sh` | Tests on real Docker, in sections |
 | `packaging/side-by-side.sh`, `side-by-side.py` | Its section `side`: a real 0.2 project does not notice 0.3; the probes for that |
+| `packaging/move.sh` | Its section `move`: a real 0.2 project moves and comes back, while another one notices nothing |
 | `packaging/install-test.sh` | Tests `install.sh` and `hm update` inside a clean container |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
@@ -62,7 +64,11 @@ Docker, with settings in `~/.config/harness-manager/NAME.env`.
 
 **The first rule: nothing may stop, restart, change or hide projects of hm 0.2, their containers, volumes,
 networks and `.env` files, or the machine's own Docker.** Reach that Docker only through `docker.old_try`, and
-only to look. `packaging/it.sh side` tests this.
+only to look. `packaging/it.sh side` tests this. The one exception is `hmlib/move.py`: after a yes it may stop
+and start the two containers of that one project, with `docker.old_change`. It never removes or changes them.
+
+**The two sides of one project never run at once.** `projects/NAME.json` decides which one it is. Whatever starts
+one side first makes sure that the other one is stopped.
 
 Security, do not weaken these without the maintainer's agreement:
 

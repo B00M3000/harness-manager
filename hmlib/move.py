@@ -1,0 +1,708 @@
+"""hm update PROJECT moves one project of hm 0.2 to the new setup. hm update --undo PROJECT takes it back.
+
+One file decides which side a project is on: with projects/NAME.json it is new, without it old. A move
+writes that file last, and going back sets it aside first. So wherever this is cut off, the project is on
+one side, and running the same command again finishes it. Both sides use the same folder, so before one of
+them starts, the other one is stopped.
+
+Nothing old is deleted or changed: containers, volumes and the .env file stay, for the way back. This is the
+only module that may stop or start something in the machine's Docker, and only the two containers of the
+project that you said yes to."""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+
+from . import accounts, config, disk, docker, old, plan, project, setup, tools
+from .errors import HmError
+from .project import clean, say
+
+OLD_IMAGE = "node:24-trixie"      # what 0.2 used when nothing was chosen
+SMALL_IMAGE = "debian:13-slim"    # only when no image of 0.2 is left to read a volume with
+ACCOUNTS = "hm-accounts"
+STOP_SECONDS = "60"               # Docker's own 10 are short for a database in the private Docker
+WAIT = 60                         # seconds that the private Docker gets to answer
+LOOK = 10                         # seconds for looking through the project folder
+TOOL = re.compile(r"(^|/|\s)(claude|claude-agent-acp|qwen|agy)(\s|$)")
+SHELL = re.compile(r"-?(/\S*/)?(bash|zsh|fish)(\s|$)")
+# A sign-in is renewed while it is used, and that ends every copy of it. So these never leave the old side,
+# not even for a moment. API keys, such as in Qwen's .env, are not like that. As TOOL: names in an account.
+SIGN_INS = {"claude": (".credentials.json*",),
+            "qwen": ("oauth_creds*", "mcp-oauth-tokens*"),
+            "agy": (".gemini/oauth_creds*", ".gemini/mcp-oauth-tokens*", ".gemini/antigravity-cli/*oauth-token*")}
+CACHES = {"agy": (".cache", ".npm")}   # agy has the account as its home folder
+runner = subprocess.run   # for the scripts of hm 0.2; tests replace it
+
+
+# --- from the old settings to the new ones
+
+def convert(name, values):
+    """(Project, notes) from the settings of 0.2. Raises HmError when the project cannot be moved.
+    A bad port, package or memory size is only left out, and the notes say so."""
+    config.check_name(name)
+    folder, notes = values.get("PROJECT_DIR", ""), []
+    if not os.path.isabs(folder):
+        raise HmError("its settings do not name a project folder.")
+    real = config.check_folder(folder)
+    if real != folder:
+        raise HmError(f"its folder {folder} is a link to {real} now. Put the folder back, or change PROJECT_DIR in {old.env_file(name)}.")
+    if not os.path.isdir(real):
+        raise HmError(f"its folder {real} does not exist.")
+    p = config.Project(name, real, config.check_image(values.get("HM_BASE_IMAGE") or OLD_IMAGE), extra={"from": "0.2"})
+    p.docker = (values.get("HM_DOCKER") or "1") == "1"
+    for word in values.get("HM_PACKAGES", "").split():
+        try:
+            p.packages.append(config.check_package(word))
+        except HmError as e:
+            notes.append(f"Package left out: {e}")
+    inside = {}
+    for word in values.get("HM_PORTS", "").split():
+        try:
+            port = _port(word)
+            address, outside, number = config.port_parts(port)
+            if number in inside:
+                if port != inside[number]:
+                    notes.append(f"Port {word} is left out: port {number} of the project can be open only once, and is so as {inside[number]}.")
+                continue
+            inside[number] = port
+            p.ports.append(port)
+            if address != "127.0.0.1":
+                notes.append(f"Port {outside} is open to your network, as in 0.2. To close it later: hm port {name} rm {number}" + (
+                    f". This machine has ufw on, and in the new setup that counts: sudo ufw allow {outside}/tcp" if _ufw() else ""))
+        except HmError as e:
+            notes.append(f"Port {word} is left out: {e}")
+    try:
+        p.memory = _memory(values, p.docker)
+    except HmError as e:
+        notes.append(f"No memory cap: {e}")
+    return p, notes
+
+
+def _port(word):
+    word = word.removesuffix("/tcp")
+    if word.count(":") == 1:   # 0.2 opened 8080:3000 on every address. In 0.3 that form is for this machine only.
+        word = f"0.0.0.0:{word}"
+    address, outside, inside = config.port_parts(word)
+    return inside if address == "127.0.0.1" and outside == inside else config.check_port(word)
+
+
+def _memory(values, with_docker):
+    """The project and its Docker had a cap each, and now share one container."""
+    caps = [values.get("HM_MEM") or "none"] + ([values.get("DOCKER_MEM") or "none"] if with_docker else [])
+    sizes = [config.memory_bytes(c) for c in caps]
+    if None in sizes:
+        return "none"
+    total = sum(sizes)
+    return f"{total >> 30}g" if total % (1 << 30) == 0 else f"{total >> 20}m"
+
+
+def _ufw():
+    """Docker's own rules, which 0.2 used, go around ufw. A port of a new project does not."""
+    with contextlib.suppress(OSError):
+        return bool(re.search(r"(?m)^ENABLED=yes", open("/etc/ufw/ufw.conf").read()))
+    return False
+
+
+def _new_settings(name, there):
+    """(Project, notes, whether it was in the new setup before)"""
+    file = old.env_file(name)
+    if file.is_file():
+        values = old.read_env(file)
+    else:   # hm up DIR made it, without saving anything
+        main = there.get(f"hm-{name}")
+        if not main:
+            raise HmError(f"{name} has no settings file and no container, so hm does not know its folder. Nothing was changed.")
+        values = {"PROJECT_DIR": main["folder"], "HM_DOCKER": str(int(f"hm-{name}-docker" in there))}
+    try:
+        p, notes = convert(name, values)
+        if config.aside_file(name).is_file():
+            back = config.load(name, config.aside_file(name))
+            if back.dir != p.dir:
+                raise HmError(f"it was in the new setup before with the folder {back.dir}, and has {p.dir} now. hm cannot change that. "
+                              f"Put the folder back, and that name into {file}.")
+            return back, [], True
+        for q in config.all_projects():
+            if not q.isolated and q.dir == p.dir:
+                raise HmError(f"the new project {q.name} has the same folder.")
+            for port in p.ports:
+                clash = next((o for o in q.ports if config.port_parts(o)[1] == config.port_parts(port)[1]), None)
+                if clash is not None:
+                    notes.append(f"Port {config.port_parts(port)[1]} of this machine belongs to the new project {q.name}, so {name} cannot open it. "
+                                 f"To close it there first: hm port {q.name} rm {config.port_parts(clash)[2]}")
+    except HmError as e:
+        raise HmError(f"{name} cannot move: {e}\nIt goes on in the old setup. Nothing was changed.") from None
+    if not file.is_file():
+        notes.append(f"0.2 did not save which image it was made from, so it gets {p.image}")
+    around = [n for n, folder in {**{q.name: q.dir for q in config.all_projects() if not q.isolated}, **old.folders()}.items()
+              if n != name and folder != p.dir and config.inside(p.dir, folder)]
+    if around:
+        notes.append(f"It is inside the folder of {around[0]}. Agents there could put a link in its place, and get at a folder of yours through it. "
+                     "Move one of the two folders if you can. The project does not start by itself when this machine starts")
+    return p, notes, False
+
+
+# --- what there is
+
+def _old_side(name):
+    there = old.sides(name)
+    if there is None:
+        raise HmError("This machine's own Docker does not answer, and the old project is in it. Try: sudo systemctl start docker. Nothing was changed.")
+    return there
+
+
+def _working(there):
+    """["claude", "bash"]: what runs in the old project. One that Docker cannot look into counts as busy."""
+    found = []
+    for name, its in there.items():
+        if its["running"] and not name.endswith("-docker"):
+            code, out = docker.old_try(["top", name, "-eo", "pid,args"])
+            for line in out.splitlines()[1:] if code == 0 else ["0 something"]:
+                command = line.strip().partition(" ")[2].strip()
+                m, shell = TOOL.search(command), SHELL.match(command)
+                found += [m[2].removesuffix("-agent-acp")] if m else [shell[2]] if shell else ["something"] if code else []
+    return sorted(set(found))
+
+
+def _old_volumes(name, there):
+    """Names of the volumes in its private Docker, as far as that runs."""
+    if not all(there.get(c, {}).get("running") for c in (f"hm-{name}", f"hm-{name}-docker")):
+        return []
+    code, out = docker.old_try(["exec", f"hm-{name}", "timeout", "10", "docker", "volume", "ls", "-q"])
+    return [v for v in out.split() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", v) and not re.fullmatch(r"[0-9a-f]{64}", v)] if code == 0 else []
+
+
+def _strangers(folder):
+    """Files in the project folder that do not belong to you, such as ./pgdata. Containers of a project made
+    them, as a user that the other side does not have, so nothing there can open them."""
+    found, until, me = [], time.monotonic() + LOOK, os.getuid()
+    for at, dirs, files in os.walk(folder):
+        for name in list(dirs) + files:
+            path = os.path.join(at, name)
+            with contextlib.suppress(OSError):
+                if os.lstat(path).st_uid != me:
+                    found.append(os.path.relpath(path, folder))
+                    if name in dirs:
+                        dirs.remove(name)   # the folder says it for all that is in it
+        if len(found) > 100 or time.monotonic() > until:
+            break
+    return sorted(found)
+
+
+def _some(names, most=5):
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def _nobody_can_open(folder):
+    found = _strangers(folder)
+    return [f"  These in the project folder, because containers of the other side made them: {_some(found)}",
+            "  They stay where they are, but nothing here can open them. Export a database first, and use that."] if found else []
+
+
+# --- hm update PROJECT
+
+def move(name, yes=False, stop_running=False):
+    if old.is_name(name) and old.is_new(name):
+        return _is_there(config.load(name), yes)
+    if not old.is_old(name):
+        raise HmError(f"No project called '{name}'. See: hm ls")
+    there = _old_side(name)
+    p, notes, again = _new_settings(name, there)
+    info = docker.info()
+    if not docker.remapped(info):
+        raise HmError("hm's own Docker service is not ready. Run: hm setup")
+    project.check_profile(p, project.this_host(info))
+    disk.check()
+    working = _working(there)
+    lines = _lines(p, notes, again, there, working)
+    if working and yes and not stop_running:
+        for line in lines:
+            say(line)
+        raise HmError(f"In {name} now: {', '.join(working)}. Wait until that is finished, or add --stop-running. Nothing was changed.")
+    project.confirm(lines, yes)
+    with setup.hangups(), project.lock(p):
+        moved = None if config.exists(name) else _move(p, again)
+    if moved is None:   # another hm did it while this one waited
+        return _is_there(config.load(name), yes)
+    _done(p, *moved)
+
+
+def _lines(p, notes, again, there, working):
+    ports = " ".join(map(str, p.ports)) or "none"
+    lines = [f"This moves {p.name} from the old setup (hm 0.2) to the new one.", "",
+             f"  Folder {p.dir}, image {p.image}{' plus ' + ' '.join(p.packages) if p.packages else ''}",
+             f"  Docker {'yes' if p.docker else 'no'}, memory {'no cap' if p.memory == 'none' else p.memory}, ports {ports}",
+             *(f"  Note: {n}" for n in notes), "", "Comes along:", "  Your code. It is the same folder.",
+             "  Settings, API keys and conversations of Claude, Qwen and Antigravity. Nothing that you have in the new setup is replaced."]
+    if again:
+        lines += [f"  It was in the new setup before, and goes on there as you left it: Git logins, databases, programs. What you changed in its "
+                  "settings, Git logins and databases in the old setup since then does not come along."]
+    else:
+        lines += ["  Its Git logins and Git settings.", "  Claude's notes about it."]
+    lines += ["", "Does not come along:", "  Sign-ins of Claude, Qwen and Antigravity. Sign in once in the new setup; all new projects share that."]
+    if p.docker or f"hm-{p.name}-docker" in there:
+        volumes = _old_volumes(p.name, there)
+        lines.append("  Databases, images and containers in its private Docker" + (f". It has these volumes: {_some(volumes, 10)}" if volumes else "") + ".")
+        lines.append("  Save what you need before you go on: hm help migrate")
+    lines += ["  Programs and files in its container, outside of the project folder.", *_nobody_can_open(p.dir), "",
+              f"The old {p.name} stops" + (f", and with it what runs in it now: {', '.join(working)}." if working else ". No tool is running in it."),
+              *([] if there else ["  (It has no containers now.)"]),
+              f"Nothing of it is deleted. To go back at any time: hm update --undo {p.name}"]
+    if p.docker and not again:
+        lines.append("Services of docker compose are at localhost then, no longer at docker.")
+    return lines
+
+
+def _is_there(p, yes):
+    """It is in the new setup by its settings. Only the old side can be wrong, when someone started it by hand."""
+    if not p.extra.get("from"):
+        say(f"{p.name} is a project of the new setup. There is nothing to move.")
+        return
+    _forget(p.name)
+    if old.running(p.name):
+        working = _working(old.sides(p.name) or {})
+        project.confirm([f"{p.name} is in the new setup, but the old one runs as well. Someone started it by hand.",
+                         "This stops the old one" + (f", and with it: {', '.join(working)}." if working else ".")], yes)
+        with setup.hangups(), project.lock(p):
+            _stop_old(p.name)
+    project.ensure_running(p)
+    say(f"{p.name} is in the new setup, and runs. To take it back: hm update --undo {p.name}")
+
+
+def _move(p, again):
+    """Everything after the question, inside the lock. When a step fails, the old project starts again."""
+    name, file = p.name, old.cut_off(p.name)
+    there = _old_side(name)
+    was, new_runs = [c for c in there if there[c]["running"]], file.exists()
+    with contextlib.suppress(OSError, ValueError, TypeError):   # cut off before: what ran at first counts
+        was += [c for c in json.loads(file.read_text())["running"] if c in there and c not in was]
+    try:
+        config.write_private(file, json.dumps({"running": was}))
+        if new_runs:   # its setup may even go on: a kill ends only hm itself
+            _stop_new(name)
+        say(f"Getting what the new {name} needs. The old one goes on meanwhile.")
+        tools.ensure_tools()
+        if docker.inspect(p.image, "image") is None:
+            docker.run(["pull", p.image])
+        say(f"Stopping the old {name}")
+        _stop_old(name)
+        say("Copying settings and conversations")
+        fresh = not again and (docker.inspect(p.container) is None or project._unfinished(p).exists())
+        differ, sign_in = _copy(name, there, fresh)
+        new_runs = True
+        project._ensure(p)
+        if not again:
+            _copy_notes(p)
+        if old.running(name):
+            raise HmError(f"Someone started the old {name} meanwhile.")
+        if again:
+            config.rename(config.aside_file(name), config.settings_file(name))
+        else:
+            config.save(p)   # from here on it is a new project
+    except (Exception, KeyboardInterrupt) as e:
+        if config.exists(name):
+            say(f"{name} has moved. To see that all of it is done: hm update {name}")
+            raise
+        _back_out(name, was, new_runs, e)
+    _forget(name)
+    return differ, sign_in
+
+
+def _back_out(name, was, new_runs, e):
+    problem = "Interrupted." if isinstance(e, KeyboardInterrupt) else str(e).replace(f"hm start {name}", f"hm update {name}")
+    if isinstance(e, tarfile.TarError):
+        problem = f"The copy could not be read: {e}"
+    say(f"{problem}\nGoing back to the old {name}")
+    try:
+        if new_runs:
+            _stop_new(name)
+        for container in sorted(was, reverse=True):   # its private Docker first
+            code, out = docker.old_change(["start", container])
+            if code != 0:
+                raise HmError(out.strip())
+    except HmError as second:
+        raise HmError(f"{name} did not move, and the old one could not start again: {second}\nNothing is lost. To start it when that is solved: hm up {name}") from None
+    _forget(name)
+    if not isinstance(e, (HmError, OSError, ValueError, tarfile.TarError, KeyboardInterrupt)):
+        raise e   # a mistake in hm
+    raise HmError(f"{problem}\n{name} did not move. " + ("The old one runs again, as before." if was else "It stays in the old setup, stopped as before.")
+                  + f" To try again: hm update {name}") from None
+
+
+def _done(p, differ, sign_in):
+    say(f"\n{p.name} is in the new setup now, and runs.")
+    if differ:
+        say(f"These are in both setups and are not the same: {_some(differ)}. The new setup keeps its own. The old ones are in {_kept_dir()}")
+    if sign_in:
+        say(f"Sign in once more, in the new setup: {', '.join(f'hm run {p.name} {account}' for account in sign_in)}")
+    say(f"To work in it: hm window {p.name}\n"
+        f"If something is wrong: hm update --undo {p.name}. The old one stays for that, stopped. Do not run docker volume prune -a: "
+        "it would delete the old databases.")
+
+
+def _forget(name):
+    for file in (old.cut_off(name), _git_tar(name)):
+        file.unlink(missing_ok=True)
+
+
+# --- starting and stopping either side
+
+def _stop_old(name):
+    for container in (f"hm-{name}", f"hm-{name}-docker"):   # what uses the private Docker stops before it
+        its = _old_side(name).get(container)
+        if its and its["running"]:
+            code, out = docker.old_change(["stop", "-t", STOP_SECONDS, container])
+            if code != 0:
+                raise HmError(f"The old {name} did not stop: {out.strip()}")
+    if any(its["running"] for its in _old_side(name).values()):
+        raise HmError(f"The old {name} did not stop.")
+
+
+def _stop_new(name):
+    """Raises when it may still run."""
+    try:
+        docker.info()
+    except HmError:
+        if not os.path.islink(setup.ENABLED):
+            return   # hm setup --undo has stopped everything
+        raise HmError(f"hm's own Docker service does not answer, so hm cannot see whether the new {name} runs, and both must not. "
+                      "Try: sudo systemctl restart hm-docker") from None
+    names = project._labelled(config.Project(name, "", ""), "container")
+    if names:
+        docker.run(["stop", "-t", project.STOP_SECONDS, *names], quiet=True)
+
+
+def stays_old(name):
+    """Before an old project is used while cut_off(name) is there. False when it is a new one by now. A move that
+    was cut off can have left the new side running, and Docker starts that again with the machine."""
+    with project.lock(config.Project(name, "", "")):   # waits for a move that is going on
+        if config.exists(name):
+            return False
+        if old.cut_off(name).exists():
+            _stop_new(name)
+            _forget(name)
+            with accounts._staging(None, wait=False):   # removes the copies that were half done
+                pass
+            say(f"Moving {name} was cut off, so it stays in the old setup. If it does not run: hm up {name}. To move it: hm update {name}")
+        return True
+
+
+# --- hm update --undo PROJECT
+
+def undo(name, yes=False):
+    if old.is_name(name) and old.is_new(name):
+        p = config.load(name)
+        if not p.extra.get("from"):
+            raise HmError(f"{name} was made in the new setup, so there is no old one to go back to. Nothing was changed.")
+        there = _old_side(name)
+        if not there and not old.env_file(name).is_file():
+            raise HmError(f"The old {name} is gone: it has no containers and no settings file. Nothing was changed.")
+        project.confirm(_undo_lines(p), yes)
+        with setup.hangups(), project.lock(p):
+            if config.exists(name):
+                _forget(name)
+                _stop_new(name)
+                try:
+                    config.private_dir(config.aside_file(name).parent)
+                    config.rename(config.settings_file(name), config.aside_file(name))   # from here on it is an old project
+                except OSError as e:
+                    raise HmError(f"hm could not write its settings: {e.strerror}. {name} is still in the new setup, stopped. "
+                                  f"When that is solved: hm update --undo {name}") from None
+    else:
+        if not old.is_old(name):
+            raise HmError(f"No project called '{name}'. See: hm ls")
+        if not _began(name):
+            say(f"{name} is in the old setup, and never moved. There is nothing to take back.")
+            return
+        if not stays_old(name):
+            return undo(name, yes)
+    _start_old(name, yes)
+
+
+def _began(name):
+    """True for an old project that was in the new setup before, or on its way there."""
+    try:
+        return old.cut_off(name).exists() or config.aside_file(name).exists()
+    except HmError:   # a name that 0.3 does not allow
+        return False
+
+
+def _undo_lines(p):
+    try:
+        now = project.sessions(p)
+    except HmError:
+        now = []
+    strangers = _nobody_can_open(p.dir)
+    return [f"This takes {p.name} back to the old setup (hm 0.2).", "",
+            "  Your code is the same folder, so every change to it stays.",
+            "  The old one starts with the databases, logins and settings that it had when it moved.",
+            "  What you changed since then in the new one does not come along: settings, Git logins, databases and new conversations. "
+            f"It is kept, and hm update {p.name} brings you back to it.",
+            *([line.replace("nothing here", "nothing in the old one") for line in strangers]), "",
+            f"The new {p.name} stops" + (f", and with it what runs in it now: {', '.join(now)}." if now else ". No tool or shell is running in it.")]
+
+
+def _start_old(name, yes):
+    """It was only stopped, so the same containers start again. What was removed since then, 0.2 makes again."""
+    there = _old_side(name)
+    where = name if old.env_file(name).is_file() else there.get(f"hm-{name}", {}).get("folder", name)   # 0.2 knows it by its folder then
+    say(f"Starting the old {name}")
+    if f"hm-{name}" in there:
+        for container in sorted(there, reverse=True):   # its private Docker first
+            if not there[container]["running"]:
+                code, out = docker.old_change(["start", container])
+                if code != 0:
+                    raise HmError(f"{name} is in the old setup again, but does not start: {out.strip()}\nWhen that is solved: hm up {name}\n"
+                                  f"Or go to the new one again: hm update {name}")
+    else:
+        _v02("up", where, name)
+    if f"hm-{name}-docker" in _old_side(name) and not _private_docker_answers(name):
+        repair = f"hm down {name}, then hm up {where}"
+        text = [f"The old {name} runs, but its private Docker does not answer. Making its containers again repairs that. Databases, images and logins stay. "
+                "Programs that you installed by hand in the container are lost."]
+        if not yes and not sys.stdin.isatty():
+            raise HmError(f"{text[0]}\nTo do that: {repair}")
+        try:
+            project.confirm(text, yes)
+        except HmError:
+            raise HmError(f"{name} is in the old setup, without its private Docker. To repair that later: {repair}") from None
+        _v02("down", name, name)
+        _v02("up", where, name)
+        if not _private_docker_answers(name):
+            raise HmError(f"{name} is in the old setup and runs, but its private Docker still does not answer. Its databases are not lost. "
+                          f"To see why: docker logs hm-{name}-docker")
+    say(f"{name} is in the old setup again, and runs. To work in it: hm run {name} claude, or hm enter {name}. "
+        f"To go to the new setup again: hm update {name}")
+
+
+def _private_docker_answers(name):
+    until = time.monotonic() + WAIT
+    while True:
+        if docker.old_try(["exec", f"hm-{name}", "timeout", "5", "docker", "version"])[0] == 0:
+            return True
+        if time.monotonic() > until:
+            return False
+        time.sleep(1)
+
+
+def _v02(command, what, name):
+    """The scripts of hm 0.2 know how its containers are made."""
+    if runner([str(old.V02), command, what], stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode != 0:
+        raise HmError(f"{name} is in the old setup again, but did not start, see above. When that is solved: hm up {what}")
+
+
+# --- copying. Everything is prepared in a folder that no project sees.
+
+def _git_tar(name):
+    """The project's old ~/.config. project.py unpacks it in the new container, and removes it then."""
+    return config.paths().data_dir / "moving" / f"{name}.tar"
+
+
+def _kept_dir():
+    return config.paths().data_dir / "from-0.2"
+
+
+def _has_volume(volume):
+    """docker run would make it. Any other problem is not the same as no volume: the copy would be empty, and nobody would notice."""
+    code, out = docker.old_try(["volume", "inspect", volume])
+    if code != 0 and "no such volume" not in out.lower():
+        raise HmError(f"This machine's Docker could not look for the volume {volume}: {out.strip()}")
+    return code == 0
+
+
+def _image(name, there):
+    """One that is there already, so that nothing has to be downloaded into the machine's Docker."""
+    if f"hm-{name}" in there:
+        return there[f"hm-{name}"]["image"]
+    return (docker.old_try(["image", "ls", "-q", "harness-manager"])[1].split() or [SMALL_IMAGE])[0]
+
+
+def _look_into(volume, image, script, args=(), stdout=None):
+    """Runs a shell line in a short-lived container that sees only this volume, and cannot write to it. Root in there
+    may read every file, and nothing else. No log: Docker would write what it prints, logins too, to a file."""
+    return docker.old_change(["run", "--rm", "--log-driver", "none", "--network", "none", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+                              "--security-opt", "no-new-privileges", "--user", "0:0", "-v", f"{volume}:/from:ro", "-w", "/from",
+                              "--entrypoint", "sh", image, "-c", script, "sh", *args], stdout=stdout)
+
+
+def _read_volume(volume, image, target, leave_out=(), busy=False):
+    """Copies a volume to a new tar file. busy: tools may write to it meanwhile, and then tar ends with 1."""
+    patterns = [f"--exclude={p}" for p in leave_out]
+    with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        code, out = _look_into(volume, image, 'exec tar --anchored --wildcards --no-wildcards-match-slash "$@" -cf - .', patterns, stdout=f)
+    with open(target, "rb") as f:   # tar ends with empty blocks. Without them the end is missing
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - 1024))
+        whole = size >= 1024 and not f.read().strip(b"\0")
+    if code not in ((0, 1) if busy else (0,)) or not whole:
+        raise HmError(f"Could not copy the volume {volume}. {out.strip()}".strip())
+
+
+def _copy(name, there, git):
+    """Returns the files that differ on both sides, and the accounts that need a new sign-in."""
+    image, differ, signed_in = _image(name, there), [], []
+    place = config.private_dir(config.paths().data_dir)
+    config.private_dir(_git_tar(name).parent)
+    with accounts._staging(None):   # removes what is left in it, also after a crash
+        stage = accounts.make_stage(None, str(place))
+        try:
+            if _has_volume(ACCOUNTS):
+                patterns = [f"./{tool}/*/{p}" for group in (SIGN_INS, CACHES) for tool in group for p in group[tool]] + ["./*/*/*.lock"]
+                _read_volume(ACCOUNTS, image, f"{stage}/accounts.tar", patterns, busy=True)
+                differ = _add_accounts(f"{stage}/accounts.tar", stage)
+                signed_in = _signed_in(image)
+            if git and _has_volume(f"hm-{name}_git-auth"):
+                _read_volume(f"hm-{name}_git-auth", image, f"{stage}/git.tar")
+                _change_git(f"{stage}/git.tar", f"{stage}/git-new.tar")
+                config.rename(f"{stage}/git-new.tar", _git_tar(name))
+        except ValueError as e:   # from accounts.py, for a link where a folder should be
+            raise HmError(str(e)) from None
+    root, files = accounts._root(), accounts._tools()
+    return differ, [f"{tool}@{account}".removesuffix("@default") for tool, account in signed_in
+                    if not accounts.has_login(f"{root}/{tool}/{account}", files[tool])]
+
+
+def _signed_in(image):
+    """[(tool, account)] that have a sign-in in the old setup. Only the names of the files are read."""
+    globs = " ".join(f"./{tool}/*/{p}" for tool in SIGN_INS for p in SIGN_INS[tool])
+    code, out = _look_into(ACCOUNTS, image, f'for f in {globs}; do [ ! -s "$f" ] || echo "$f"; done')
+    if code != 0:
+        say("Note: hm could not see which accounts had a sign-in in the old setup. A tool asks for it when you start it.")
+        return []
+    return sorted({(m[1], m[2]) for m in re.finditer(rf"(?m)^\./({'|'.join(SIGN_INS)})/({accounts.ACCOUNT})/", out)})
+
+
+def _change_git(source, target):
+    """0.2 kept gh in a place that is gone, so git push would fail for GitHub."""
+    with tarfile.open(source, "r:") as before, open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        with tarfile.open(fileobj=f, mode="w", format=tarfile.GNU_FORMAT) as after:
+            for m in before:
+                data = before.extractfile(m) if m.isreg() else None
+                if data and os.path.normpath(m.name) == "git/config":
+                    text = data.read().replace(b"!/opt/hm/bin/gh ", b"!gh ")
+                    m.size, data = len(text), io.BytesIO(text)
+                after.addfile(m, data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _add_accounts(tar, stage):
+    """Unpacks the old accounts and adds what is missing to the new ones. Returns what is different on both sides."""
+    unpacked, differ = f"{stage}/accounts", []
+    os.mkdir(unpacked, 0o700)
+    with tarfile.open(tar, "r:") as t:
+        t.extractall(unpacked, filter=_as_owner)
+    os.unlink(tar)
+    root = accounts._root()
+    for tool in sorted(os.listdir(unpacked)):
+        for account in sorted(os.listdir(f"{unpacked}/{tool}")):
+            source = os.open(f"{unpacked}/{tool}/{account}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                target = accounts.open_account(root, tool, account, make=True)
+                try:
+                    _merge(source, target, f"{tool}/{account}", differ)
+                finally:
+                    os.close(target)
+            finally:
+                os.close(source)
+    for path in differ:   # nobody looks in the old volume, so they get a place where you find them
+        kept = _kept_dir() / path
+        config.private_dir(kept.parent)
+        if kept.is_dir() and not kept.is_symlink():
+            shutil.rmtree(kept)
+        else:
+            kept.unlink(missing_ok=True)
+        os.replace(f"{unpacked}/{path}", kept)
+    return differ
+
+
+def _as_owner(member, folder):
+    """tarfile's own checks keep everything inside the folder. Pipes and sockets of a tool are not worth keeping."""
+    parts = os.path.normpath(member.name).split("/")
+    if parts[0] not in SIGN_INS or (len(parts) > 1 and not re.fullmatch(accounts.ACCOUNT, parts[1])) or (len(parts) < 3 and not member.isdir()):
+        return None
+    if not (member.isreg() or member.isdir() or member.issym() or member.islnk()):
+        return None
+    member = tarfile.tar_filter(member, folder)
+    return member.replace(mode=0o700 if member.isdir() else member.mode | 0o600, deep=False)
+
+
+def _merge(source, target, path, differ):
+    """Both are open folders. Agents can write to target, so nothing in it is reached by its path, and no link is
+    followed. A file that is there stays, unless it is an unchanged beginning of the old one: then a
+    conversation went on in the old setup, and the longer one replaces it."""
+    for name in sorted(os.listdir(source)):
+        its = os.stat(name, dir_fd=source, follow_symlinks=False)
+        try:
+            have = os.stat(name, dir_fd=target, follow_symlinks=False)
+        except FileNotFoundError:
+            os.rename(name, name, src_dir_fd=source, dst_dir_fd=target)
+            continue
+        if stat.S_ISDIR(its.st_mode) and stat.S_ISDIR(have.st_mode):
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=source)
+            try:
+                there = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=target)
+                try:
+                    _merge(inner, there, f"{path}/{name}", differ)
+                finally:
+                    os.close(there)
+            except PermissionError:   # a folder that a tool made read-only
+                differ.append(f"{path}/{name}")
+            finally:
+                os.close(inner)
+        elif stat.S_ISREG(its.st_mode) and stat.S_ISREG(have.st_mode):
+            try:
+                how = _compare(name, source, target)
+            except PermissionError:
+                how = "different"
+            if how == "older" and _same(have, os.stat(name, dir_fd=target, follow_symlinks=False)):
+                os.rename(name, name, src_dir_fd=source, dst_dir_fd=target)
+            elif how != "newer":
+                differ.append(f"{path}/{name}")
+        elif not (stat.S_ISLNK(its.st_mode) and stat.S_ISLNK(have.st_mode) and os.readlink(name, dir_fd=source) == os.readlink(name, dir_fd=target)):
+            differ.append(f"{path}/{name}")
+
+
+def _same(a, b):
+    return (a.st_ino, a.st_size, a.st_mtime_ns) == (b.st_ino, b.st_size, b.st_mtime_ns)
+
+
+def _compare(name, source, target):
+    """The file in target is "newer" when it begins with all of the other one, or is the same; "older" when it is
+    the beginning of the other one."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with open(os.open(name, flags, dir_fd=source), "rb") as a, open(os.open(name, flags, dir_fd=target), "rb") as b:
+        while True:
+            one, two = a.read(1 << 20), b.read(1 << 20)
+            if one != two:
+                return "older" if one.startswith(two) and not b.read(1) else "newer" if two.startswith(one) and not a.read(1) else "different"
+            if not one:
+                return "newer"
+
+
+COPY_NOTES = r"""
+cd /home/dev/.accounts/claude 2>/dev/null || exit 0
+for a in default *; do
+  from="$a/projects/$1/memory"
+  [ -d "$from" ] && [ ! -L "$from" ] || continue
+  mkdir -p /home/dev/.hm/notes/claude && tar -C "$from" -cf - . | tar -C /home/dev/.hm/notes/claude --skip-old-files -xf - || exit 1
+  echo "$a"
+done
+"""
+
+
+def _copy_notes(p):
+    """What Claude remembers about a project. 0.2 left it in each account, and 0.3 has one folder for all of them."""
+    folder = re.sub(r"[^A-Za-z0-9]", "-", p.dir)   # as Claude names it
+    code, out = docker.try_run(plan.exec_args(p, ["sh", "-c", COPY_NOTES, "sh", folder], tty=False, cwd="/", interactive=False))
+    found = sorted({a for a in clean(out).split() if re.fullmatch(accounts.ACCOUNT, a)}) if code == 0 else []
+    if code != 0:
+        say(f"Note: Claude's notes about {p.name} could not be copied. They are still in its account, in projects/{folder}/memory")
+    elif len(found) > 1:
+        say(f"Note: the accounts {', '.join(found)} of Claude had notes about {p.name}. They share one folder now. Where two had a file of the same name, that of default counts, or of the first one.")

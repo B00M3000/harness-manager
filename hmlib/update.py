@@ -3,6 +3,7 @@
 Only the new version knows what it needs. So hm unpacks it and runs its `hm update --plan OLD` before
 the install, which changes nothing and fails when something is in the way. After the install it runs
 `hm update --finish OLD`. Neither of them touches a project: those of hm 0.2 go on in the old setup.
+Moving one of those is `hm update PROJECT`, in move.py.
 Version 0.2.2 calls both, so every later version must keep them, and also: the names of the release
 files, /usr/share/harness-manager/hm in the package, and "## X.Y.Z" headings in CHANGELOG.md."""
 import argparse
@@ -17,7 +18,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from . import config, old, project, setup   # all of them now: the install replaces these files
+from . import config, move, old, project, setup   # all of them now: the install replaces these files
 from .errors import HmError
 from .project import clean
 
@@ -212,14 +213,9 @@ def next_steps():
     lines = [f"Your projects of hm 0.2 go on as before, with the same commands: {', '.join(waiting)}."]
     if not os.path.islink(setup.ENABLED):
         lines.append("hm 0.3 keeps new projects in a Docker service of its own, beside them. To try it: hm setup. The guide: hm help migrate")
+    else:
+        lines.append("To move one of them to the new setup, when you want: hm update PROJECT. The guide: hm help migrate")
     return lines
-
-
-def move_project(name):
-    """hm update PROJECT, and --undo PROJECT"""
-    if not (old.is_old(name) or config.exists(name)):
-        raise HmError(f"No project called '{name}'. See: hm ls")
-    raise HmError(f"This version of hm cannot move projects between the old and the new setup yet. {name} stays where it is. Nothing was changed.")
 
 
 @contextlib.contextmanager
@@ -239,20 +235,26 @@ def parser():
     ap = argparse.ArgumentParser(prog="hm update", description="Installs the newest hm. It shows what is new and asks first. No project restarts. "
                                  "The coding tools are updated with: hm tools update",
                                  epilog="Moving from hm 0.2: hm help migrate")
-    ap.add_argument("project", nargs="?", help=argparse.SUPPRESS)
+    ap.add_argument("project", nargs="?", metavar="PROJECT", help="move this project of hm 0.2 to the new setup, instead of updating hm. It shows what comes along, and asks")
     what = ap.add_mutually_exclusive_group()
     what.add_argument("--check", action="store_true", help="only look for a new version")
-    what.add_argument("--undo", metavar="PROJECT", help=argparse.SUPPRESS)
+    what.add_argument("--undo", metavar="PROJECT", help="take a project that was moved back to the old setup")
     what.add_argument("--plan", nargs="?", const="", metavar="OLD", help=argparse.SUPPRESS)     # an older hm runs these two
     what.add_argument("--finish", nargs="?", const="", metavar="OLD", help=argparse.SUPPRESS)
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    ap.add_argument("--stop-running", action="store_true", help="with PROJECT and --yes: also when a tool is working in it")
     return ap
 
 
 def update(argv):
-    args = parser().parse_args(argv)
-    if args.project or args.undo:
-        return move_project(args.project or args.undo)
+    ap = parser()
+    args = ap.parse_args(argv)
+    if args.project and (args.check or args.undo or args.plan is not None or args.finish is not None):
+        ap.error("PROJECT stands alone, or after --undo")
+    if args.undo:
+        return move.undo(args.undo, args.yes)
+    if args.project:
+        return move.move(args.project, args.yes, args.stop_running)
     if args.plan is not None or args.finish is not None:
         return show(*next_steps())
     have = version()

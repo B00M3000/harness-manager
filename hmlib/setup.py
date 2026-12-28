@@ -182,7 +182,7 @@ def _start(verb):
 
 
 @contextlib.contextmanager
-def _hangups():
+def hangups():
     """A lost connection (SIGHUP) or a kill becomes like Ctrl-C, so what is half done is put back. Only once:
     nothing may stop that then."""
     signals = (signal.SIGHUP, signal.SIGTERM)
@@ -377,7 +377,7 @@ def plan():
     return lines
 
 
-@_hangups()
+@hangups()
 def change():
     """The caller has shown plan() and asked. Can be run again when it was cut off. When the service does
     not work, everything that was added here goes away again."""
@@ -420,7 +420,7 @@ def _off():
     _sh("sudo", FIREWALL, "down", check=False)
 
 
-@_hangups()
+@hangups()
 def undo(yes):
     if not os.path.islink(ENABLED) and not os.path.exists(CONFIG):
         raise HmError("There is nothing to take back: hm's Docker service is not set up.")
@@ -499,6 +499,9 @@ def check():
         if not p.isolated:
             item(os.path.isdir(p.dir), f"folder of {p.name}", f"{p.dir} does not exist")
     waiting = old.names()
+    for name in waiting:
+        if old.cut_off(name).exists():
+            print(f"note     moving {name} was cut off. To finish it: hm update {name}. To leave it in the old setup: hm up {name}")
     if waiting:
         print(f"note     projects of your old setup (hm 0.2), which this does not check: {', '.join(waiting)}")
     return 1 if problems else 0

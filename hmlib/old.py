@@ -2,7 +2,8 @@
 unchanged scripts of 0.2, in the folder v02 of the package. So one hm works for both kinds.
 
 This is asked before anything else, and it never needs hm's own Docker: old projects have to work before
-hm setup, and while the new service is down. Nothing in here changes an old project."""
+hm setup, and while the new service is down. Nothing in here changes an old project. move.py does, for one
+project at a time and only after you said yes."""
 import os
 import re
 import sys
@@ -38,7 +39,7 @@ def is_name(text):
     return bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", text))
 
 
-def _is_new(name):
+def is_new(name):
     try:
         return config.exists(name)
     except HmError:   # a name that 0.3 does not allow
@@ -50,7 +51,7 @@ def saved():
     found = {}
     for file in config.old_settings():
         name = file.name.removesuffix(".env")
-        if is_name(name) and not _is_new(name):
+        if is_name(name) and not is_new(name):
             try:
                 found[name] = read_env(file)
             except OSError:
@@ -72,7 +73,7 @@ def _look():
     if code != 0:
         return None
     rows = [line.split("\t") for line in out.splitlines()]
-    states = {row[0]: row[1] for row in rows if len(row) == 3 and row[0] == row[2] and is_name(row[0][3:]) and not _is_new(row[0][3:])}
+    states = {row[0]: row[1] for row in rows if len(row) == 3 and row[0] == row[2] and is_name(row[0][3:]) and not is_new(row[0][3:])}
     if not states:
         return {}
     folders = dict(line.split("\t", 1) for line in docker.old_try(
@@ -80,12 +81,37 @@ def _look():
     return {name[3:]: (state, folders.get(name, "")) for name, state in states.items()}
 
 
+def sides(name):
+    """{container: {"running", "image", "folder"}} of this one project, also when it is a new one by now. None when
+    the machine's Docker does not answer."""
+    found, wanted = {}, (f"hm-{name}", f"hm-{name}-docker")
+    try:
+        code, out = docker.old_try(["ps", "-a", "--filter", f"name=^hm-{name}(-docker)?$", "--format", '{{.Names}}\t{{.Label "com.docker.compose.project"}}'])
+        if code != 0:
+            return None
+        for container, _, owner in (line.partition("\t") for line in out.splitlines()):
+            if container in wanted and owner == wanted[0]:
+                code, out = docker.old_try(["inspect", "-f", "{{.State.Running}}\t{{.Image}}\t{{.Config.WorkingDir}}", container])
+                if code != 0:
+                    return None
+                running, image, folder = out.rstrip("\n").split("\t", 2)
+                found[container] = {"running": running == "true", "image": image, "folder": folder}
+    except HmError:   # there is no Docker
+        return None
+    return found
+
+
+def running(name):
+    """True when a container of this old project runs. Without the machine's Docker none does."""
+    return any(c["running"] for c in (sides(name) or {}).values())
+
+
 def names():
     return sorted({**saved(), **containers()})
 
 
 def is_old(name):
-    if not is_name(name) or _is_new(name):
+    if not is_name(name) or is_new(name):
         return False
     return env_file(name).is_file() or name in containers()
 
@@ -140,7 +166,7 @@ def _project(command, args):
             name = _with_folder(word)
             return name, rest if name else args
         # hm port rm 3000 and hm memory 8g have no name in them either.
-        if not (command in ("port", "memory", "set") and not _is_new(word)):
+        if not (command in ("port", "memory", "set") and not is_new(word)):
             return None, args
     if command in ("up", "down", "accounts", "config", "build"):   # these need a name
         return None, args
@@ -163,6 +189,11 @@ def _answer(command, name):
     }.get(command)
 
 
+def cut_off(name):
+    """This file is there while hm update moves the project, and stays when that is cut off."""
+    return config.paths().data_dir / "moving" / f"{name}.unfinished"
+
+
 def _version():
     return (V02.parent.parent / "VERSION").read_text().strip()
 
@@ -179,7 +210,11 @@ def route(argv):
         if name is None:
             return
         if command not in PASSED_ON:
-            raise HmError(f"{name} is a project of your old setup (hm 0.2). {_answer(command, name)}")
+            raise HmError(f"{name} is a project of your old setup (hm 0.2). {_answer(command, name)}\nTo move it to the new setup: hm update {name}")
+        if command not in ("build", "config") and cut_off(name).exists():
+            from . import move
+            if not move.stays_old(name):
+                return   # another hm has moved it while this one waited
         if command == "run" and args[:1] == ["--new"]:
             args = args[1:]   # 0.2 always makes a new account
         if command in ("up", "build") and not env_file(name).is_file():
@@ -205,7 +240,8 @@ def rows():
 def _second_clone(name):
     file = env_file(name)
     return ((f"To change its settings, edit {file}, then run: hm up {name}\n" if file.is_file() else "")
-            + f"To try the new setup, use a second clone in another folder: hm init ~/ws/{name}-try --repo URL")
+            + f"To try the new setup, use a second clone in another folder: hm init ~/ws/{name}-try --repo URL\n"
+            f"To move {name} itself: hm update {name}")
 
 
 def check_folder(folder):

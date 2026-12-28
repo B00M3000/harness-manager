@@ -53,7 +53,9 @@ None known. 0.3.0 has not been used yet.
 
 ## Limits of running beside 0.2
 
-- An old project cannot be moved yet, and its logins are not copied.
+- Databases, images and sign-ins do not move with a project. `hm setup` does not copy old settings or API keys for a
+  first trial; they come with the first project that moves.
+- The old containers and volumes of a project that moved stay. There is no command yet that removes them.
 - `hm` does not work with firewalld, with Docker's nftables rules, or with Docker older than 28.
 - At most 128 projects, with IPv4 only.
 - A VPN that starts later can use the same addresses as `hm`'s projects. `hm setup --check` names it.

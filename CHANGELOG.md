@@ -13,10 +13,11 @@ without a restart, agents get `sudo` and Docker inside, and nothing they install
 **Your projects of 0.2 are not touched.** They keep running in the old setup, with the same commands,
 containers, databases and logins. 0.3 runs next to them, in a Docker service of its own.
 
-- To try it: `hm setup`, then a second clone with `hm init`. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
+- To try it: `hm setup`, then a second clone with `hm init`. To move a project later: `hm update PROJECT`. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
 - The Docker on this machine does not change or restart. Nothing old is deleted.
-- This version cannot move a 0.2 project into the new setup yet, and does not copy your old logins.
-- Going back: `hm setup --undo`, then install 0.2.2 again. That is refused while the new setup is on.
+- A move does not bring databases or sign-ins along. Export databases first, and sign in once more. Going back
+  with a project: `hm update --undo PROJECT`.
+- Going back altogether: `hm setup --undo`, then install 0.2.2 again. That is refused while the new setup is on.
 - Needs Python 3.12 (Ubuntu 24.04, Debian 13, or newer). New projects also need Docker 28 or newer, and
   about 15 GB of free disk space. firewalld does not work with it yet.
 
@@ -51,6 +52,8 @@ What works differently in new projects:
 - `hm stop`, `hm start`, `hm restart`, `hm rm` and `hm doctor`. What stops or removes something asks
   first.
 - `hm ls` shows projects of 0.2 as well, and one `hm` command works for both kinds.
+- `hm update PROJECT` moves one project of 0.2 to the new setup, with its Git logins, settings, API keys and
+  conversations. `hm update --undo PROJECT` takes it back. If either is cut off, run it again.
 - `hm setup --undo` turns the new setup off and keeps its data. `hm setup --check` looks for problems.
 - `hm run` and `hm enter` work in scripts and return the exit code. Inside a project folder, the
   project's name can be left out.

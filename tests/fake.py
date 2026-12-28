@@ -35,6 +35,7 @@ class FakeDocker:
         self.containers = {}   # name -> {"State": "running"|"exited"|"created", "Labels": {}, "Args": [...]}
         self.volumes = {}      # name -> labels
         self.networks = {}     # name -> labels
+        self.images = {}       # name -> labels
         self.rules = []
         self.info = {"SecurityOptions": ["name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns", "name=userns"],
                      "MemTotal": 16 << 30, "LiveRestoreEnabled": True, "ServerVersion": "29.4.2", "Driver": "overlay2"}
@@ -77,7 +78,7 @@ class FakeDocker:
     # --- a very small Docker
 
     def _answer(self, args):
-        ok, kinds = ("", "", 0), {"container": self.containers, "volume": self.volumes, "network": self.networks}
+        ok, kinds = ("", "", 0), {"container": self.containers, "volume": self.volumes, "network": self.networks, "image": self.images}
         verb, rest = args[0], args[1:]
         if verb in kinds and rest:
             things, sub, name = kinds[verb], rest[0], rest[-1]
@@ -95,6 +96,8 @@ class FakeDocker:
                     if things.pop(n, None) is None:
                         return "", f"No such {verb}: {n}", 1
                 return ok
+        if verb == "pull":
+            self.images[rest[-1]] = {}
         if verb == "info":
             return json.dumps(self.info), "", 0
         if verb == "stats":

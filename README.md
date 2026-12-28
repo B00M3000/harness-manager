@@ -191,13 +191,16 @@ The steps are in [docs/migrating.md](docs/migrating.md); `hm help migrate` print
 hm update      # with 0.2.1 or older, run the install command above instead
 hm setup       # adds the new setup beside the old one
 hm ls          # shows both
+hm update app  # later: moves one project, after showing what comes along
+hm update --undo app
 ```
 
-- **Nothing in your 0.2 projects changes.** They keep running, with the same commands, containers,
+- **Nothing in your 0.2 projects changes until you move one.** They keep running, with the same commands, containers,
   databases and logins.
 - An old and a new project cannot share a folder, a name or a port. Try 0.3 with a second clone.
 - New projects have their own accounts, so log in once more there.
-- This version cannot move an old project to the new setup yet.
+- A move brings Git logins, settings, API keys and conversations along, but not the databases in the project's
+  private Docker, and no sign-ins. The old project stays, stopped, so that you can go back.
 - Do not run `docker volume prune -a`: it deletes the databases and logins of old projects that are down.
 
 What is different in new projects:
