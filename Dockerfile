@@ -5,6 +5,9 @@ ARG BASE_IMAGE=node:24-trixie
 
 # Older than the bases on purpose: anything compiled here also runs on newer systems.
 FROM node:24-bookworm AS tools
+# Every curl below retries, including on server errors, so one outage of a minute
+# or so does not fail the build.
+RUN printf 'retry = 6\nretry-all-errors\nretry-max-time = 300\nconnect-timeout = 20\n' > /root/.curlrc
 ARG CLAUDE_VERSION=2.1.358
 ARG CLAUDE_ACP_VERSION=0.120.1
 ARG QWEN_VERSION=0.33.1
@@ -28,8 +31,10 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o 
  && echo "deb [signed-by=/usr/share/keyrings/gh.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/gh.list \
  && apt-get update && apt-get install -y gh && cp /usr/bin/gh /opt/hm/libexec/gh \
  && curl -fsSL https://gitea.com/gitea/cli/raw/branch/main/scripts/install.sh -o /tmp/gt.sh \
- && GITEA_CLI_VERSION=${GT_VERSION} GITEA_CLI_INSTALL_DIR=/opt/hm/libexec sh /tmp/gt.sh \
- && mkdir /tmp/fj && curl -fsSL "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-$(uname -m)-linux.tar.gz" | tar xz -C /tmp/fj \
+ && GITEA_CLI_VERSION=${GT_VERSION} GITEA_CLI_INSTALL_DIR=/opt/hm/libexec sh /tmp/gt.sh
+
+RUN mkdir /tmp/fj && curl -fsSL -o /tmp/fj.tgz "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-$(uname -m)-linux.tar.gz" \
+ && tar xzf /tmp/fj.tgz -C /tmp/fj \
  && install -m 755 "$(find /tmp/fj -type f -name fj | head -1)" /opt/hm/libexec/fj \
  && for t in gh gt fj; do \
       printf '#!/bin/sh\n# Same login whichever harness account is running.\nHOME=/home/dev XDG_DATA_HOME=/home/dev/.config/data exec /opt/hm/libexec/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
@@ -40,6 +45,7 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o 
 ARG AGY_REFRESH=none
 RUN echo "agy refresh: ${AGY_REFRESH}" \
  && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy.sh \
+ && mkdir -p /tmp/agy && cp /root/.curlrc /tmp/agy/ \
  && HOME=/tmp/agy bash /tmp/agy.sh --dir /tmp/agy/bin \
  && install -m 755 /tmp/agy/bin/agy /opt/hm/bin/agy
 

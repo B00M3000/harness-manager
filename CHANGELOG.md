@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Image builds retry downloads, so a short outage no longer fails them.
+
 ## 0.1.0 - 2026-12-28
 
 - Claude Code, Qwen Code and Antigravity CLI in one container per project, with
