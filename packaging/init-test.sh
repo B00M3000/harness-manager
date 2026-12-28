@@ -70,6 +70,7 @@ hm down forgejo1 >/dev/null 2>&1; hm up forgejo1 >/dev/null 2>&1
 docker exec hm-forgejo1 git ls-remote -q >/dev/null || fail "login lost"
 
 echo "== isolated"
+# grep without -q below: -q closes the pipe early, which fails under pipefail.
 url="http://$ip:3101"
 tok="$(docker exec -u git srv-gitea gitea admin user generate-access-token --username tester --token-name iso --scopes write:repository,write:user --raw | tail -1)"
 HM_GIT_TOKEN="$tok" hm init --isolated --yes --name iso1 --git-host gitea --git-url "$url" --repo "$url/tester/demo.git" \
@@ -85,7 +86,7 @@ only_volumes() {   # CONTAINER...
 }
 only_volumes hm-iso1 hm-iso1-docker
 for n in hm-iso1 hm-iso1-docker; do
-  docker inspect -f '{{range .Mounts}}{{println .Name .Destination}}{{end}}' $n | grep -qx "hm-iso1_code $c" || fail "$n: code volume"
+  docker inspect -f '{{range .Mounts}}{{println .Name .Destination}}{{end}}' $n | grep -x "hm-iso1_code $c" >/dev/null || fail "$n: code volume"
 done
 [ ! -e "$c" ] || fail "a host folder was created"
 docker exec hm-iso1 bash -ec 'test -f README.md; echo unpushed > work.txt; git add .; git commit -qm iso; git push -q'
@@ -113,18 +114,18 @@ sudo mkdir -p "$c/sub"; sudo chown -R "$(id -u)" /isolated
 (cd "$c" && hm enter -- true </dev/null 2>/dev/null) && fail "a host folder matched an isolated project"
 hm up "$c" >/dev/null 2>&1 && fail "a host folder took over an isolated project"
 hm init "$c" --yes --no-docker >/dev/null 2>&1 && fail "init on a host folder took over an isolated project"
-hm config iso1 | grep -qx HM_ISOLATED=1 || fail "setting not saved"
+hm config iso1 | grep -x HM_ISOLATED=1 >/dev/null || fail "setting not saved"
 docker exec hm-iso1 harness claude@one --version >/dev/null
-hm accounts iso1 | grep -qx 'claude@one' || fail "accounts"
-script -qec "hm run iso1 claude --version" /dev/null </dev/null | grep -q '[0-9]' || fail "run"
-HM_GIT_TOKEN="$tok" hm auth iso1 gitea "$url" | grep -q 'Logged in' || fail "auth"
+hm accounts iso1 | grep -x 'claude@one' >/dev/null || fail "accounts"
+script -qec "hm run iso1 claude --version" /dev/null </dev/null | grep '[0-9]' >/dev/null || fail "run"
+HM_GIT_TOKEN="$tok" hm auth iso1 gitea "$url" | grep 'Logged in' >/dev/null || fail "auth"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 out="$( (echo "$init"; sleep 15) | timeout 40 hm acp iso1 claude 2>/dev/null || true)"
 grep -q '"protocolVersion":1' <<<"$out" || fail "acp: $out"
 hm build iso1 >"$t/log" 2>&1 || { tail -30 "$t/log"; fail "build"; }
 
 echo "== isolated: code survives down and up"
-hm down iso1 2>/dev/null | grep -q hm-iso1_code || fail "down does not say where the code is"
+hm down iso1 2>/dev/null | grep hm-iso1_code >/dev/null || fail "down does not say where the code is"
 hm up iso1 >/dev/null 2>&1 || fail "up by name"
 [ "$(docker exec hm-iso1 cat work.txt nested.txt | tr '\n' ' ')" = "unpushed unpushed more " ] || fail "code lost"
 docker exec hm-iso1 test -e /home/dev/.accounts/iso-marker || fail "login lost"
@@ -137,13 +138,13 @@ echo "== isolated, with questions"
 printf '\ny\niso2\n\n\n\nTest Person\ntest@example.com\n\n\n\ny\n' > "$t/answers"
 script -qec "hm init" /dev/null < "$t/answers" | tail -25
 only_volumes hm-iso2
-docker exec hm-iso2 sh -c 'pwd; touch ok' | grep -qx /isolated/iso2 || fail "isolated, with questions"
+docker exec hm-iso2 sh -c 'pwd; touch ok' | grep -x /isolated/iso2 >/dev/null || fail "isolated, with questions"
 [ -z "$(docker ps -q --filter name=hm-iso2-docker)" ] || fail "Docker should be off unless asked for"
 
 echo "== settings from before HM_ISOLATED still work"
 hm down tty1 >/dev/null 2>&1; sed -i /HM_ISOLATED/d ~/.config/harness-manager/tty1.env
 hm up tty1 >/dev/null 2>&1 || fail "old settings"
-docker inspect -f '{{range .Mounts}}{{println .Type .Source .Destination}}{{end}}' hm-tty1 | grep -qx "bind $t/tty1 $t/tty1" || fail "normal project lost its folder"
+docker inspect -f '{{range .Mounts}}{{println .Type .Source .Destination}}{{end}}' hm-tty1 | grep -x "bind $t/tty1 $t/tty1" >/dev/null || fail "normal project lost its folder"
 docker exec hm-tty1 test -e /home/dev/.accounts/shared-marker || fail "normal project lost the shared logins"
 
 echo "== other base images"
