@@ -2,6 +2,8 @@
 
 `app` is your project's name. New here? See the [quick start](quickstart.md).
 
+**Press Tab** to complete commands, project names, tools and accounts.
+
 ## Every day
 
 | I want to | Command |
@@ -11,7 +13,7 @@
 | Continue the last Claude conversation | `hm run app claude --continue` |
 | Open a shell in the project | `hm enter app`, or just `hm enter` in its folder |
 | Run one command inside | `hm enter app -- npm test` |
-| See what is running | `hm ls` |
+| See your projects, and which are running | `hm ls` |
 | See the accounts used | `hm accounts app` |
 
 ## Projects

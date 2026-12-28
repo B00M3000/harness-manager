@@ -10,8 +10,9 @@ share="$root/usr/share/harness-manager"
 
 install -d "$root/DEBIAN" "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
 install -m 755 hm harness git-login "$share/"
-install -m 644 VERSION init.sh update.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
+install -m 644 VERSION init.sh update.sh complete.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
 install -m 644 README.md "$root/usr/share/doc/harness-manager/"
+install -D -m 644 packaging/completion.bash "$root/usr/share/bash-completion/completions/hm"
 install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"
 echo /etc/apparmor.d/harness-manager > "$root/DEBIAN/conffiles"
 ln -s ../share/harness-manager/hm "$root/usr/bin/hm"
@@ -24,6 +25,7 @@ Maintainer: B00M3000 <B00M3000@users.noreply.github.com>
 Section: devel
 Priority: optional
 Depends: bash, curl, ca-certificates
+Recommends: bash-completion
 Suggests: docker-ce, docker-compose-plugin
 Homepage: https://github.com/B00M3000/harness-manager
 Description: Run coding harnesses in one container per project

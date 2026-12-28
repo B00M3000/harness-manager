@@ -10,6 +10,20 @@ in_c() { docker exec hm-smoke "$@"; }
 hm build
 hm up "$p"
 
+echo "== hm ls"
+hm ls | tee "$t/ls"
+[ "$(grep -c smoke "$t/ls")" = 1 ] || { echo "a project must be one line"; exit 1; }
+grep -qE "^smoke +running \(.*\) +ready +$p\$" "$t/ls" || { echo "wrong state or folder"; exit 1; }
+if hm run nosuch claude 2> "$t/err"; then exit 1; fi
+grep -qx 'There is no project called nosuch. See yours with: hm ls' "$t/err" || { cat "$t/err"; exit 1; }
+
+echo "== Tab completion"
+[ -f /usr/share/bash-completion/completions/hm ] || { echo "the completion file is not installed"; exit 1; }
+tab() { bash -c '. /usr/share/bash-completion/completions/hm; COMP_LINE="$1" COMP_POINT=${#1} COMP_WORDS=(hm); _hm; printf "%s " "${COMPREPLY[@]}"' _ "$1"; }
+[ "$(tab 'hm run smo')" = 'smoke ' ] || { echo "project: $(tab 'hm run smo')"; hm __complete 'hm run smo'; bash -x "$(readlink -f "$(command -v hm)")" __complete 'hm run smo' 2>&1 | tail -20; exit 1; }
+in_c harness claude@tabtest --version >/dev/null
+[ "$(tab 'hm run smoke claude@tab')" = 'tabtest ' ] || { echo "account: $(tab 'hm run smoke claude@tab')"; exit 1; }
+
 echo "== versions"
 in_c harness claude@one --version
 in_c harness claude@two --version

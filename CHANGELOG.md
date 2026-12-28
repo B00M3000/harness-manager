@@ -21,6 +21,12 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   make SSH addresses work. An older `fj` login to a server without https needs
   `hm auth PROJECT forgejo http://...` once: `fj` does not say that it was for `http://`, and a
   token is never sent over plain http on a guess.
+- `hm ls` lists projects, not containers: one line each, with the state, whether its
+  private Docker is ready, and the folder. Projects that are not started are listed too.
+- Tab completes commands, project names, tools and accounts in bash. Open a new
+  terminal after the upgrade.
+- Clear messages instead of Docker's own when a project is stopped or does not exist.
+  `hm up` and `hm down` no longer print container names.
 
 ## 0.2.2 - 2026-12-28
 
