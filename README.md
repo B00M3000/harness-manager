@@ -72,7 +72,9 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 - The Docker sidecar needs `privileged: true`, although its daemon is not root.
 - The sidecar runs as UID 1000. With another UID, inner containers may not be
   able to write to the project folder.
-- Ubuntu 24.04+ may need `kernel.apparmor_restrict_unprivileged_userns=0`.
+- An agent can edit the project's `.git/hooks` and `.git/config`. Running `git`
+  on the host afterwards could run what it put there, so use git from
+  `hm shell NAME` on projects where agents work unattended.
 
 ## Release
 
