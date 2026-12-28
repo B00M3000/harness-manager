@@ -128,6 +128,7 @@ with `https://` and with SSH addresses.
 | This machine | `hm set app port+=3000` |
 | This machine, on another port because 3000 is taken here | `hm set app port-=3000 port+=3001:3000` |
 | Your network | `hm set app port+=0.0.0.0:3000:3000` |
+| Your network, when this machine has a firewall | Also `sudo ufw allow 3000/tcp`, or on Fedora `sudo firewall-cmd --add-port=3000/tcp`, and again with `--permanent` |
 | Your laptop | `hm set app port+=3000`, then `ssh -L 3000:localhost:3000 your-server` |
 
 `hm ls app` shows the open ports, and `hm set app port-=3000` closes one.
@@ -151,7 +152,7 @@ with `https://` and with SSH addresses.
 | I want to | Command |
 |---|---|
 | See if there is a new version | `hm update --check` |
-| Install `hm` on Ubuntu (24.04, 26.04); on Fedora (44, 45), 0.3 only keeps projects of 0.2 going yet | The [install command](quickstart.md) |
+| Install `hm` on Ubuntu (24.04, 26.04) or Fedora (44, 45) | The [install command](quickstart.md) |
 | Upgrade `hm` | `hm update` |
 | Get newer harnesses and Git CLIs | `hm update tools`, or one: `hm update tools claude` |
 | See the version of `hm`, or of the tools too | `hm --version`, `hm --version --verbose` |

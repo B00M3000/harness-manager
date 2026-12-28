@@ -74,12 +74,15 @@ group in an old session, `hm update` with made-up releases, and that 0.2 is refu
 high version number where they need one, so they also work before the number is raised.
 
 **Fedora.** `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own kernel, SELinux enforcing
-and firewalld on, and runs parts of `packaging/fedora-test.sh` in it: a project of the 0.2 in the package, then 0.3 over it. It needs
-KVM. A container would not do: it uses the kernel and SELinux of its host.
+and firewalld on, and runs parts of `packaging/fedora-test.sh` in it: a project of the 0.2 in the package, then 0.3 and new projects
+beside it. Or it runs a section of `it.sh`. It needs KVM. A container would not do: it uses the kernel and SELinux of its host.
 
 ```bash
-packaging/fedora-vm.sh 45-1.4 moby old build project new enter tools acp inner port downup moved reboot kept back
+packaging/fedora-vm.sh 45-1.4 moby old build project mine new setup beside reload reboot kept keptnew undo back
+packaging/fedora-vm.sh 45-1.4 ce "it side newest"
 ```
+
+After each part it lists what SELinux denied. That fails nothing, so read it in the log. One is expected: with `moby`, a project of 0.2 cannot read a moved file.
 
 The numbers such as `45-1.4` are a release and its compose, from the file names in
 `fedora/linux/releases/45/Cloud/x86_64/images` on dl.fedoraproject.org. Fedora supports a release for about 13 months and later
@@ -89,7 +92,7 @@ moves it to an archive. Then the job fails to download it, and no release is pub
 **Break-out tests**, `packaging/break-out.sh`, are an optional extra that no release waits for. They act
 as a hostile agent with `sudo` in a throwaway project and try to reach the machine, another project and
 the shared tools, also from containers inside that have all rights. They only try what `docs/design.md` says is held
-back, and look for no holes in the kernel. Start them on the Actions page, workflow `break-out`, or with
+back, and look for no holes in the kernel. The workflow runs them on Ubuntu and, in virtual machines, on Fedora. Start them on the Actions page, workflow `break-out`, or with
 `gh workflow run break-out.yml` (once that file is on `main`). The lines
 that start with `control` do the same without the user namespace, and must get out. A red line means that
 something got out or that a check proved nothing: read which, and tell the maintainer.
@@ -108,7 +111,7 @@ The token is read-only except in `release`.
 | `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04: from 0.2.2 and from `newest`, each also with `current`, from 0.2.4 on 24.04, with `boot` on both, and with `ufw` on 24.04 |
 | `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, from 0.2.2 and `newest`; with `current` from 0.2.4 and `newest`; and on 26.04 with `current`, from 0.2.2 and `newest` |
 | `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: also a missing checksum, a package that cannot be installed, both ways between 0.2 and 0.3, and `hm update` from the published 0.2.2, 0.2.3 and 0.2.4 (`.deb` only) |
-| `fedora` | `fedora-vm.sh` on Fedora 44 with its own `moby-engine` and on 45 with Docker from get.docker.com: a project of 0.2 goes on while 0.3 is installed over it, used, and removed |
+| `fedora` | `fedora-vm.sh` on Fedora 44 and 45. `life`, on both with Fedora's `moby-engine` and with Docker from get.docker.com: new projects beside one of 0.2, with firewall rules of the owner, while firewalld is reloaded and restarted, each Docker restarts and the machine reboots; then undo. `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's |
 | `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.

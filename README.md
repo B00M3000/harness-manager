@@ -10,8 +10,7 @@ memory change without a restart.
 
 ## Install
 
-Needs Ubuntu 24.04 or 26.04. On Fedora 44 and 45, 0.3 only keeps projects of 0.2 going so far, see below. No other system is
-supported; Debian may work with the `.deb`, but that is not promised. Run `hm` as your normal user, not with sudo.
+Needs Ubuntu 24.04 or 26.04, or Fedora 44 or 45. No other system is supported, also not Fedora's Atomic editions; Debian may work with the `.deb`, but that is not promised. Run `hm` as your normal user, not with sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
@@ -32,11 +31,11 @@ volumes stay where they are. `hm setup --undo` turns the second service off agai
 It needs Docker 28 or newer and about 15 GB of free disk space. Use a machine or VM that is mainly for this, with
 one `hm` user.
 
-**On Fedora, use 0.2 for now.** `hm setup` of 0.3 stops there without a change, because it does not work together with
-firewalld and SELinux yet. That follows before the normal 0.3.0. If you install 0.3 anyway, your 0.2 projects go on.
-Leave SELinux on. With Fedora's own Docker, an agent cannot read a file that you *moved* into an 0.2 project, only
-copied ones: `chcon -R --reference=. .` in the project folder corrects that. Never make your home folder an 0.2 project
-there: Docker would change the SELinux label of everything in it.
+**On Fedora**, leave SELinux and firewalld on. `hm setup` adds a zone of its own to firewalld, `hm-projects`, and never
+reloads it. Your zones, rules and the labels of your files stay as they are. Fedora's own Docker (`moby-engine`) and the one from
+Docker both work. `hm setup` stops without a change if firewalld has direct rules or uses its old iptables backend.
+With Fedora's own Docker, an agent cannot read a file that you *moved* into a project of 0.2, only copied ones:
+`chcon -R --reference=. .` in the project folder corrects that. New projects do not have this problem.
 
 The installer checks the download, and installs the `.deb` on Ubuntu or the `.rpm` on Fedora. To do it by hand, download
 the package from the releases page, and install it with `sudo apt install ./FILE` or `sudo dnf install ./FILE`. Releases
@@ -218,6 +217,8 @@ to that server.
   `hm init --no-docker`. A container with `--privileged` also needs `-v /sys:/sys`, or it does not start.
 - **Ports:** `hm set app port+=3000` opens a port on this machine only, and `port-=3000` closes it.
   Use `port+=0.0.0.0:3000:3000` for the network. It also reaches servers that listen on `localhost`.
+  A firewall on your machine counts too. Allow the port with `sudo ufw allow 3000/tcp` on Ubuntu, or on Fedora with
+  `sudo firewall-cmd --add-port=3000/tcp`, and once more with `--permanent` to keep it.
 - **Memory:** `hm set app memory=8g` caps the project and its Docker together. `memory=none`, the
   default, lets it use everything. If the project uses more than the new cap, `hm` asks first,
   because programs in it would be cut off.

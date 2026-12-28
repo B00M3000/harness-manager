@@ -188,6 +188,7 @@ move() {
   same_containers "after a lost connection"; old_app_works "after a lost connection"
   py terminal ctrl-c "Stopping the old app" "Going back to the old app" -- hm update app --yes --stop-running > "$t/ctrl-c" 2>&1
   check "Ctrl-C while the old one stops" grep "The old one runs again, as before" "$t/ctrl-c"
+  grep -q "The old one runs again, as before" "$t/ctrl-c" || { cat "$t/ctrl-c"; docker ps -a; docker inspect -f '{{json .State}}' hm-app hm-app-docker; docker logs --tail 40 hm-app-docker 2>&1; }
   check "and again while hm goes back" grep "Please wait" "$t/ctrl-c"
   same "the old one runs again" "true true" running
   sleep 15; same "and goes on" "true true" running

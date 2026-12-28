@@ -44,8 +44,7 @@ Until all is well: do not run `docker volume prune -a`, see below.
 
 ## 1. Install the trial version and set up
 
-0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04. Fedora follows before the normal 0.3.0: until then `hm setup`
-stops there without a change, and your 0.2 projects go on, also with 0.3 installed.
+0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04, and Fedora 44 and 45.
 The normal installer and `hm update` do not offer the trial, so name its number:
 
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash
@@ -65,8 +64,12 @@ date, and that makes their containers again. If you have a newer 0.2 than the pa
 It shows everything that it would add, and asks first. It needs `sudo`, Docker 28 or newer, and
 about 15 GB of free disk space. New projects and their images come on top of that.
 
-It stops without a change if something does not fit, such as firewalld, SELinux or an older Docker. Updating Docker
+It stops without a change if something does not fit, such as an older Docker. Updating Docker
 restarts the containers of your old projects, so do that when no agent works.
+
+On Fedora, it also stops if firewalld has direct rules, or `FirewallBackend=iptables` in `/etc/firewalld/firewalld.conf`. A
+reload of firewalld would then remove the rules that keep new projects apart. Rich rules and policies do the same as direct rules
+and are fine. SELinux and firewalld stay on. `hm` adds one zone to firewalld and does not reload it, so your old projects and your rules do not notice.
 
 ## 2. Try it with a second clone
 
@@ -167,8 +170,8 @@ project stops, and the new one starts in the same folder, with the same name and
 - The accounts of all old projects are copied, and need twice their size in your home folder for a moment. `hm` looks first.
 - A project that is called `tools` cannot move, because `hm update tools` updates the coding tools. It stays in the old
   setup and works there as before. The same is true for other names that 0.3 needs for itself. `hm` says so.
-- A port that was open to your network stays so. With ufw on, allow it: `sudo ufw allow 3000/tcp`. In 0.2,
-  Docker went around ufw.
+- A port that was open to your network stays so. With ufw on, allow it: `sudo ufw allow 3000/tcp`. On Fedora:
+  `sudo firewall-cmd --add-port=3000/tcp`, and again with `--permanent`. In 0.2, Docker went around both.
 
 If a step fails, you press Ctrl-C, or your connection is lost, the old project starts again as before. If `hm` itself was cut off, by a
 power cut for example, run `hm update app` again: it finishes the rest. Or `hm up app`: then it stays old.

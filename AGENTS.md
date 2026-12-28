@@ -4,8 +4,7 @@
 Docker container per project. The host side is Python 3.12+ with only the standard library;
 the scripts inside the container are in `guest/`. Editors connect over ACP (Agent Client
 Protocol) through `docker exec`. It ships as a `.deb` for Ubuntu (24.04, 26.04) and an `.rpm` for Fedora
-(44, 45), built from one list of files; no other system is supported. On Fedora, only projects of hm 0.2 work so far,
-and `hm setup` refuses. The repo is public.
+(44, 45), built from one list of files; no other system is supported. The repo is public.
 
 Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
@@ -62,7 +61,7 @@ changing how containers, logins or Docker work.
 | `packaging/break-out.sh` | Optional: acts as a hostile agent and tries to get out of a project |
 | `packaging/install-test.sh` | Tests `install.sh`, both packages and `hm update` in a clean container of a given image |
 | `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM and runs `fedora-test.sh` in it |
-| `packaging/fedora-test.sh` | The first rule on Fedora with SELinux enforcing: a project of 0.2.6 does not notice 0.3. Lists what SELinux denied |
+| `packaging/fedora-test.sh` | `hm` on Fedora with SELinux enforcing and firewalld on: new projects beside one of 0.2.6, through reloads and restarts. Lists what SELinux denied |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/release.sh` | Sets the version, commits and pushes. CI does the rest |
@@ -146,7 +145,8 @@ Behaviour:
   saved conversation by the exact command.
 - acpx is pinned in `guest/update-tools.sh`. Raise it only when `packaging/acpx-test.sh` and the CI jobs
   `agents` and `agents_restart` pass with the new version.
-- Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.
+- Keep SELinux, AppArmor and firewalld on. Never tell users to turn them off, and never do it in a test.
+- Never reload or restart firewalld, and change none of its zones but `hm-projects`: a reload drops rules that the user has not saved.
 - Keep the line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in 0.2.2 to 0.2.5 refuses the file otherwise.
 - A worker gets the container's variables, never the caller's: they hold the caller's keys.
 - A worker may change files only if the caller passes `--approve-all`. Never make that the default, and never
@@ -214,7 +214,7 @@ makes the tag. Nobody is asked again. So change `VERSION` only when the maintain
 release, and only with `packaging/release.sh`. On another branch, keep the number that `main` has.
 
 **The branch `trial` works the same way**, but what it publishes is a trial version, which `hm update` and the
-installer do not offer. The first one, 0.3.0, is for Ubuntu. Fedora follows before the normal 0.3.0.
+installer do not offer. The first one is 0.3.0.
 
 **Only the newest commit on `main` is published.** While a new number waits for its tests,
 do not push anything else to `main`: the earlier commit is then not published, and the

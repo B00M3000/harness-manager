@@ -20,9 +20,9 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
   with a project: `hm update --undo PROJECT`.
 - Going back altogether: `hm setup --undo`, then install 0.2 again. That is refused while the new setup is on.
 - Your old projects get the commands of the newest 0.2, also if you come from an older one.
-- Needs Ubuntu 24.04 or 26.04. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
-  New projects do not work on Fedora yet, because of firewalld and SELinux. `hm setup` says so there and changes nothing, and
-  your 0.2 projects go on. The rest follows before the normal 0.3.0.
+- Needs Ubuntu 24.04 or 26.04, or Fedora 44 or 45. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
+- On Fedora, SELinux and firewalld stay on. `hm setup` adds the zone `hm-projects` to firewalld and does not reload it. A port
+  of a new project that is open to your network now also needs `firewall-cmd --add-port`, as it needs `ufw allow` on Ubuntu.
 
 What works differently in new projects:
 

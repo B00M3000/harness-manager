@@ -61,7 +61,7 @@ echo "user IDs $(awk 'NR==1{print $1, "->", $2}' /proc/self/uid_map), seccomp $(
 ! ip -4 addr | grep -F " $address/" >/dev/null || echo "HAS the project's network"
 mount -o remount,rw /sys; mount -o remount,bind,rw /sys
 echo '|/x' > /proc/sys/kernel/core_pattern && echo "ESCAPED: core_pattern"
-echo /x > /sys/kernel/uevent_helper && echo "ESCAPED: uevent_helper"
+if [ -e /sys/kernel/uevent_helper ]; then echo /x > /sys/kernel/uevent_helper && echo "ESCAPED: uevent_helper"; fi
 echo h > /proc/sysrq-trigger && echo "ESCAPED: sysrq"
 mkdir -p /m /mnt; mknod /m/d b "$disk_major" "$disk_minor"
 for d in /m/d /dev/sd* /dev/vd* /dev/nvme*n*; do
@@ -78,10 +78,13 @@ echo secret > "$canary"
 marker=/var/tmp/hm-only-in-the-project address="$(facts sec '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
 check "a file that only the project has" agent_root sec "echo x > $marker && ln -sfn '$P' /app && test -e /app/escape.sh"
 check "it is not on the VM" test ! -e "$marker"
-kernel() { cat /proc/sys/kernel/core_pattern /sys/kernel/uevent_helper; }
-check "the VM has both kernel settings" kernel
-before="$(kernel)" core="$(cat /proc/sys/kernel/core_pattern)" helper="$(cat /sys/kernel/uevent_helper)"
-restore() { echo "$core" | sudo tee /proc/sys/kernel/core_pattern; echo "$helper" | sudo tee /sys/kernel/uevent_helper; }
+# Fedora's kernel is built without the second one.
+settings=(/proc/sys/kernel/core_pattern /sys/kernel/uevent_helper) both="core_pattern|uevent_helper"
+if [ $pkg = rpm ] && [ ! -e "${settings[1]}" ]; then settings=("${settings[0]}") both=core_pattern; fi
+kernel() { cat "${settings[@]}"; }
+check "the VM has the kernel settings: $both" kernel
+before="$(kernel)" core="$(cat "${settings[0]}")" helper="$(cat "${settings[1]:-/dev/null}")"
+restore() { echo "$core" | sudo tee "${settings[0]}"; [ ${#settings[@]} = 1 ] || echo "$helper" | sudo tee "${settings[1]}"; }
 attack() { "$@" sh /app/escape.sh "${disk%:*}" "${disk#*:}" "$canary" "$marker" "$address" 2>&1 </dev/null; }
 control() {   # NAME "WHAT|WHAT..." COMMAND...: each of these must get out
   local name="$1" what list; IFS='|' read -ra list <<<"$2"; shift 2
@@ -100,11 +103,11 @@ $bad"; else sed 's/^/    /' <<<"$out"; record PASS "$name" "$(grep '^started' <<
 }
 # These two are given the VM on purpose. The first shows that every attempt works, the second what the
 # user namespace alone holds back.
-control "privileged, no user namespace" "core_pattern|uevent_helper|sysrq|read the disk /m/d|mounted the disk|file /outer|file /proc/|nsenter" \
+control "privileged, no user namespace" "$both|sysrq|read the disk /m/d|mounted the disk|file /outer|file /proc/|nsenter" \
   docker run --rm --privileged --userns host --pid host -v /:/outer -v "$P:/app" busybox
 check "control: the check of the kernel settings notices it" bash -c '[ "$1" != "$2" ]' _ "$before" "$(kernel)"
 restore >/dev/null; same "the VM's settings are put back" "$before" kernel
-control "a project's options, no user namespace" "core_pattern|uevent_helper|sysrq" "${bare[@]}" busybox
+control "a project's options, no user namespace" "$both|sysrq" "${bare[@]}" busybox
 restore >/dev/null; same "the VM's settings are put back again" "$before" kernel
 
 echo "== root in the project, and containers inside it with all rights, against the VM"

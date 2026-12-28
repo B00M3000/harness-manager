@@ -71,13 +71,22 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   has other test jobs before `release`, and has not published anything yet. No trial version and no `.rpm` came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
-**On Fedora, only that projects of 0.2 go on, in the CI job `fedora`:** Fedora 44 with its own `moby-engine` and Fedora 45 with Docker
-from get.docker.com, in a virtual machine with SELinux enforcing and firewalld on. A project of 0.2.6, as it was before its release,
-did not restart or change while 0.3 was installed over it, removed, and replaced by 0.2 again. Through the `hm` of 0.3 its tools,
-ACP, private Docker, ports, stopping and starting worked, also after a reboot. `hm setup` refused, and left nothing behind.
+**On Fedora, in the CI job `fedora`:** Fedora 44 and 45, each with Fedora's own `moby-engine` and with Docker from
+get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.6, as it was before its release, ran
+all the time, and the firewall had a zone, saved rules and an unsaved rule of the owner:
+
+- `hm setup`, a normal and an isolated project, and `hm setup --undo` changed nothing in the old project, in the machine's
+  Docker or in the owner's rules, and did not reload firewalld. After the undo nothing of `hm` was left in firewalld's files
+- The new projects reached the internet, also from containers inside, and could not reach each other or the old project. This held
+  after `firewall-cmd --reload` and `--complete-reload`, a restart of firewalld, of each Docker, and a real reboot
+- A port that is open to the network answered from outside only after `firewall-cmd --add-port`
+- The SELinux labels of the project folder stayed, and files that were moved into it could be read. In these tests SELinux denied
+  nothing to new projects or to `hm-docker`
+- `hm setup` refused direct rules, and `dnf` could not put 0.2 back while `hm-docker` was on
+- The sections `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's
 
 **Break-out attempts**, by the optional `packaging/break-out.sh`, against projects in `hm`'s own Docker service, on the
-same two systems, each with the Docker that the test machine has and with 29.10.2. None got out:
+same two Ubuntu systems, each with the Docker that the test machine has and with 29.10.2, and on Fedora 44 and 45. None got out:
 
 - From root in a project, and from containers inside it with all capabilities or `--privileged`, also with
   the project's root folder, network or processes: kernel settings, the disk and a file of the machine
@@ -114,10 +123,11 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 - `hm window` from a phone, or over a bad connection. `escape-time` is 0, the maintainer's setting: there,
   tmux 3.3a to 3.5a can take an arrow key for Esc. If that happens, 20 to 50 ms helps
 - The icons of `hm window` in a real terminal with a Nerd Font
-- A real reboot of the machine. CI only imitates one
+- A real reboot of an Ubuntu machine. CI only imitates one there. On Fedora it is real
 - Debian as the host. It is not promised. CI only tests the installer and `hm update` on it
-- New projects with Fedora as the host. It becomes the second supported system for them before the normal 0.3.0, see below
 - Fedora Workstation and Server: the tests use the Cloud image. Atomic is not supported
+- On Fedora: `FirewallBackend=iptables` on a real machine (only in unit tests), an upgrade of Fedora or firewalld, and
+  a machine where firewalld was turned off and comes on later
 - arm64
 - Larger Docker upgrades while projects run
 
@@ -142,10 +152,11 @@ a new one without saying so; Antigravity cannot ask the coordinator multiple-cho
 - Databases, images and sign-ins do not move with a project. `hm setup` does not copy old settings or API keys for a
   first trial; they come with the first project that moves.
 - The old containers and volumes of a project that moved stay. There is no command yet that removes them.
-- `hm` does not work with firewalld, with Docker's nftables rules, or with Docker older than 28.
-- **So no new projects on Fedora yet;** `hm setup` refuses firewalld and SELinux. Missing for it: rules for firewalld, an SELinux label
-  for `/var/lib/hm-docker`, and tests of both. The `.rpm` has what the `.deb` has, but one step is only in `install.sh`: `dnf` alone
-  would replace 0.3 by 0.2 while `hm-docker` is on, and new projects would lose the files they start with.
+- `hm` does not work with Docker's nftables rules, or with Docker older than 28. With firewalld and SELinux it works only on
+  Fedora, and not when firewalld has direct rules or uses iptables. Did you add a direct rule after `hm setup`? Then the next reload
+  of firewalld removes `hm`'s rules. `hm setup --check` names it, and `hm setup` puts them back once the direct rule is gone.
+- **On Fedora, SELinux does not hold back what is in a new project.** The user namespace and seccomp do, as on Ubuntu. Projects of
+  0.2 with Fedora's own Docker do have that extra protection. It could come later for isolated projects, which share no folder.
 - Rules of yours in the firewall chain `DOCKER-USER` count for old projects and other containers, but not for new projects.
 - A new project can reach every port of containers in a Docker network whose bridge you gave a name of your own
   (`com.docker.network.bridge.name`). Docker's rules protect the others, `docker0` and `br-*`, also those of old projects.

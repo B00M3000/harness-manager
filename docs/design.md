@@ -54,9 +54,8 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
   old projects also work before `hm setup` and while that service is down.
 - **One set of commands for both.** `hm run app -- COMMAND`, `hm git` and `hm window` become what 0.2 has for them; `hm set`, `hm stop`
   and `hm rm` say what to do instead. `hm update tools` is about the tools, so an old project of that name stays old.
-- **Refused for now:** firewalld and Docker's nftables rules, which ignore `DOCKER-USER`, SELinux, and Docker older
-  than 28. With the last two it was never tried. So Fedora has only projects of 0.2 until that is built. The refusal comes
-  before `hm setup` installs Docker.
+- **Refused:** Docker's nftables rules, which ignore `DOCKER-USER`, and Docker older than 28, which was never tried. Outside
+  Fedora also firewalld and SELinux. The refusal comes before `hm setup` installs Docker.
 - **Rejected:** changing the machine's Docker and moving all projects at once. It was built, and one failed step
   would have taken every project down.
 
@@ -450,11 +449,37 @@ every load and never executed. Settings of a newer `hm` that this one does not k
 - **Rejected:** carrying changes back, or a second time. That needs a merge of settings and logins for a rare case.
 - **Rejected:** changing the owner of files that containers wrote into the folder. It would break the way back.
 
+## Fedora: firewalld and SELinux
+
+firewalld has its own nftables table. It refuses what no zone of it allows, even when iptables has accepted it. So:
+
+- **`hm-fw` adds one zone**, `/etc/firewalld/zones/hm-projects.xml`, with every bridge of `hm` in it (`hmbr+`) and the target
+  `ACCEPT`, as Docker does for its bridges. It lets projects out. What keeps them apart is still `HM-FORWARD`.
+- **`hm` never reloads firewalld.** firewalld takes up a new zone only then, but a reload drops every rule that the owner
+  has not saved. So until the owner, an update or a reboot does it, its zone `trusted` has the bridges, in memory only. There
+  they are called `hmb+`: one name in two zones is a conflict, and `firewall-cmd --runtime-to-permanent` could save it.
+- **`hm`'s Docker does not see firewalld.** Docker makes a zone and a policy there and reloads it, also when it writes no
+  firewall rules. A drop-in for `hm-docker.service`, only in the `.rpm`, gives it an address for D-Bus where nothing is.
+- **Refused:** direct rules, and `FirewallBackend=iptables`. In both cases a reload of firewalld empties iptables. Docker writes
+  its rules again, but `hm`'s would be gone, and projects could reach each other.
+- **Ports** of new projects go through `docker-proxy`, a program on the machine. So firewalld counts for them, as ufw does.
+- Like containers of the machine's Docker, projects can reach servers of the machine that firewalld hides from the network.
+- **`hm setup --undo`** removes the zone file and the entry in `trusted`. In memory, the empty zone stays until the next reload.
+
+**SELinux stays enforcing, but does not hold back what is in a new project.** `hm-docker` runs without Docker's option
+`selinux-enabled`, as Docker's own packages do. The user namespace and seccomp hold projects back, as on Ubuntu. In return,
+no label of a file changes, other programs keep their access, and files that were moved into the folder can be read.
+
+- **Rejected:** Docker's `:z` and `:Z`. They change the label of every file in the project folder, and other confined programs
+  could no longer use it. 0.2 does that with Fedora's own Docker.
+- **Rejected:** a rule in firewalld's `docker` zone. It belongs to the machine's Docker.
+- **Rejected:** a policy module of `hm`. It would have to follow each new Fedora.
+
 ## Packaging
 
 A `.deb` for Ubuntu and an `.rpm` for Fedora put everything in `/usr/share/harness-manager`.
 `packaging/build-deb.sh` fills one folder and makes both from it, so they cannot differ. Only the `.deb` adds the
-AppArmor profile, and zsh looks for its completion in another folder on each. The `.deb` cannot install Docker from
+AppArmor profile, only the `.rpm` the drop-in for firewalld, and zsh looks for its completion in another folder on each. The `.deb` cannot install Docker from
 `postinst`, since apt holds its lock then, so `hm setup` does that. Both raise the kernel's limit
 on file watchers, which all projects share, and never lower it. They bring `hm-docker.service`, which
 stays off until `hm setup`. An update never restarts it, and removing the package stops it and keeps its data.
@@ -464,8 +489,8 @@ The build takes the scripts of 0.2 from the tag in `v02` of `build-deb.sh`.
 compromised release. In that file, every line but the one for `harness-manager.deb` starts with `# `. `sha256sum`
 skips those, and `hm update` in 0.2.2 to 0.2.5 stops unless the check gives exactly that one line.
 
-- **Both packages refuse** to replace an 0.2 that is newer than the one they bring. Only the `.deb` can also refuse a step
-  back to 0.2 while `hm-docker` is on: an `.rpm` is not asked before an older one replaces it. `install.sh` checks it on both.
+- **Both packages refuse** to replace an 0.2 that is newer than the one they bring, and a step back to 0.2 while `hm-docker` is on.
+  An `.rpm` is not asked before an older one replaces it, so it has a trigger on its own name for that. `install.sh` checks it too.
 - **Supported systems:** Ubuntu and Fedora, no more, so that CI can test all of them. `install.sh` stops on systems
   without `apt` that are not Fedora. It does not stop on Debian and its relatives, where the `.deb` may work.
 - **Rejected:** `rpm -U` instead of `dnf install`. It is faster but does not install what the package needs.

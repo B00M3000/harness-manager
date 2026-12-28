@@ -1,7 +1,7 @@
 # Quick start
 
 From nothing to a working agent in about ten minutes. Most of that is one download. You need
-Ubuntu 24.04 or 26.04, and a user that can use `sudo`. On Fedora, 0.3 makes no new projects yet.
+Ubuntu 24.04 or 26.04, or Fedora 44 or 45, and a user that can use `sudo`.
 
 **1. Install.** It ends with `hm setup`, which shows what it changes on this machine and asks
 first.
