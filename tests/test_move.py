@@ -37,6 +37,7 @@ class Machine:
     def __init__(self, root):
         self.root, self.containers, self.calls = Path(root), {}, []
         self.answers = self.private_docker = True
+        self.starts_once = False   # Docker 28.0.4 on Ubuntu: a private Docker that was stopped does not start again
         self.tops, self.while_copying = {}, lambda: None
 
     def project(self, name, folder, running=True, sidecar=True):
@@ -69,11 +70,19 @@ class Machine:
             return "".join("\t".join(r) + "\n" for r in rows if wanted == "^hm-" or r[0] in (wanted[1:].split("(")[0], wanted[1:].split("(")[0] + "-docker")), "", 0
         if verb == "inspect":
             c = self.containers
+            if "RestartCount" in args[2]:
+                return "0" if self.private_docker else "9", "", 0
             if "State.Running" in args[2]:
                 return f"{str(c[last]['running']).lower()}\tsha256:{last}\t{c[last]['folder']}\n", "", 0
             return "".join(f"{n}\t{c[n]['folder']}\n" for n in args[3:]), "", 0
         if verb in ("start", "stop"):
+            if verb == "stop" and self.starts_once and last.endswith("-docker") and self.containers[last]["running"]:
+                self.private_docker = False
             self.containers[last]["running"] = verb == "start"
+            return "", "", 0
+        if verb == "rm":
+            assert last.endswith("-docker") and args == ["rm", last] and not self.containers[last]["running"], args
+            del self.containers[last]
             return "", "", 0
         if verb == "top":
             return "PID COMMAND\n1 sleep infinity\n" + self.tops.get(args[1], ""), "", 0
@@ -154,12 +163,14 @@ class MoveTest(HmTest):
         return done
 
     def v02(self, argv, **_):
-        """What hm 0.2 does."""
+        """What hm 0.2 does. up leaves containers alone that are there, and makes the others."""
         self.assertEqual(argv[0], str(old.V02))
         self.v02_calls = [*getattr(self, "v02_calls", []), argv[1:]]
         if argv[1] == "down":
             for name in ("hm-app", "hm-app-docker"):
                 self.machine.containers.pop(name, None)
+        elif "hm-app-docker" in self.machine.containers and not self.machine.private_docker:
+            return subprocess.CompletedProcess(argv, 1)   # "is unhealthy"
         else:
             self.machine.project("app", self.app)
             self.machine.private_docker = True
@@ -248,6 +259,7 @@ class MoveTest(HmTest):
         self.assertFalse(config.exists("app"))
         self.assertFalse(self.new_runs())
         self.assertEqual(self.old_runs(), list(running))
+        self.assertTrue(self.machine.private_docker or not running)
         self.assertFalse(old.cut_off("app").exists())
         self.assertFalse(move._git_tar("app").exists())
         self.assertEqual(list(self.data.glob(".import-*")), [])
@@ -564,29 +576,33 @@ class Undo(MoveTest):
     def test_the_private_docker_does_not_answer(self):
         self.move()
         self.machine.private_docker = False
+        self.machine.calls.clear()
         text = self.undo()
-        self.assertEqual(self.v02_calls, [["down", "app"], ["up", "app"]])
-        self.assertIn("Programs that you installed by hand in the container are lost", text)
+        self.assertEqual(self.v02_calls, [["up", "app"]])
+        self.assertEqual([c for c in self.machine.calls if c[0] in ("start", "stop", "rm")],
+                         [["start", "hm-app-docker"], ["start", "hm-app"], ["stop", "-t", "60", "hm-app-docker"], ["rm", "hm-app-docker"]])
+        self.assertIn("makes its container again", text)
+        self.assertTrue(self.machine.private_docker)
         self.assert_old()
 
-    def test_the_private_docker_does_not_answer_and_you_say_no(self):
+    def test_the_private_docker_never_answers(self):
         self.move()
         self.machine.private_docker = False
-        self.terminal("y\nn\n")
-        with self.assertRaisesRegex(HmError, "in the old setup, without its private Docker.*hm down app, then hm up app"):
-            self.hm(lambda: move.undo("app"))
-        self.assertFalse(hasattr(self, "v02_calls"))
+        with mock.patch.object(move, "runner", lambda argv, **_: subprocess.CompletedProcess(argv, 0)), \
+                self.assertRaisesRegex(HmError, "in the old setup again, but does not run as it should.*databases are not lost(?s:.*)hm update --undo app"):
+            self.undo()
+        self.undo()   # finishes it, although the container was removed
+        self.assertEqual(self.v02_calls, [["up", "app"]])
         self.assert_old()
-        self.undo()   # again, with yes
-        self.assertEqual(self.v02_calls, [["down", "app"], ["up", "app"]])
 
     def test_the_old_one_does_not_start(self):
         self.move()
         real = self.machine.answer
         self.machine.answer = lambda args: ("", "port is already allocated", 1) if args[0] == "start" else real(args)
-        with self.assertRaisesRegex(HmError, "does not start: port is already allocated(?s:.*)hm up app(?s:.*)hm update app"):
+        with self.assertRaisesRegex(HmError, "does not start: port is already allocated(?s:.*)hm update --undo app(?s:.*)hm update app"):
             self.undo()
-        self.assert_old(())
+        self.assertEqual((self.old_runs(), self.new_runs()), ([], False))
+        self.machine.answer = real
         self.move()   # and forward again from there
         self.assert_moved()
 
@@ -671,6 +687,11 @@ class Interrupted(MoveTest):
     """Cut off at every step. self.steps has them all after a run without a cut."""
 
     def every_step(self, how, run, prepare=lambda: None, only=lambda step: True):
+        """With both kinds of Docker."""
+        for self.machine.starts_once in (False, True):
+            yield from self.each(how, run, prepare, only)
+
+    def each(self, how, run, prepare, only):
         self.again(prepare)
         self.cut(None, None, run)
         steps = list(self.steps)
@@ -696,7 +717,8 @@ class Interrupted(MoveTest):
         try:
             self.hm(lambda: old.route(["up", "app"]))
         except Passed:
-            self.machine.project("app", self.app)
+            self.assertEqual(self.v02([str(old.V02), "up", "app"]).returncode, 0)
+            self.assertTrue(self.machine.private_docker)
         else:
             self.hm(lambda: project.ensure_running(config.load("app")))
         self.assertFalse(self.new_runs() and self.old_runs())
@@ -719,6 +741,16 @@ class Interrupted(MoveTest):
                 self.assertFalse(old.cut_off("app").exists() and not was_new)
                 self.move()
                 self.assert_moved()
+
+    def test_killed_and_hm_down_instead(self):
+        """That does not start the old one first."""
+        at = next(n for n, s in enumerate(self.count()) if s.startswith("run --rm"))
+        self.again()
+        self.cut("kill", at, self.start)
+        self.assertEqual(self.old_runs(), [])
+        with self.assertRaises(Passed):
+            self.hm(lambda: old.route(["down", "app"]))
+        self.assert_old(())
 
     def test_killed_and_undo_instead(self):
         for e, step in self.every_step("kill", self.start):

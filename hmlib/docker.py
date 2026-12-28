@@ -65,7 +65,7 @@ def old_try(args):
 
 
 def old_change(args, stdout=None):
-    """The same, for what changes something there. ONLY move.py may use this, for the one project that you said
+    """The same, for what changes something there: start and stop, and rm of a private Docker's container that cannot start. ONLY move.py may use this, for the one project that you said
     yes to. stdout: an open file for the output."""
     if stdout is None:
         return try_run(args, ("docker",))

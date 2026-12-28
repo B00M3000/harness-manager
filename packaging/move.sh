@@ -47,6 +47,11 @@ old_app() {   # with something of everything that a move is about
   # The other old project writes to the shared accounts all the time.
   docker exec -d hm-old sh -c 'while :; do echo "{\"line\": 1}" >> ~/.accounts/claude/default/projects/x/growing.jsonl; sleep 0.01; done'
 }
+same_containers() {   # the project's own one always. That of the private Docker cannot start twice with an old Docker on Ubuntu
+  same "$1: the project's container is the same" "${app_ids%% *}" docker inspect -f '{{.Id}}' hm-app
+  if [ "$(ids)" = "$app_ids" ]; then return; fi
+  note "$1" "the container of the private Docker was made again"; remember_net; app_ids="$(ids)"
+}
 old_app_works() {
   check "$1: hm enter app" hm enter app -- true
   check "$1: its private Docker answers" retry 60 in_app docker version
@@ -106,13 +111,12 @@ move() {
   phase cut-off
   cut_at "Copying settings"
   check "hm up brings the old one back" hm up app
-  old_app_works "after the first cut"; others_untouched "after the first cut"
+  same_containers "after the first cut"; old_app_works "after the first cut"; others_untouched "after the first cut"
   cut_at "Setting up app"
   same "the new one runs already" running new_state
   same "but it is still an old project" old side_of app
   check "hm up brings the old one back" hm up app
-  old_app_works "after the second cut"
-  same "the same containers" "$app_ids" ids
+  same_containers "after the second cut"; old_app_works "after the second cut"
   cut_at "Setting up app"
 
   phase move
@@ -148,7 +152,7 @@ move() {
   hm enter app -- sh -c 'echo changed > code.txt; echo keep > ~/marker'
   refuses "hm update --undo asks" "nothing was changed" hm update --undo app
   check "hm update --undo app" hm update --undo app --yes
-  same "the same containers run again" "$app_ids" ids
+  same_containers "back"
   old_app_works "back"
   same "changes to the code stay" changed cat "$APP/code.txt"
   in_app sh -c 'echo two >> ~/.accounts/"$1"' sh "$talk"
@@ -163,18 +167,19 @@ move() {
   phase broken-docker
   printf '#!/bin/sh\nexec sleep 1000\n' > "$t/entry"; chmod 755 "$t/entry"
   check "its private Docker cannot start any more" docker cp "$t/entry" hm-app-docker:/usr/local/bin/dockerd-entrypoint.sh
-  refuses "hm update --undo says so" "private Docker does not answer" bash -c "yes | head -n 1 | script -qec 'hm update --undo app' /dev/null"
-  same "without it the old one runs" "true true" bash -c "docker inspect -f '{{.State.Running}}' hm-app hm-app-docker | xargs"
-  check "hm update --undo again repairs it" hm update --undo app --yes
-  remember_net; old_app_works "repaired"; others_untouched "repaired"
-  app_ids="$(ids)"
+  before="${app_ids#* }"
+  check "hm update --undo makes that container again" bash -c "hm update --undo app --yes 2>&1 | tee '$t/undone'; exit \${PIPESTATUS[0]}"
+  check "and says so" grep "makes its container again" "$t/undone"
+  check "really" [ "$(docker inspect -f '{{.Id}}' hm-app-docker)" != "$before" ]
+  same_containers "repaired"; old_app_works "repaired"; others_untouched "repaired"
 
   phase rm
   check "hm update app" move_app
   refuses "hm rm says that the old one is still there" "hm up app" bash -c "hm rm app --yes; exit 1"
   same "it is an old project again" old side_of app
+  hm up app || { note "hm up" "0.2 needs hm down first"; hm down app; }
   check "hm up" hm up app
-  old_app_works "after hm rm"; others_untouched "after hm rm"
+  remember_net; app_ids="$(ids)"; old_app_works "after hm rm"; others_untouched "after hm rm"
   check "it can move again" move_app
   same "Claude's notes came along" remember hm enter app -- cat /home/dev/.hm/notes/claude/MEMORY.md
   new_app_works "after hm rm"; others_untouched "at the end"

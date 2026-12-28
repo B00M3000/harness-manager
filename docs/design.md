@@ -290,9 +290,10 @@ every load and never executed. Settings of a newer `hm` that this one does not k
   and before an old project is used `hm` looks for it, waits for a move that goes on, and stops what a dead one left.
   A new project that came from 0.2 does not start while its old containers run. `hm` does not stop those without
   asking: only someone who started them by hand can be the reason.
-- **Going back starts the same containers.** `hm up` of 0.2 could make them again. Only when the
-  private Docker does not answer, `hm` offers to do that. It happened with Docker 28.0.4 after a restart of the
-  machine's Docker.
+- **Going back starts the same containers.** One exception: with Docker 28.0.4 on Ubuntu, the private Docker of 0.2
+  cannot start a second time ("rootlesskit: operation not permitted"), also after a restart of the machine's Docker.
+  It seems that a privileged container gets its AppArmor profile only when it is made. Docker 29 does not have
+  this. `hm` then removes only that container and lets the scripts of 0.2 make it again. Its data is in volumes.
 - **Sign-ins are never copied**, not even into a temporary file. A refresh token works once, so of two copies the
   first one to use it logs the other out. `SIGN_INS` in `move.py` has the file names; a new tool needs a line there.
 - **The accounts volume is read while other old projects write to it.** `tar` ends with 1 then, which is fine. The

@@ -156,8 +156,8 @@ Your code is the same folder, so changes to it stay.
   with it. It is kept: `hm update app` brings you to it again.
 - After a second `hm update app`, conversations from the old setup come along again. Its settings, Git logins
   and databases do not: the new project goes on as you left it.
-- If the old private Docker does not answer, `hm` says so and offers to make the old containers again.
-  Databases and logins stay then. Programs that you installed by hand in the container are lost.
+- With an older Docker on Ubuntu, such as 28.0.4, the old private Docker does not start again after it was stopped.
+  `hm` sees that and makes its container again, which takes about half a minute. Databases, images and logins are in volumes and stay.
 
 `hm` never runs both sides of a project at once. If you start the old one by hand, the new one does not start, and `hm` says what to do.
 

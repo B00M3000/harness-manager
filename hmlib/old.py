@@ -213,7 +213,7 @@ def route(argv):
             raise HmError(f"{name} is a project of your old setup (hm 0.2). {_answer(command, name)}\nTo move it to the new setup: hm update {name}")
         if command not in ("build", "config") and cut_off(name).exists():
             from . import move
-            if not move.stays_old(name):
+            if not move.stays_old(name, start=command != "down"):
                 return   # another hm has moved it while this one waited
         if command == "run" and args[:1] == ["--new"]:
             args = args[1:]   # 0.2 always makes a new account

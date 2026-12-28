@@ -236,7 +236,8 @@ def cmd_rm(args):
     project.remove(p)
     say(f"{p.name} is removed.")
     if p.extra.get("from") and old.is_old(p.name):
-        say(f"Its old copy from hm 0.2 is still there, with its own logins and databases, and is under Old setup in hm ls again. To start that one: hm up {p.name}")
+        say(f"Its old copy from hm 0.2 is still there, with its own logins and databases, and is under Old setup in hm ls again. To start that one: hm up {p.name}. "
+            f"If its private Docker is unhealthy then: hm down {p.name}, and hm up {p.name} again.")
 
 
 def cmd_port(args):
