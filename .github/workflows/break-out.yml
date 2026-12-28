@@ -30,3 +30,21 @@ jobs:
       - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
       - run: packaging/build-deb.sh
       - run: packaging/break-out.sh
+
+  # In a virtual machine, with SELinux enforcing and firewalld on. With moby, SELinux would also hold the "control" checks.
+  fedora:
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [44-1.7, 45-1.4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/build-deb.sh
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ce break-out

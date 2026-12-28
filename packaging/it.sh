@@ -53,9 +53,9 @@ trap 'finish "$@"' EXIT
 
 # --- helpers
 # Fedora has other packages. There, fedora-vm.sh brings dist/test, the made-up releases of install-test.sh.
-kind=deb; if command -v dnf >/dev/null; then kind=rpm; fi
-add_package() { if [ $kind = rpm ]; then sudo dnf install -y -q "$1"; else sudo apt-get install -y -qq --allow-downgrades "$1"; fi; }   # FILE
-remove_package() { if [ $kind = rpm ]; then sudo dnf remove -y -q harness-manager; else sudo apt-get remove -y -qq harness-manager; fi; }
+pkg=deb; if command -v dnf >/dev/null; then pkg=rpm; fi
+add_package() { if [ $pkg = rpm ]; then sudo dnf install -y -q "$1"; else sudo apt-get install -y -qq --allow-downgrades "$1"; fi; }   # FILE
+remove_package() { if [ $pkg = rpm ]; then sudo dnf remove -y -q harness-manager; else sudo apt-get remove -y -qq harness-manager; fi; }
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | sed -n 1p)" = "$1" ]; }
 retry() { local i; for i in $(seq "$1"); do "${@:2}" >/dev/null 2>&1 && return; sleep 1; done; "${@:2}"; }   # SECONDS COMMAND...
 web() { curl -fsS --max-time 5 --retry 15 --retry-all-errors --retry-delay 1 "$@"; }
@@ -74,7 +74,7 @@ acp() {     # PROJECT TOOL: only JSON may come out
 }
 bridge_ip() { ip="$(env -u DOCKER_HOST docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"; }
 install_hm() {
-  check "install the package" add_package ./dist/harness-manager[-_]*."$kind"
+  check "install the package" add_package ./dist/harness-manager[-_]*."$pkg"
   check "hm setup" hm setup --yes
   # Here once with all of its output, and not hidden in the first hm init. Codeberg, where fj comes from, has outages.
   hm update tools > "$t/log" 2>&1 || { cat "$t/log"; echo "::warning::not every shared tool could be installed, see above"; }

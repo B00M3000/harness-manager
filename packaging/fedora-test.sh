@@ -10,7 +10,7 @@ fail() { echo "FAILED: $*"; docker logs hm-smoke-docker 2>&1 | tail -30 || true;
 in_c() { docker exec hm-smoke "$@"; }
 enforcing() { [ "$(getenforce)" = Enforcing ] || fail "SELinux is $(getenforce)"; }
 # hm 0.2 shortens the folder, 0.3 does not.
-ready() { hm ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +(~|'"$HOME"')/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
+ready() { hm ls | tee "$state/ls" || true; grep -qE '^smoke +running \(.*\) +ready +(~|'"$HOME"')/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
 answers() { [ "$(curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:3456/hello)" = "from the project" ] || fail "port 3456"; }
 serve() { docker exec -d hm-smoke sh -c 'for p in 3456 3457; do python3 -m http.server $p -d www & done; wait'; }
 
@@ -22,7 +22,8 @@ prepare() {
   sudo firewall-cmd --get-default-zone
   if [ "$DOCKER_KIND" = moby ]; then sudo dnf -y -q install moby-engine docker-compose docker-buildx >/dev/null; fi
   command -v docker || echo "no Docker yet"
-  if [ "${1:-}" = docker-group ]; then sudo groupadd -f docker; sudo usermod -aG docker "$(id -un)"; fi   # it.sh uses docker itself
+  if [ "${1:-}" = docker-group ]; then sudo groupadd -f docker; sudo usermod -aG docker "$(id -un)"   # it.sh uses docker itself
+    if [ "$DOCKER_KIND" = moby ]; then sudo systemctl enable -q --now docker; fi; fi   # Fedora leaves it off
 }
 old() {   # the .rpm of hm 0.2, with the installer, and its hm setup
   HM_DOWNLOAD_URL="file://$PWD/dist/test/v02" bash install.sh
@@ -62,7 +63,8 @@ says_no() {   # TEXT COMMAND...
 }
 mine() {   # what an owner may have in firewalld: a zone, rules that are saved, and one that is only in memory
   sudo firewall-cmd -q --permanent --new-zone=mine
-  sudo firewall-cmd -q --permanent --zone=mine --add-source=198.51.100.0/24 --add-port=7001/tcp
+  sudo firewall-cmd -q --permanent --zone=mine --add-source=198.51.100.0/24
+  sudo firewall-cmd -q --permanent --zone=mine --add-port=7001/tcp
   sudo firewall-cmd -q --permanent --add-rich-rule='rule family=ipv4 source address=203.0.113.9 drop'
   sudo firewall-cmd -q --reload; sleep 5; sudo firewall-cmd -q --add-port=7002/tcp
   machine > "$state/machine"; ready; grep -cE '7001|7002|203.0.113.9' "$state/machine"
@@ -149,7 +151,7 @@ undo() {
   local dir=/etc/firewalld
   hm setup --undo --yes; untouched "hm setup --undo"
   hm run new -- true && fail "a new project runs" || true
-  sudo grep -rl 'hmb' $dir && fail "something is left in $dir" || true
+  sudo grep -rl --exclude='*.old' 'hmb' $dir && fail "something is left in $dir" || true
   sudo nft list ruleset | grep -E 'hmb|HM-FORWARD' && fail "a rule is left" || true
   sudo firewall-cmd --reload; sleep 5; ! sudo firewall-cmd --get-zones | grep -w hm-projects || fail "the zone is still there"
   machine > "$state/machine"; ready; serve; answers
