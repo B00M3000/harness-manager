@@ -160,7 +160,7 @@ class Machine(HmTest):
             self.assertEqual(args[1:], ["-S", "DOCKER-USER"])
             out = "-N DOCKER-USER\n-A DOCKER-USER -j HM-FORWARD\n" + self.rules + "-A DOCKER-USER -j RETURN\n"
         elif args[:2] == ["sh", "-c"] and "--direct" in args[2]:
-            out = self.direct
+            code, out = (1, "") if self.direct is None else (0, self.direct)
         elif args[0] == setup.FIREWALL:
             code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
         elif args[0] not in ("groupadd", "usermod", "curl", "journalctl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
@@ -300,6 +300,9 @@ class Setup(Machine):
             self.assertEqual((self.services(), self.user), ([], False))
             self.assertIn(f"PROBLEM  firewalld {words}", self.check_text())
         self.assertEqual({k: v for k, v in self.files().items() if k in before and k != "os-release"}, {k: v for k, v in before.items() if k != "os-release"})
+        self.direct = None
+        with self.assertRaisesRegex(HmError, "firewalld does not answer.*Nothing was changed"):
+            self.setup("--yes")
         self.active.clear()   # without it, neither matters
         self.setup("--yes")
 

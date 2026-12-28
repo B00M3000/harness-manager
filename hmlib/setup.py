@@ -348,8 +348,11 @@ def _firewalld_empties():
     again then. hm's would stay away, and they are what keeps projects apart."""
     if re.search(r"(?mi)^\s*FirewallBackend\s*=\s*iptables\s*$", _read(f"{FIREWALLD}/firewalld.conf")):
         return f"firewalld uses iptables here (FirewallBackend in {FIREWALLD}/firewalld.conf). Then every reload of it removes hm's firewall rules."
-    ask = 'for when in "" --permanent; do for what in chains rules passthroughs; do firewall-cmd $when --direct --get-all-$what; done; done'
-    if _sh("sudo", "sh", "-c", ask, check=False)[0].strip():
+    ask = 'set -e; for when in "" --permanent; do for what in chains rules passthroughs; do firewall-cmd $when --direct --get-all-$what; done; done'
+    direct, code = _sh("sudo", "sh", "-c", ask, check=False)
+    if code != 0:
+        return "firewalld does not answer, so hm cannot see whether it has direct rules, which would remove hm's. To see what is wrong: sudo firewall-cmd --state"
+    if direct.strip():
         return "firewalld has direct rules here (firewall-cmd --direct). With them, every reload of it removes hm's firewall rules. Rich rules and policies are fine."
     return ""
 
