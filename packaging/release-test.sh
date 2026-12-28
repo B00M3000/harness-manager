@@ -13,13 +13,14 @@ unset GITHUB_OUTPUT GH_FAIL GH_READ_ONLY
 # The stand-in keeps GitHub's rules: a draft has no tag and only writers see it, two drafts
 # can have the same tag, publishing makes the tag at the draft's commit unless the tag
 # exists, and "latest" is never a draft. Every release is a folder, named by its number.
-# It does not run the --jq filters. It answers what they make of GitHub's reply.
+# It does not run the --jq filters. It answers what they make of GitHub's reply, and says
+# whether a release is a trial (a pre-release) only if the filter asks.
 mkdir "$t/bin"; cat > "$t/bin/gh" <<'S'
 #!/usr/bin/env bash
 set -euo pipefail
 fail() { echo "$1" >&2; exit 1; }
 broken() { [ "${GH_FAIL:-}" = "$1" ]; }
-g="$GH_STATE" api=repos/example/repo/releases method='' path='' fields='' tag='' files=()
+g="$GH_STATE" api=repos/example/repo/releases method='' path='' fields='' tag='' filter='' files=()
 visible() { [ -d "$g/$1" ] && { [ -z "${GH_READ_ONLY:-}" ] || [ "$(cat "$g/$1/draft")" = false ]; }; }
 field() { sed -n "s/^$1=//p" <<<"$fields"; }
 case "$1 ${2:-}" in
@@ -37,7 +38,7 @@ esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --paginate) ;;
-    --jq) shift ;;
+    --jq) filter="$2"; shift ;;
     -X) method="$2"; shift ;;
     -F) case "$2" in draft=*) fields+="$2"$'\n' ;; body=@*) cp "${2#body=@}" "$g/body" ;; *) fail "should be text: $2" ;; esac; shift ;;
     -f) case "$2" in draft=*) fail "should not be text: $2" ;; *) fields+="$2"$'\n' ;; esac; shift ;;
@@ -52,14 +53,14 @@ id="${path#"$api/"}"
 case "$method $path" in
 "GET $api?per_page=100")
   ! broken list || { echo '{"message":"Bad Gateway"}'; fail "HTTP 502"; }
-  for r in $(cd "$g" && ls -d [0-9]* | sort -rn); do ! visible "$r" || echo "$(cat "$g/$r/tag") $(cat "$g/$r/draft") $r"; done ;;
+  for r in $(cd "$g" && ls -d [0-9]* | sort -rn); do ! visible "$r" || echo "$(cat "$g/$r/tag") $(cat "$g/$r/draft") $r$([[ "$filter" != *'(.prerelease)'* ]] || echo " $(cat "$g/$r/trial")")"; done ;;
 "GET $api/latest") cat "$g/latest" ;;
 "GET $api/"*) visible "$id" || fail "HTTP 404"; for f in "$g/$id"/files/*; do echo "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; done ;;
 "POST $api")
   ! broken create || fail "HTTP 502"
   [ "$(field draft)" = true ] || fail "not made as a draft"
   id="$(($(cd "$g" && ls -d [0-9]* | sort -n | tail -n1) + 1))"; mkdir -p "$g/$id/files"; mv "$g/body" "$g/$id/notes"
-  field tag_name > "$g/$id/tag"; echo true > "$g/$id/draft"; echo "$id" ;;
+  field tag_name > "$g/$id/tag"; echo true > "$g/$id/draft"; echo false > "$g/$id/trial"; echo "$id" ;;
 "PATCH $api/"*)
   ! broken publish || fail "HTTP 502"
   visible "$id" || fail "HTTP 404"; [ "$(field draft) $(field make_latest)" = "false true" ] || fail "not published as the latest"
@@ -73,7 +74,7 @@ esac
 S
 chmod +x "$t/bin/gh"
 
-on_gh() { mkdir -p "$GH_STATE/$1/files"; echo "$2" > "$GH_STATE/$1/tag"; echo "$3" > "$GH_STATE/$1/draft"; }   # NUMBER TAG DRAFT
+on_gh() { mkdir -p "$GH_STATE/$1/files"; echo "$2" > "$GH_STATE/$1/tag"; echo "$3" > "$GH_STATE/$1/draft"; echo "${4:-false}" > "$GH_STATE/$1/trial"; }   # NUMBER TAG DRAFT [TRIAL]
 fresh() {   # a repository on GitHub with 0.1.0 released, and a clone of it, which is the current folder
   cd "$t"; rm -rf origin.git work github; on_gh 1 v0.1.0 false; echo v0.1.0 > github/latest
   git init -q --bare -b main origin.git; git clone -q origin.git work 2>/dev/null; cd work; git checkout -q -B main
@@ -150,6 +151,22 @@ GH_FAIL=list refuses "Could not ask GitHub" packaging/publish.sh --check
 on_gh 2 v0.10.0 true; works "is not released yet" packaging/publish.sh --check   # a newer number, but only a draft
 on_gh 2 v0.10.0 false; is "new for an old number" "$(new)" new=false
 build; refuses "v0.10.0 came out while" packaging/publish.sh dist; is "tag" "$(on_github v0.1.1)" none
+
+# A trial with a higher number, made from another branch, is on GitHub. main goes on with lower
+# numbers, and they become the latest release. Only the trial's own number is taken.
+fresh; git tag v0.2.0; git push -q origin v0.2.0; git tag -d v0.2.0 >/dev/null; on_gh 2 v0.2.0 false true; on_gh 3 v0.3.0 true true
+is "new for a released number next to a trial" "$(new)" new=false
+note "a change"; works "v0.1.1 is not released yet" packaging/release.sh patch; is "new next to a trial" "$(new)" new=true
+build; works "is published" packaging/publish.sh dist; published v0.1.1 "$(git rev-parse HEAD)"; is "new once released" "$(new)" new=false
+note "more"; packaging/release.sh patch >/dev/null 2>&1; build; on_gh 5 v0.2.1 false true   # another trial during the tests
+works "is published" packaging/publish.sh dist; published v0.1.2 "$(git rev-parse HEAD)"
+note "a feature"; before="$(git rev-parse HEAD)"; refuses "v0.2.0 is already released" packaging/release.sh minor
+is "commit after that" "$(git rev-parse HEAD) $(cat VERSION)" "$before 0.1.2"
+printf '\n## 0.2.0 - 2020-01-01\n\n- by hand\n' >> CHANGELOG.md; echo 0.2.0 > VERSION; git commit -qam "by hand"; git push -q origin main; build
+is "new for a trial's number" "$(new)" new=false; refuses "v0.2.0 is already released" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.2
+# A normal release with a higher number still counts, also with trials around it.
+on_gh 9 v0.10.0 false; echo 0.1.3 > VERSION; sed -i 's/^## 0.2.0 /## 0.1.3 /' CHANGELOG.md; git commit -qam "by hand"; git push -q origin main; build
+works "v0.1.3 is older than v0.10.0" packaging/publish.sh --check; refuses "v0.10.0 came out while" packaging/publish.sh dist
 
 # publish.sh DIR, and again after each kind of failure
 start_release() { fresh; note "a change"; packaging/release.sh patch >/dev/null 2>&1; build; commit="$(git rev-parse HEAD)"; }

@@ -17,14 +17,16 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 awk -v v="$version" '$1=="##"{on=($2==v)} on && $1!="##"' CHANGELOG.md > "$tmp/notes"
 grep -q '[^[:space:]]' "$tmp/notes" || die "CHANGELOG.md has nothing under '## $version', the number in VERSION."
 
-# All releases in one request, as "TAG DRAFT ID". Any error stops here. Do not use
+# All releases in one request, as "TAG DRAFT ID TRIAL". Any error stops here. Do not use
 # 'gh release view': when half of its lookup fails, it says "release not found", and
 # "GitHub is down" must not pass for "not released yet". Only writers see drafts.
-gh api --paginate "$api?per_page=100" --jq '.[] | "\(.tag_name) \(.draft) \(.id)"' > "$tmp/releases" \
+gh api --paginate "$api?per_page=100" --jq '.[] | "\(.tag_name) \(.draft) \(.id) \(.prerelease)"' > "$tmp/releases" \
   || die "Could not ask GitHub about its releases. Nothing was changed."
 released="$(awk -v t="$tag" '$1==t && $2=="false"' "$tmp/releases")"
 drafts="$(awk -v t="$tag" '$1==t && $2=="true" {print $3}' "$tmp/releases")"
-newest="$({ echo "$version"; sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+) false .*/\1/p' "$tmp/releases"; } | sort -V | tail -n1)"
+# A normal release does not wait for a trial with a higher number: 0.2.7 can come after the
+# trial 0.3.0. GitHub calls a trial a pre-release and never makes it "latest".
+newest="$({ echo "$version"; sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+) false [^ ]+ false$/\1/p' "$tmp/releases"; } | sort -V | tail -n1)"
 
 if [ "$1" = --check ]; then
   new=false

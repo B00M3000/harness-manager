@@ -118,6 +118,12 @@ a tag always means that the tests passed, and "latest", which `install.sh` and
 To check all of a release's files at once: `sed 's/^# //' SHA256SUMS | sha256sum --check`.
 Only `harness-manager.deb` has a plain line, because `hm update` in 0.2.2 to 0.2.5 accepts no other.
 
+**Pre-releases** do not get in the way of `main`. The first trials of 0.3.0 will be GitHub
+pre-releases, made from another branch. `publish.sh` leaves them out when it looks for the newest
+number, so 0.2.7 can come after the trial 0.3.0, and GitHub never makes one "latest". Only the
+number itself is taken: with a trial 0.3.0, `release.sh minor` on 0.2.x says that v0.3.0 is
+released already.
+
 **If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 
 | What failed | Do this |
