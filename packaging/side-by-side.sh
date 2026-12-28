@@ -94,9 +94,13 @@ new_works() {
 }
 apart() {
   local ip; ip="$(address new)"
+  docker exec -d hm-old python3 "$OLD/w.py" serve 8399   # not a published port. A second one just ends
+  sleep 1
   check "$1: the second new project has internet" hm enter two -- curl -fsS -m 10 --retry 2 -o /dev/null https://deb.debian.org/
   fails "$1: new projects cannot reach each other" hm enter two -- curl -fsS -m 3 "http://$ip:8300/"
   fails "$1: an old project cannot reach a new one" docker exec hm-old curl -fsS -m 3 "http://$ip:8300/"
+  same "$1: something listens in the old project" old docker exec hm-old curl -fsS -m 3 127.0.0.1:8399
+  fails "$1: a new project cannot reach it" hm enter two -- curl -fsS -m 3 "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' hm-old | cut -d' ' -f1):8399/"
   fails "$1: another machine cannot reach a new one directly" sudo ip netns exec lan curl -fsS -m 3 "http://$ip:8300/"
   same "$1: although something listens there" new curl -fsS -m 3 "http://$ip:8300/new.txt"
 }
@@ -145,6 +149,14 @@ side() {
 
   phase setup
   check "the service file is good" systemd-analyze verify /usr/lib/systemd/system/hm-docker.service
+  # A service that cannot start: everything is taken back.
+  added() { cat /etc/subuid /etc/subgid; getent passwd hm-remap; sudo ls -d /etc/hm/* /var/lib/hm-docker /etc/systemd/system/multi-user.target.wants/hm-docker.service 2>/dev/null; ip -br link | grep hmbr; rules; }
+  added > "$t/added"; sudo mkdir -p /run/systemd/system/hm-docker.service.d
+  printf '[Service]\nExecStartPre=/bin/false\n' | sudo tee /run/systemd/system/hm-docker.service.d/broken.conf >/dev/null
+  refuses "hm setup says that its service does not start" "is taken back" hm setup --yes
+  sudo rm -r /run/systemd/system/hm-docker.service.d
+  check "and it took everything back" diff "$t/added" <(added)
+  untouched "after a failed hm setup"
   check "hm setup" hm setup --yes
   untouched "after hm setup"
   check "hm setup --check" hm setup --check

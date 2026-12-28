@@ -15,6 +15,18 @@ not use `hm` itself:
 - Agents and the Docker inside keep running when Docker on the VM restarts
 - Two Docker daemons beside each other, with the firewall rules of only one
 
+**Beside a real project of 0.2.2, in the CI job `side-by-side`** (Ubuntu 24.04 with and without ufw, and 26.04). While
+0.3 was installed, set up, used, restarted, stopped, undone and removed:
+
+- No probe of the old project failed: its port from this machine and from another one, its private Docker, the
+  internet from it and from a container in it, and three connections that stayed open all the time
+- An `hm acp` session with it kept answering
+- Its containers, volumes, networks and settings file, the machine's Docker process, and all firewall rules that are not
+  `hm`'s were the same after every step
+- A failed `hm setup` left nothing behind
+- Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
+  start of the machine, which the test imitates in both orders
+
 **0.3.0 itself: nothing on real Docker yet.** `docs/development.md` lists what the CI jobs cover.
 Move an item here once its job has passed.
 
@@ -26,7 +38,7 @@ Move an item here once its job has passed.
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
 - `hm window` from a phone, or over a bad connection
-- A reboot of the machine. CI restarts Docker and the project only
+- A real reboot of the machine. CI only imitates one
 - `hm setup` on Debian 13 with a running Docker. CI tests only the install there
 - Fedora as the host, with SELinux. Fedora is only tested as a base image
 - arm64
@@ -38,6 +50,16 @@ the terminal, reconnect, reboot, and continue both. Then try Zed.
 ## Known bugs
 
 None known. 0.3.0 has not been used yet.
+
+## Limits of running beside 0.2
+
+- An old project cannot be moved yet, and its logins are not copied.
+- `hm` does not work with firewalld, with Docker's nftables rules, or with Docker older than 28.
+- At most 128 projects, with IPv4 only.
+- A VPN that starts later can use the same addresses as `hm`'s projects. `hm setup --check` names it.
+- Something that empties the firewall, such as `iptables -F`, cuts new projects off until `sudo systemctl restart
+  hm-docker`. For the machine's Docker the same is true, with its own service.
+- Both Dockers share the disk, the memory and the kernel. Give new projects a memory cap.
 
 ## Known security limits
 
