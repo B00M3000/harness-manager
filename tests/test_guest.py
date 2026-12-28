@@ -287,6 +287,15 @@ class Launch(TempTest):
             self.assertEqual((got.get("CLAUDE_CODE_EXECUTABLE"), got.get("HM_CLAUDE_OF_ACP")),
                              (f"{self.t}/guest/claude-worker", f"{self.tools}/claude/1.0/bin/claude-of-acp") if worker else (None, None))
 
+    def test_a_window_belongs_to_the_tool_that_the_chooser_started(self):
+        """Not to what an agent runs in it: "claude -p --resume" would change which conversation Continue opens."""
+        self.account("claude/work")
+        env = self.launch("claude@work", env={"HM_WINDOW": "w1", "HM_PANE": "%1"})[2]
+        self.assertEqual((env["HM_WINDOW"], env["HM_PANE"]), ("w1", "%1"))
+        for tool in ("claude", "qwen"):
+            inner = self.launch(tool, env=env)[2]
+            self.assertFalse({"HM_WINDOW", "HM_PANE"} & set(inner), tool)
+
     def test_new_models_for_qwen(self):
         """qwen-models gets the variables that Qwen gets, and neither its output nor its result matters."""
         self.account("qwen/work", {"OPENAI_API_KEY": "k"})

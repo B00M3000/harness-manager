@@ -3,7 +3,7 @@
   "env": {"QWEN_CODE_SKIP_UPDATE_CHECK_ONCE": "true"},
   "cmd": ["/opt/hm-tools/qwen/current/node", "/opt/hm-tools/qwen/current/bin/qwen"],
   "acp": ["/opt/hm-tools/qwen/current/node", "/opt/hm-tools/qwen/current/bin/qwen", "--acp"],
-  "login_files": ["oauth_creds.json", ".env"],
+  "login_files": ["oauth_creds.json", ".env", "settings.json"],
   "account_env": "QWEN_HOME",
   "new_session": ["--session-id", "{id}"],
   "resume": ["--resume", "{id}"],

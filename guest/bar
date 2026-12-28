@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from usage import FOLDER as TOOLS, STATE, duration, is_name, label, number, read_json, safe
+from usage import FOLDER as TOOLS, STATE, cost_now, duration, is_name, label, limits_now, number, read_json, safe
 
 ACCOUNTS = Path(os.environ.get("HM_ACCOUNTS", "/home/dev/.accounts"))
 CGROUP = Path(os.environ.get("HM_CGROUP", "/sys/fs/cgroup"))
@@ -45,12 +45,12 @@ class Line:
         if self.width:
             self.add(" " * size)
 
-    def percent(self, used):
+    def percent(self, used, more=""):
         """The number: plain, then in the warning colour, then as a block with a "!", which needs no colour to be seen."""
         if used >= FULL:
-            self.add(f" {used:.0f}%! ", "#{@hm_full_text}")
+            self.add(f" {used:.0f}%{more}! ", "#{@hm_full_text}")
         else:
-            self.add(f"{used:.0f}%", "#{@hm_warn_text}" if used >= WARN else "bold")
+            self.add(f"{used:.0f}%{more}", "#{@hm_warn_text}" if used >= WARN else "bold")
 
     def meter(self, used, cells):
         filled = min(max(round(used * cells / 100), 1 if used else 0), cells if used >= 99.5 else cells - 1)
@@ -117,28 +117,22 @@ def draw(tool, account, usage, now, step, edges, name=None):
         if cells:
             line.meter(used, cells)
         line.percent(used)
-    known, limits = False, usage.get("limits")
-    for name, limit in limits.items() if isinstance(limits, dict) else ():
-        used = number(limit.get("used")) if isinstance(limit, dict) else None
-        name = safe(name, 20)
-        if used is None or not name:
-            continue
-        end = number(limit.get("resets"))
+    limits = limits_now(usage, now)
+    for name, used, left in limits:
         line.gap(3 if words else 2 - tight)
         line.add({"5h": "5-hour limit", "7d": "7-day limit"}.get(name, name) + " " if words else name + " ", "#{@hm_faint}")
-        if end is not None and end <= now:
-            line.add("?")   # it started again since; the old number says nothing
+        if used is None:
+            line.add("?")
             continue
-        known = True
         if cells and meters == "all":
             line.meter(used, cells)
         line.percent(used)
-        if end and (resets == "all" or (resets == "hot" and used >= FULL)):
-            line.add((" resets in " if words else " resets " if cells > 5 else " ") + duration(end - now), "#{@hm_faint}")
-    cost = number(usage.get("cost"))
-    if cost and not known:
+        if left and (resets == "all" or (resets == "hot" and used >= FULL)):
+            line.add((" resets in " if words else " resets " if cells > 5 else " ") + duration(left), "#{@hm_faint}")
+    cost = cost_now(usage, limits)
+    if cost:
         line.gap()
-        line.add(f"~${cost:.2f}")
+        line.add(cost)
     return line
 
 
@@ -164,38 +158,39 @@ def focused(window, now, width, edges=True):
     return Line(), (tool, account)
 
 
+def ago(seconds):
+    return "now" if seconds < 60 else f"{duration(seconds)} ago"
+
+
 def others(now):
-    """[(account, Line)] for the accounts used in this project, the last used one first."""
+    """[(account, Line or None)] for the accounts used in this project: first those with limits, each time the last
+    used one first. A worker over ACP reports no numbers. Only its start is known, so that is what tells of it.
+    The cost is left out: a tool reports that of one conversation, not of the account."""
     try:
         files = sorted((STATE / "used").iterdir(), key=lambda f: f.lstat().st_mtime, reverse=True)
     except OSError:
         return []
-    found = []
+    found, rest = [], []
     for file in files[:20]:
         tool, _, account = file.name.partition("@")
         if tool not in TOOLS or not is_name(account):
             continue
-        usage, line = account_usage(tool, account), Line()
-        seen, limits, cost, known = number(usage.get("seen")), usage.get("limits"), number(usage.get("cost")), False
+        usage, line, last = account_usage(tool, account), Line(), (mtime(file) or 0) / 1e9
+        seen, limits = number(usage.get("seen")), limits_now(usage, now)
         line.add(label(tool, account), f"#[#{{E:@hm_who_{tool}}}]#[bg=#{{@hm_bar2}}]")
-        for name, limit in limits.items() if isinstance(limits, dict) else ():
-            used, name = number(limit.get("used")) if isinstance(limit, dict) else None, safe(name, 20)
-            if used is None or not name:
-                continue
-            line.add(f" {name} ", "#{@hm_faint}")
-            end = number(limit.get("resets"))
-            if end is not None and end <= now:
-                line.add("?")   # it started again since
-                continue
-            known = True
-            line.percent(used)
-        if cost and not known:
-            line.add(f" ~${cost:.2f}", "#{@hm_faint}")
-        enough = line.width > len(label(tool, account)) and seen
-        if enough:
-            line.add(" now" if now - seen < 60 else f" {duration(now - seen)} ago", "#{@hm_faint}")
-        found.append(((tool, account), line if enough else None))
-    return found
+        if seen and limits:
+            for name, used, _ in limits:
+                line.add(f" {name} ", "#{@hm_faint}")
+                if used is None:
+                    line.add("?")
+                else:
+                    line.percent(used, "+" if last > seen + 5 else "")   # used since, so at least that much
+            line.add(" " + ago(now - seen), "#{@hm_faint}")
+            found.append(((tool, account), line))
+        else:
+            line.add(" used " + ago(now - last), "#{@hm_faint}")
+            rest.append(((tool, account), line if now - last < 86400 else None))
+    return found + rest
 
 
 def usage_line(window, now, width, accounts, edges):

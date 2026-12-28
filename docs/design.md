@@ -272,7 +272,10 @@ tmux runs inside the project, so it does not matter how you connect.
   their environment, so an agent's `tmux kill-server` does not end your workspace.
 - **Continuing after a restart:** the chooser keeps a small record of what runs in each window.
   `boot.sh` writes a new ID at every container start; a record with another ID was cut off. It is
-  offered, never started by itself.
+  offered, never started by itself. If continuing fails, the record stays for another try.
+- **A tool can end while you type into it,** and the chooser acts on single letters. So after an end with
+  an error, it drops all keys until none came for a second.
+- **A window keeps its number** (`renumber-windows off`), because another device can close one at any moment.
 - The prefix is `Ctrl-\`, because the harnesses use tmux's usual `Ctrl-b`.
 - **Safe text:** `#(...)` in a tmux format runs a command, so names, models and titles are
   reduced to safe characters or quoted first. A test checks every file that tmux reads.
@@ -296,6 +299,9 @@ you look at.
 - If you have a status line of your own, `usage.py` runs it and shows its output.
 - Nothing is asked from a server, and nothing is guessed. What a tool does not report is left
   out. A limit whose reset time has passed is shown as unknown.
+- **Workers report nothing,** because ACP has no status line. But `launch` notes every start of an account in
+  `~/.hm/used`. A `+` marks limits that are older than that: they can only have gone up.
+- **Cost** is only shown for the conversation in the window. Tools report no cost of an account.
 
 ## ACP over `docker exec`
 

@@ -16,6 +16,7 @@ TMUX = os.environ.get("HM_TEST_TMUX") or shutil.which("tmux")
 # Stands for guest/launch: notes how it was started, then does what is typed into it.
 LAUNCH = r"""#!/bin/sh
 printf '%s|%s|%s|%s\n' "$*" "$PWD" "${TMUX-}${TMUX_PANE-}" "$HM_WINDOW" >> "$HM_STATE/launched"
+if [ -e "$HM_STATE/broken" ]; then rm "$HM_STATE/broken"; echo "not installed yet"; exit 127; fi
 echo "RUNNING $*"
 [ -z "$QWEN_CODE_SYSTEM_DEFAULTS_PATH" ] || echo "DEFAULTS $(cat "$QWEN_CODE_SYSTEM_DEFAULTS_PATH")"
 while read -r word arg; do
@@ -218,6 +219,63 @@ class ChooserTest(unittest.TestCase):
         self.assertEqual(self.ws.inside("display-message", "-p", "-t", "=main:", "#{alternate_on}#{mouse_any_flag}#{cursor_flag}"), "001")
         d.press("Enter")
         self.assertEqual(self.last(2)[0], f"claude@work --resume {session}")
+
+    def test_what_you_type_into_a_tool_that_ends_chooses_nothing(self):
+        """A single letter starts something in the chooser, so the rest of a sentence must not get there."""
+        self.ws.account("claude@work", "qwen@work")
+        d = self.start()
+        for count, (end, text, says) in enumerate((("crash", "summarise it", "claude@work was stopped by signal 9."),
+                                                   ("exit 1", "quickly fix", "claude@work ended with code 1.")), 1):
+            d.press("c")
+            self.last(count)
+            d.see("RUNNING")
+            d.type(end)
+            d.see("Stop typing to go on here.")
+            for key in text:
+                d.press("Space" if key == " " else key)
+                time.sleep(.1)   # longer than a second in all
+            d.press("Enter")
+            self.assertNotIn("x Close", d.screen())
+            screen = d.see(says, "RUNNING", "x Close")
+            self.assertNotIn("Stop typing", screen)
+            self.assertEqual(len(self.ws.launched()), count)
+            d.see("1 choose")   # and no shell
+
+    def test_a_shell_that_is_killed(self):
+        d = self.start()
+        d.press("s")
+        wait(lambda: self.ws.inside("display-message", "-p", "-t", "=main:", "#W") == "shell", "the shell's name")
+        d.type("kill -9 $$")
+        d.see("Stop typing")
+        d.press("s")
+        d.see("The shell was stopped by signal 9.", "x Close")
+        d.see("1 choose")
+
+    def test_a_conversation_that_fails_to_continue_stays(self):
+        """For example because the tool is not installed yet: after that is done, Enter continues it."""
+        self.ws.account("claude@work")
+        said = self.ws.root / "said.jsonl"
+        said.touch()
+        self.ws.record("one", usage={"title": "Fix the parser", "transcript": str(said)})
+        (self.ws.state / "broken").touch()
+        d = self.start()
+        d.see("Fix the parser")
+        d.press("Enter")
+        d.see("not installed yet", "claude@work ended with code 127.", "Cut off", ">claude@work  0m  Fix the parser", "Enter continues it")
+        d.press("Enter")
+        d.see("RUNNING")
+        self.assertEqual([args for args, *_ in self.ws.launched()], ["claude@work --resume aaaa-1"] * 2)
+        d.type("exit 0")
+        self.assertNotIn("Cut off", d.see("Start", "x Close"))
+        self.assertEqual(self.ws.records(), {})
+
+    def test_a_new_one_that_never_started_leaves_nothing(self):
+        self.ws.account("claude@work")
+        (self.ws.state / "broken").touch()
+        d = self.start()
+        d.press("c")
+        self.assertNotIn("Cut off", d.see("claude@work ended with code 127.", "x Close"))
+        self.assertEqual(self.ws.records(), {})
 
     def test_a_stopped_tool_goes_on(self):
         self.ws.account("claude@work")

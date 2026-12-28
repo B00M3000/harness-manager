@@ -49,6 +49,10 @@ Press `Ctrl-\`, let go, then:
 - **Boxes or question marks at the bottom?** The icons need a [Nerd Font](https://www.nerdfonts.com) in
   the terminal you sit at. `Ctrl-\`, then `i` turns them off. Wrong colours? Take the skin Native.
 - **CPU and memory** are those of the project. `of 8G` is its cap, `of host` means it has none.
+- **The other accounts in the usage line:** `12%+ 3h00m ago` was used again since, for example by a worker,
+  which reports no numbers. `used 5m ago` has no limits to show. `~$1.23` is the cost of the conversation
+  you look at.
+- **A tool was killed or failed?** The chooser ignores what you type until you stop for a second.
 - **Copying does not arrive while you use your own tmux outside?** Put
   `set -s set-clipboard on` in the `~/.tmux.conf` of that machine. `hm` never edits it.
 - **After an update of `hm`,** run `hm window app` once more. Open windows get the new look then, on every

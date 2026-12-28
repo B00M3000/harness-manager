@@ -148,7 +148,9 @@ class UsageTest(unittest.TestCase):
     def test_without_a_window_it_prints_one_short_line(self):
         self.assertRegex(self.report(claude()), r"^claude@work \| Opus 5\.5 \| ctx 43% \| 5h 24% \(2h[23]\dm\) \| 7d 41% \(3d7h\)$")
         self.assertEqual(len(self.report(claude(), COLUMNS="40")), 36)
-        self.assertEqual(self.report(claude(used=None, context=None), folder=self.account("claude", "default")), "claude | Opus 5.5 | ~$1.23")
+        default = self.account("claude", "default")
+        self.assertEqual(self.report(claude(used=None, context=None), folder=default), "claude | Opus 5.5 | ~$1.23")
+        self.assertEqual(self.report(claude("new", used=None, context=None, cost=None), folder=default), "claude | Opus 5.5")   # nothing of the other one
 
     def test_in_a_window_it_prints_nothing(self):
         self.window()
@@ -193,21 +195,54 @@ class UsageTest(unittest.TestCase):
         self.account("claude", "never-used-here")
         self.report(claude(used=(80, 20)), folder=home)
         self.edit(home, seen=time.time() - 12 * 60 - 5)
+        os.utime(self.state / "used/claude@home", (time.time() - 12 * 60 - 5,) * 2)
         self.report(claude(used=None, cost=0.5), folder=router)
         self.report(claude(), window=self.window())
         line = self.bar("w1", 300)
         self.assertIn("   claude@home 5h 80% 7d 20% 12m ago", line)
-        self.assertIn("   claude@router ~$0.50 now", line)
+        self.assertIn("   claude@router used now", line)   # no cost: it would be that of one conversation
+        self.assertNotIn("$", line)
         self.assertEqual(line.count("claude@work"), 1)
         self.assertNotIn("never", line)
         self.assertIn("#[#{@hm_warn_text}]80%#[default]", self.bar("w1", 300, colours=True))
         self.assertTrue(self.bar("", 60).startswith(" claude@"))   # a shell or the chooser has the focus
 
+    def test_the_cost_is_that_of_the_conversation_in_the_window(self):
+        for session, cost in (("s-1", 25.0), ("s-2", 0.02)):
+            self.report(claude(session, used=None, cost=cost), window=self.window(session, session=session))
+        self.assertIn("  ~$25.00", self.bar("s-1"))
+        self.assertIn("  ~$0.02", self.bar("s-2"))
+        self.assertEqual(self.bar(""), " claude@work used now")
+
+    def test_accounts_that_work_without_telling_numbers(self):
+        """Workers over ACP report nothing. guest/launch only notes that they started."""
+        qwen, now = self.account("qwen", "default"), time.time()
+        self.report(claude("s-9", used=(95, 40), resets=(HOUR, -10)))
+        self.edit(self.work, seen=now - 3 * HOUR - 5)
+        self.report({"session_id": "q-1", "model": {"display_name": "qwen-3"}}, "qwen", qwen)
+        used = self.state / "used"
+
+        def started(name, ago):
+            (used / name).touch()
+            os.utime(used / name, (now - ago, now - ago))
+        started("claude@work", 3 * HOUR + 4)
+        started("qwen@default", 125)
+        self.assertEqual(self.bar(""), " claude@work 5h  95%!  7d ? 3h00m ago   qwen used 2m ago")   # numbers first
+        started("claude@work", 60)
+        self.assertEqual(self.bar(""), " claude@work 5h  95%+!  7d ? 3h00m ago   qwen used 2m ago")
+        started("qwen@default", 25 * HOUR)
+        self.assertNotIn("qwen", self.bar(""))
+        self.assertNotIn("+", self.bar(self.window()))
+        self.report(claude("s-9", used=(95, 40), resets=(HOUR, -10)))   # an idle window repeats itself
+        self.assertAlmostEqual((used / "claude@work").stat().st_mtime, now - 60, delta=1)
+        self.report(claude("s-9", used=(96, 40), resets=(HOUR, -10), api=2))
+        self.assertEqual(self.bar(""), " claude@work 5h  96%!  7d ? now")
+
     def test_a_limit_that_was_reset_is_unknown(self):
         self.report(claude(resets=(-10, HOUR)), window=self.window())
         self.assertRegex(self.bar("w1"), r"   5-hour limit \?   7-day limit =+ 41% resets in (59m|60m|1h00m)$")
         self.report(claude("s-3", resets=(-10, -10), api=2), folder=self.account("claude", "home"))
-        self.assertIn("claude@home 5h ? 7d ? ~$1.23", self.bar("w1", 300))
+        self.assertIn("claude@home 5h ? 7d ? now", self.bar("w1", 300))
 
     def test_bar_with_hostile_files(self):
         bad = "#(touch /tmp/x)\x1b[31m#[bg=red]$(x)"
@@ -234,7 +269,7 @@ class UsageTest(unittest.TestCase):
         data = {"session_id": "q-1", "model": {"display_name": "qwen-3"}, "context_window": {"used_percentage": 34.3, "current_usage": 45000}}
         self.assertEqual(self.report(data, "qwen", folder, "q1"), "")
         self.assertEqual(self.bar("q1"), " qwen  qwen-3  context " + "=" * 16 + " 34%")
-        self.assertEqual(self.bar(""), "")   # no limits and no cost: nothing to say about the account
+        self.assertEqual(self.bar(""), " qwen used now")   # no limits: only that it was used
 
     def test_agy_reports_its_quota_and_its_conversation(self):
         folder = self.account("agy", "work")
@@ -273,7 +308,7 @@ class UsageTest(unittest.TestCase):
 
     def test_the_hook_ignores_what_is_not_this_conversation(self):
         self.window()
-        self.assertEqual(self.hook("startup"), "s-1")   # also "claude -p", run by an agent in this window
+        self.assertEqual(self.hook("startup"), "s-1")
         self.assertEqual(self.hook("clear", folder=self.account("claude", "other")), "s-1")
         self.assertEqual(self.hook("clear", session="../../x"), "s-1")
         self.assertEqual(self.hook("clear", session=None), "s-1")

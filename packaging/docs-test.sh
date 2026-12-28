@@ -30,11 +30,14 @@ while read -r command option; do
   grep -qE -- "(^|[ ,])$option\b" <<<"$shown" || fail "the documents use 'hm $command $option', which hm does not have"
 done < <(grep -ohE '`hm [a-z]+[^`]*`|^hm [a-z]+.*' README.md docs/cheatsheet.md docs/quickstart.md docs/editors.md | tr -d '`' | sed 's/ -- .*//; s/  *#.*//' \
   | grep -vE "^hm ($old) " | awk '{for (i = 3; i <= NF; i++) if ($i ~ /^--[a-z]/) {sub(/[^a-z-]+$/, "", $i); print $2, $i}}' | sort -u)
-# Links to files in this repository work.
+# Links to files in this repository work, and to headings in them.
+anchors() { awk '/^ *```/ {code = !code} !code && /^#+ /' "$1" | sed -E 's/^#+ +//' | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 _-]//g; s/ /-/g'; }   # as GitHub makes them
 for f in *.md docs/*.md; do
   while IFS= read -r link; do
-    [ -e "$(dirname "$f")/${link%%#*}" ] || fail "$f links to $link, which does not exist"
-  done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^(https?:|#)' || true)
+    to="$(dirname "$f")/${link%%#*}"; case "$link" in \#*) to="$f" ;; esac
+    if [ ! -e "$to" ]; then fail "$f links to $link, which does not exist"
+    elif [[ "$link" == *.md#* || "$link" == \#* ]] && ! grep -qxF -- "${link#*#}" <<<"$(anchors "$to")"; then fail "$f links to $link, but there is no such heading"; fi
+  done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^https?:' || true)
 done
 # Every program and skill is in the file map of AGENTS.md.
 for f in hm install.sh packaging/* hmlib/*.py guest/* guest/skills/*/SKILL.md completion/*; do

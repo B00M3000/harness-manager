@@ -153,6 +153,10 @@ def environment(spec, folder):
         if keys:
             env["HM_ACCOUNT_KEYS"] = " ".join(keys)
         env[spec["account_env"]] = folder
+        if env.get("HM_IN_TOOL"):   # an agent started this one, but the window is about the agent's own conversation
+            for key in ("HM_WINDOW", "HM_PANE"):
+                env.pop(key, None)
+        env["HM_IN_TOOL"] = "1"
     return env
 
 

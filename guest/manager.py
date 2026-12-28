@@ -14,6 +14,7 @@ import time
 import traceback
 import tty
 import uuid
+from contextlib import suppress
 from pathlib import Path
 
 from usage import STATE, duration, is_name, label, number, read_json, safe, write_json
@@ -27,6 +28,7 @@ TITLES = dict(TOOLS.values())
 ENDED = "ended"         # stands for a boot ID in a record that can be continued although nothing restarted
 WIDTH = 38              # fits a phone: 40 columns, or the popup's border
 SHOWN = 6               # rows of each list, so everything fits on a small screen
+QUIET = 1               # seconds without a key press after which somebody has stopped typing
 KEYS = "123456789acdefghijklmopqrstuvwxyz"   # to choose an account; b and n mean something else
 # What a tool that crashed may have left on: other screen, mouse, focus, paste, keyboard modes, hidden cursor.
 CLEAN = "\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[>4;0m\x1b[<u\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
@@ -192,7 +194,11 @@ def run_tool(tool, account, new=False, old=None):
             return "Another window has that conversation."
         record = old[1]
         said = usage_of(old[0]).get("transcript")
-        (WINDOWS / f"{old[0]}.usage").unlink(missing_ok=True)
+        if record["session"]:   # the same conversation, so its title and the rest still hold
+            with suppress(OSError):
+                os.rename(WINDOWS / f"{old[0]}.usage", WINDOWS / f"{window}.usage")
+        else:
+            forget(old[0])
         session = record["session"] or session
         # A conversation without a single message was never saved, so there is nothing to resume.
         if not isinstance(said, str) or os.path.exists(said):
@@ -212,23 +218,28 @@ def run_tool(tool, account, new=False, old=None):
     try:
         code = run_child(cmd, record["cwd"], env)
     finally:
-        # Killed, for example because memory ran out, or tmux itself is gone: that can be continued.
-        # Every other end was on purpose.
-        cut = code < 0 if code is not None else tmux("has-session", "-t", "=main") is None
+        # Killed, for example because memory ran out, or tmux itself is gone: that can be continued. So can a
+        # conversation that failed after Continue, because the tool may only be missing. Every other end was on purpose.
+        cut = code < 0 or (old and code) if code is not None else tmux("has-session", "-t", "=main") is None
         file = WINDOWS / f"{window}.json"
         if cut and read_json(file):
             write_json(file, {**read_json(file), "boot": ENDED})
         else:
             forget(window)
-    if code < 0:
-        return f"{label(tool, account)} was stopped by signal {-code}."
-    return f"{label(tool, account)} ended with code {code}." if code else ""
+    return ended(label(tool, account), code)
 
 
 def run_shell():
     set_pane("shell")
-    run_child([os.environ.get("SHELL") or "bash"], env=tool_env(None))
-    return ""
+    code = run_child([os.environ.get("SHELL") or "bash"], env=tool_env(None))
+    return ended("The shell", min(code, 0))   # other codes are those of the last command
+
+
+def ended(name, code):
+    """The line to show about an end that nobody may have expected."""
+    if code:
+        settle()
+    return f"{name} was stopped by signal {-code}." if code < 0 else f"{name} ended with code {code}." if code else ""
 
 
 # --- the screen
@@ -250,6 +261,22 @@ def read_key():
                 return name or key.decode()
     finally:
         termios.tcsetattr(0, termios.TCSANOW, saved)
+
+
+def settle():
+    """Drops what is typed until the keys rest. A tool can end while somebody types into it, and the chooser
+    would take the next letters as choices."""
+    saved = termios.tcgetattr(0)
+    sys.stdout.write("\r\n It ended. Stop typing to go on here.")
+    sys.stdout.flush()
+    try:
+        tty.setraw(0, termios.TCSANOW)
+        while select.select([0], [], [], QUIET)[0]:
+            if not os.read(0, 4096):
+                raise Hangup
+    finally:
+        termios.tcsetattr(0, termios.TCSANOW, saved)
+    sys.stdout.write("\r\x1b[K\x1b[A")
 
 
 def ask(question):

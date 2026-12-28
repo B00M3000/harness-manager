@@ -70,30 +70,23 @@ def duration(seconds):
     return f"{minutes // 60}h{minutes % 60:02}m" if minutes < 1440 else f"{minutes // 1440}d{minutes % 1440 // 60}h"
 
 
-def describe(usage, now, resets=True):
-    """["5h 23% (2h10m)", "7d ?"]: the limits of an account, or the cost when it has none that count."""
-    parts, known = [], False
-    limits = usage.get("limits")
+def limits_now(usage, now):
+    """[(name, percent, seconds until it starts again or None)] of an account. Percent is None when it has started
+    again since: the old number says nothing then."""
+    rows, limits = [], usage.get("limits")
     for name, limit in limits.items() if isinstance(limits, dict) else ():
-        used = number(limit.get("used")) if isinstance(limit, dict) else None
-        name = safe(name, 20)
-        if used is None or not name:
-            continue
-        end = number(limit.get("resets"))
-        if end is not None and end <= now:
-            parts.append(f"{name} ?")   # it started again since; the old number says nothing
-            continue
-        known = True
-        parts.append(f"{name} {used:.0f}%" + (f" ({duration(end - now)})" if end and resets else ""))
+        used, name = number(limit.get("used")) if isinstance(limit, dict) else None, safe(name, 20)
+        if used is not None and name:
+            end = number(limit.get("resets"))
+            over = end is not None and end <= now
+            rows.append((name, None if over else used, end - now if end and not over else None))
+    return rows
+
+
+def cost_now(usage, limits):
+    """"~$1.23" for the conversation that usage is about, or "" when a limit of its account counts instead."""
     cost = number(usage.get("cost"))
-    if cost and not known:
-        parts.append(f"~${cost:.2f}")
-    return parts
-
-
-def context(usage):
-    used = number(usage.get("context"))
-    return [] if used is None else [f"ctx {used:.0f}%"]
+    return f"~${cost:.2f}" if cost and all(used is None for _, used, _ in limits) else ""
 
 
 # --- reading what a tool sent
@@ -136,7 +129,7 @@ def numbers(tool, data):
 
 def save_account(tool, folder, data, session, now):
     """Several windows can use one account, and an idle one keeps sending its old numbers.
-    So only what changed since the last time counts as news."""
+    So only what changed since the last time counts as news. Returns whether there was any."""
     file = folder / ".hm-usage.json"
     old = read_json(file)
     new, limits = numbers(tool, data), limits_of(tool, data, now)
@@ -144,12 +137,13 @@ def save_account(tool, folder, data, session, now):
                 part(data, "context_window", "total_input_tokens")]
     seen_by = old.get("sessions") if isinstance(old.get("sessions"), dict) else {}
     if seen_by.get(session) == print_of:
-        return
+        return False
     seen_by.pop(session, None)
     known = old.get("limits") if isinstance(old.get("limits"), dict) else {}
     write_json(file, {**new, "limits": {**known, **limits},
                       "seen": now if limits or not known else number(old.get("seen")) or 0,
                       "sessions": {**dict(list(seen_by.items())[-19:]), session: print_of}})
+    return True
 
 
 def save_window(window, tool, account, data, session, now):
@@ -170,7 +164,7 @@ def save_window(window, tool, account, data, session, now):
 
 def save_session(tool, data):
     """At once after /clear or /resume, and not only with the next status line. "startup" is no news: the chooser
-    chose that ID. It also comes from every "claude -p" that an agent runs in this window."""
+    chose that ID. A Claude that an agent runs in this window has no HM_WINDOW: launch takes it away."""
     window, session = os.environ.get("HM_WINDOW", ""), data.get("session_id")
     if data.get("source") == "startup" or not is_name(window) or not is_name(session):
         return
@@ -191,10 +185,10 @@ def save(tool, data):
     session = data.get("session_id") or data.get("conversation_id")
     session = session if is_name(session) else ""
     now = int(time.time())
-    save_account(tool, folder, data, session, now)
-    used = STATE / "used" / f"{tool}@{folder.name}"   # which accounts this project uses, and since when
-    used.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    used.touch(mode=0o600)
+    if save_account(tool, folder, data, session, now):
+        used = STATE / "used" / f"{tool}@{folder.name}"   # when this project last used it. launch notes every start
+        used.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        used.touch(mode=0o600)
     window = os.environ.get("HM_WINDOW", "")
     if is_name(window):
         save_window(window, tool, folder.name, data, session, now)
@@ -248,9 +242,12 @@ def main():
         os.execv("/bin/sh", ["sh", "-c", command])
     if tool == "claude" and not os.environ.get("HM_WINDOW"):   # hm window shows it at the bottom
         account = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "default")
-        usage = {**read_json(account / ".hm-usage.json"), **{k: v for k, v in numbers(tool, data).items() if v is not None}}
-        name = account.name if is_name(account.name) else "default"
-        line = " | ".join([label(tool, name), *filter(None, [usage["model"]]), *context(usage), *describe(usage, time.time())])
+        name, usage = account.name if is_name(account.name) else "default", numbers(tool, data)
+        full, limits = usage["context"], limits_now(read_json(account / ".hm-usage.json"), time.time())
+        line = " | ".join(filter(None, [
+            label(tool, name), usage["model"], "" if full is None else f"ctx {full:.0f}%",
+            *(f"{name} ?" if used is None else f"{name} {used:.0f}%" + (f" ({duration(left)})" if left else "") for name, used, left in limits),
+            cost_now(usage, limits)]))
         columns = os.environ.get("COLUMNS", "")
         print(line[:max(int(columns) - 4, 20) if columns.isdigit() else 200])
 

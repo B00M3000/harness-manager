@@ -116,7 +116,11 @@ Nothing starts by itself.
 **Usage:** the last line shows the account, the model, how full the context is, and
 the 5-hour and weekly limits with their reset times. After that come the other accounts of
 this project, with the age of their numbers. It shows only what a tool reports: most
-for Claude, less for Qwen and Antigravity. Accounts that pay per use show the estimated cost.
+for Claude, less for Qwen and Antigravity. Without limits, for example when an account pays per use,
+it shows the estimated cost of the conversation you look at, not of the account.
+
+Agents that work for another agent report no numbers. `12%+ 3h00m ago` means that the account was
+used after its numbers came in, so it can be more by now. `qwen used 5m ago` is an account without limits.
 
 ### Accounts
 
@@ -156,7 +160,8 @@ A name without an account means the `default` one, whoever asks.
   something, and is refused. Commands that an account's own settings always allow stay
   allowed.
 - A worker cannot start workers of its own.
-- Each worker uses its own account's login and limits, and 150 to 400 MB of memory. Keys and
+- Each worker uses its own account's login and limits, and 150 to 400 MB of memory. It does not
+  report how much of the limits it used, see [Usage](#hm-window). Keys and
   other variables of the agent that asks, or of your shell, do not reach it. It
   ends 5 minutes after its last job and comes back with its memory of the conversation.
 - `acpx` cannot run inside a terminal sandbox. If Antigravity's is on, it has to ask you to run

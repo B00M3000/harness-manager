@@ -100,6 +100,22 @@ class AccountsTest(Base):
             "claude@router  not logged in  ANTHROPIC_AUTH_TOKEN", "claude@work    logged in", "qwen@default   logged in"])
         self.no_secrets(KEY, "secret-token")
 
+    def test_ls_with_a_server_of_your_own(self):
+        """Qwen's /auth puts the key of such a server into settings.json."""
+        models = {"openai": [{"id": "m", "envKey": "MY_KEY", "baseUrl": "https://llm.example/v1"}]}
+        for name, settings in (("work", {"env": {"MY_KEY": KEY}, "modelProviders": models}), ("empty", {"env": {"MY_KEY": ""}, "modelProviders": models}),
+                               ("other", {"env": {"EDITOR": "vi"}, "modelProviders": models}), ("plain", {"token": "x"}),
+                               ("odd", {"env": [KEY], "modelProviders": {"openai": [3]}}), ("list", [])):
+            self.put(f"qwen/{name}/settings.json", json.dumps(settings))
+        self.put("qwen/deep/settings.json", "[" * 100000)
+        self.put("volume/qwen/work/settings.json", json.dumps({"env": {"MY_KEY": KEY}, "modelProviders": models}), root=self.volume.parent)
+        rows = dict(line.split(None, 1) for line in self.hm("ls").splitlines()[1:])
+        self.assertEqual({name for name, login in rows.items() if login == "logged in"}, {"qwen@work"})
+        self.assertEqual(len(rows), 7)
+        self.no_secrets(KEY)
+        self.assertRegex(self.hm("ls", "-p", "iso"), "qwen@work +logged in")
+        self.no_secrets(KEY)
+
     def test_ls_nothing(self):
         self.assertIn("No accounts yet", self.hm("ls"))
 

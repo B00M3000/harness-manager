@@ -166,6 +166,29 @@ class DevicesTest(unittest.TestCase):
         phone.drop()
         wait(lambda: self.size(2) == "120x38", "full size again")
 
+    def test_a_window_keeps_its_number(self):
+        """Also when another device closes one or connects: otherwise Ctrl-\\ 2 would lead to another tool."""
+        a, b = self.device(), self.device()
+        for _ in range(2):
+            a.press("C-\\", "c")
+        windows = lambda: self.ws.inside("list-windows", "-t", "=main:", "-F", "#{window_index}").split()
+        where = lambda: dict(line.split() for line in self.ws.inside("list-clients", "-F", "#{session_name} #{window_index}").splitlines())
+        wait(lambda: windows() == ["1", "2", "3"], "three windows")
+        third = self.ws.inside("display-message", "-p", "-t", "=main:3", "#{window_id}")
+        b.press("C-\\", "1")
+        wait(lambda: where()[b.name] == "1", "b in the first one")
+        b.press("C-\\", "&", "y")
+        wait(lambda: windows() == ["2", "3"], "the first one to close")
+        self.device()
+        self.assertEqual(windows(), ["2", "3"])
+        a.press("C-\\", "2")
+        wait(lambda: where()[a.name] == "2", "a in the second one")
+        a.press("C-\\", "3")
+        wait(lambda: where()[a.name] == "3", "a in the third one")
+        self.assertEqual(self.ws.inside("display-message", "-p", "-t", f"={a.name}:", "#{window_id}"), third)
+        a.press("C-\\", "c")   # the free number is used again
+        wait(lambda: windows() == ["1", "2", "3"] and where()[a.name] == "1", "a new first window")
+
     def test_a_dropped_device_ends_nothing(self):
         self.ws.account("claude@work")
         a, b = self.device(), self.device()

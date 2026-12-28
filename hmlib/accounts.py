@@ -75,10 +75,25 @@ def read_keys(at):
     return keys
 
 
+def has_server_key(text):
+    """Is this a settings.json of Qwen with the key of an own server? /auth puts it into "env", under a name that
+    the server's models have as their envKey."""
+    try:
+        settings = json.loads(text)
+        keys = {m.get("envKey") for models in settings["modelProviders"].values() for m in models}
+        return any(isinstance(v, str) and v and k in keys for k, v in settings["env"].items())
+    except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def has_login(folder, patterns):
     for file in (f for pattern in patterns for f in glob.glob(f"{glob.escape(folder)}/{pattern}")):
         with suppress(OSError):
             text = read_some(file)
+            if file.endswith("/settings.json"):
+                if text and has_server_key(text):
+                    return True
+                continue
             # Claude keeps this file when a login has ended, with empty tokens in it.
             if text and (not file.endswith(".json") or re.search(rb'"\w*[tT]oken"\s*:\s*"[^"]', text)):
                 return True
@@ -203,7 +218,7 @@ def remove_account(root, tool, account, place=None):
         remove_tree(stage)
 
 
-SENT = (open_account, read_some, read_keys, has_login, list_accounts, change_key, remove_tree, make_stage, open_tool,
+SENT = (open_account, read_some, read_keys, has_server_key, has_login, list_accounts, change_key, remove_tree, make_stage, open_tool,
         finish_import, clean_stages, remove_account)
 MAIN = """
 try:

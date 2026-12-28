@@ -387,8 +387,8 @@ class BarTest(InTmux):
         self.until(d, "garden-api .*1 choose.*RAM 95%!")
         self.assertNotRegex("".join(self.lines(d)), "[\ue000-\uf8ff]")
 
-    def test_a_workspace_that_an_older_hm_opened(self):
-        """Its windows count from 0 and its bar runs a program that is gone. What runs in it goes on."""
+    def test_a_workspace_from_before_an_update(self):
+        """Its bar runs a program that is gone. What runs in it goes on, under the same numbers."""
         old = self.ws.root / "old.conf"
         old.write_text("""set -g status 2
 set -g status-interval 5
@@ -402,12 +402,10 @@ set -s escape-time 10
             subprocess.run([TMUX, "-u", "-L", "hm", *command], env=env, cwd=self.ws.code, check=True, timeout=10)
         before = self.ws.inside("list-panes", "-s", "-t", "=main", "-F", "#{pane_pid}")
         self.assertEqual(self.windows(), ["0", "1"])
-        subprocess.run([TMUX, "-u", "-L", "hm", "new-session", "-d", "-t", "main", "-s", "other"], env=env, check=True, timeout=10)
         d = self.device(columns=120)
-        self.until(d, r"garden-api .*main .*1 .*sleep.*2 .*sleep.* 53% ")
-        self.assertEqual(self.ws.inside("list-windows", "-t", "=other:", "-F", "#{window_index}").split(), ["1", "2"])   # of another device
+        self.until(d, r"garden-api .*main .*0 .*sleep.*1 .*sleep.* 53% ")
         self.assertEqual(self.behind(d, "garden-api"), GREEN)
-        self.assertEqual(self.windows(), ["1", "2"])
+        self.assertEqual(self.windows(), ["0", "1"])
         self.assertEqual(self.ws.inside("list-panes", "-s", "-t", "=main", "-F", "#{pane_pid}"), before)
 
 

@@ -26,8 +26,6 @@ if t has-session -t =main 2>/dev/null; then
   # hm, its look or the time zone (TZ, from hm window) may have changed since it started
   t set-environment -g HM_SKIN "$HM_SKIN" \; set-environment -g HM_ICONS "$HM_ICONS" \; ${TZ:+set-environment -g TZ "$TZ" \;} \
     source-file "$HM_GUEST/tmux.conf"
-  # A workspace from before the skins counts its windows from 0. Each device has its own numbers.
-  for session in $(t list-sessions -F '#{session_id}'); do t move-window -r -t "$session:" || :; done   # it may just have left
 elif why=$(t new-session -d -s main -c "$PWD" "$HM_GUEST/manager.py" ${what:+"$what"} 2>&1); then
   fresh=1
   [ -z "$name" ] || t rename-window -t =main: "$name"
