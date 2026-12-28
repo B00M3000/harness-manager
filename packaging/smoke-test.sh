@@ -42,6 +42,10 @@ for h in claude@one qwen agy; do
   echo "$h ok"
 done
 
+echo "== new models for Qwen"
+docker cp "$(dirname "$0")/qwen-models-test.py" hm-smoke:/tmp/
+in_c env QWEN=harness QWEN_MODELS=/opt/hm/libexec/qwen-models python3 -W ignore /tmp/qwen-models-test.py
+
 echo "== Docker inside"
 printf 'FROM busybox\nRUN echo built > /ok\nCMD ["cat","/ok"]\n' > "$p/Dockerfile"
 in_c docker build -q -t t .

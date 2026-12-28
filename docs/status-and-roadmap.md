@@ -46,11 +46,16 @@ tag last. `packaging/release-test.sh` covers `release.sh` and `publish.sh` with 
 stand-in for `gh`: failures half way, a second run, left-over drafts, two commits with one
 number, and taking a number back.
 
+New models for Qwen Code, with the real Qwen and a stand-in server instead of a login: a running Qwen
+shows a new model in `/model`, and a new ACP session has it. With `qwen-models` alone: several servers and
+keys, refused keys, redirects, bad and slow answers, changes to the file at the same time.
+
 ## Not verified
 
 - The first release published this way on GitHub itself. Remove this line once a
   `release` job has passed for a new number
 - Real harness logins and prompts. CI has no accounts
+- New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
   can reach port 26218 inside the container, so use `fj --host URL auth add-token`

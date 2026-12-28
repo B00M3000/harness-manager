@@ -174,6 +174,34 @@ stdin and stdout.
 - **Why:** no port, no extra server and no extra login (inferred).
 - **No `-t`:** a TTY changes the byte stream and corrupts the JSON.
 
+## New models for Qwen Code
+
+Qwen Code asks a custom server for its models only during `/auth`. So `harness` starts
+`qwen-models` before each Qwen, also over ACP. It returns at once, and goes on in the background:
+it asks `GET .../models`, never a model, and adds what is new to the account's
+`settings.json`. A running Qwen in a terminal reloads that file by itself; an open ACP session does
+not, but the next one has the new list.
+
+- **Which servers:** those in `modelProviders` with OpenAI's protocol, a `baseUrl` and an `envKey`. Not
+  those that Qwen set up from its own list of providers (`providerMetadata`), because it updates
+  them itself, and not image, video or voice models.
+- **Which entries:** what `hm` adds has `addedByHm` with the values it wrote. An entry is changed or
+  removed only while it still has exactly those, so an edited one belongs to the user. The model
+  that is selected stays even if the server has dropped it. A model you delete by hand comes
+  back at the next start; an account with a file `.hm-keep-models` is left alone.
+- **The key** is looked up like Qwen does: environment, the account's `.env`, `settings.json`. The
+  project's own `.env` is skipped, because its key can belong to another server. Redirects are
+  not followed, and a proxy is used only for https. No message or process argument has the key.
+- **The answer is not trusted:** at most 10 seconds, 1 MB and 1000 models, and only plain names. Qwen
+  replaces `$NAME` in its settings, so a model with such a name could read a key.
+- **The file** is replaced in one step, under a lock against other starts. Qwen does not know that lock,
+  so the file is compared once more just before; only a change within that last instant could be lost.
+  Files with comments or mistakes are not touched.
+- **It touches the file again** after 5 and 20 seconds: Qwen reads its settings about half a second before it
+  starts to watch them, and would miss an answer that comes in between.
+- **Python, not Node:** the image installs `python3` in every base, and 0.3.0 uses it too.
+- **Rejected:** waiting for the server before Qwen starts, and `jq` with `curl`, which cannot do most of this.
+
 ## Saved settings
 
 `hm init` writes `KEY=value` lines to `~/.config/harness-manager/PROJECT.env`.

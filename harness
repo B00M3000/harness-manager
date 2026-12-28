@@ -19,4 +19,6 @@ case "$tool" in
   qwen)   export QWEN_HOME="$dir";         cmd=(qwen);   [ -z "$acp" ] || cmd=(qwen --acp) ;;
   agy)    export HOME="$dir";              cmd=(agy);    [ -z "$acp" ] || cmd=(agy acp) ;;
 esac
+# Qwen asks a server for its models only once. This gets the new ones, in the background.
+[ "$tool" != qwen ] || /opt/hm/libexec/qwen-models </dev/null >/dev/null 2>&1 || true
 exec "${cmd[@]}" "$@"

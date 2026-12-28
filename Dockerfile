@@ -55,6 +55,7 @@ RUN echo "agy refresh: ${AGY_REFRESH}" \
 
 COPY --from=docker:29-cli /usr/local/bin/docker /opt/hm/bin/docker
 COPY --chmod=755 harness /opt/hm/bin/harness
+COPY --chmod=755 qwen-models /opt/hm/libexec/qwen-models
 COPY --chmod=755 git-login /opt/hm/libexec/git-login
 RUN chmod 755 /opt/hm/bin/* /opt/hm/libexec/*
 

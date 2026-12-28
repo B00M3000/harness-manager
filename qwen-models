@@ -1,0 +1,248 @@
+#!/usr/bin/python3 -I
+"""Brings the models of a Qwen Code account up to date. It runs each time Qwen starts.
+
+    qwen-models          in the background: returns at once and never says anything
+    qwen-models --now    waits, and says what happened at each server
+
+Qwen asks a server for its models only during /auth. This asks again, for every server in the
+settings.json of the account (QWEN_HOME) that works like OpenAI's API, and adds what is new. A running
+Qwen reloads that file by itself. An entry made here has "addedByHm"; only those are ever changed or
+removed, and only while they are as they were made. A file .hm-keep-models next to it turns this off.
+"""
+import os
+import sys
+
+NOW = sys.argv[1:] == ["--now"]
+if __name__ == "__main__" and not NOW:
+    # Before the slow imports, so that Qwen does not wait. An editor waits until everybody has closed
+    # its pipe, and a closed terminal must not stop this halfway.
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+
+import fcntl
+import json
+import re
+import signal
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
+
+SECONDS, BYTES, MODELS = 10, 1 << 20, 1000    # the most that one server gets
+# Letters, digits and a few signs. Qwen would replace a $NAME by the variable, which can be a key.
+PLAIN = re.compile(r"[A-Za-z0-9./][A-Za-z0-9._:/@+~-]{0,199}")
+# The first five are what Qwen itself reads, in its order. The last one is LiteLLM's.
+SIZES = ("max_model_len", "context_length", "max_context_length", "context_window", "n_ctx", "max_input_tokens")
+NOT_CHAT = ("imageOnly", "videoOnly", "voiceOnly", "realtimeOnly")
+# One line of a .env file, as the dotenv package of Qwen reads it.
+DOTENV = re.compile(r"""^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$""", re.M)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None    # the key is for this address only
+
+
+def say(text):
+    if NOW:
+        print(text)
+
+
+def once(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("a name is there twice")    # writing it back would lose one
+    return data
+
+
+def load(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    return raw, json.loads(raw.decode("utf-8"), object_pairs_hook=once)    # fails on comments
+
+
+def key_for(name, settings, folder):
+    """In Qwen's order, but without the project's own .env: that key can belong to another server."""
+    if os.environ.get(name):
+        return os.environ[name]
+    home = os.path.expanduser("~")
+    for place in (folder, home + "/.qwen", home):
+        try:
+            with open(place + "/.env", encoding="utf-8") as f:
+                value = dict(DOTENV.findall(f.read())).get(name, "").strip()
+        except (OSError, ValueError):
+            continue
+        value = re.sub(r"^(['\"`])(.*)\1$", r"\2", value, flags=re.S)
+        if value:
+            return value
+    env = settings.get("env")
+    return env.get(name) if isinstance(env, dict) else None
+
+
+def servers(settings):
+    """{(provider, address, name of the key): an entry to copy from}"""
+    found, protocols = {}, settings.get("providerProtocol") or {}
+    # Qwen looks after the providers from its own list: it notes their address here.
+    own = [p.get("baseUrl") for p in (settings.get("providerMetadata") or {}).values() if isinstance(p, dict)]
+    for provider, entries in (settings.get("modelProviders") or {}).items():
+        if protocols.get(provider, provider) != "openai" or not isinstance(entries, list):
+            continue
+        for e in entries:
+            if (isinstance(e, dict) and isinstance(e.get("baseUrl"), str) and isinstance(e.get("envKey"), str)
+                    and e["baseUrl"] not in own and not any(e.get(k) for k in NOT_CHAT)):
+                found.setdefault((provider, e["baseUrl"], e["envKey"]), e)
+    return found
+
+
+def ask(address, key):
+    """{model: context size or None} from GET address/models"""
+    url = urlsplit(address)
+    if url.scheme not in ("http", "https") or "@" in url.netloc or url.query or url.fragment:
+        raise ValueError
+    # Over https a proxy cannot read the key; over http it could.
+    proxies = {k: v for k, v in urllib.request.getproxies().items() if k == "https"}
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler(proxies))
+    request = urllib.request.Request(address.rstrip("/") + "/models", headers={
+        "Authorization": "Bearer " + key, "Accept": "application/json", "User-Agent": "harness-manager"})
+
+    def late(*_):
+        raise TimeoutError
+    signal.signal(signal.SIGALRM, late)    # the timeout below starts again with every byte
+    signal.setitimer(signal.ITIMER_REAL, SECONDS, 1)
+    try:
+        with opener.open(request, timeout=SECONDS) as reply:
+            body = reply.read(BYTES + 1)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    listed = json.loads(body.decode("utf-8"))["data"] if len(body) <= BYTES else None
+    if not isinstance(listed, list) or len(listed) > MODELS:
+        raise ValueError
+    models = {}
+    for m in listed:
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and PLAIN.fullmatch(m["id"]):
+            sizes = [m.get(s) for s in SIZES]
+            models[m["id"]] = next((s for s in sizes if type(s) is int and 1024 <= s <= 10_000_000), None)
+    if not models:
+        raise ValueError    # more likely a fault than a server without models
+    return models
+
+
+def entry(like, model, size):
+    config = {"contextWindowSize": size} if size else {}
+    new = {"id": model, "name": model, "baseUrl": like.get("baseUrl"), "envKey": like.get("envKey")}
+    if "wireApi" in like:
+        new["wireApi"] = like["wireApi"]
+    if config:
+        new["generationConfig"] = config
+    return {**new, "addedByHm": config}
+
+
+def is_ours(e):
+    """Made here, and not changed by anyone since."""
+    config = e.get("addedByHm")
+    return isinstance(config, dict) and e == entry(e, e.get("id"), config.get("contextWindowSize"))
+
+
+def merge(settings, server, models):
+    """Changes the list of the provider. Returns (changed, added, removed)."""
+    provider, address, name = server
+    like = servers(settings)[server]    # fails if the owner took the server out in the meantime
+    entries = settings["modelProviders"][provider]
+    chosen = [v for k, v in settings.items() if k.endswith("Model") and isinstance(v, str)]
+    if isinstance(settings.get("model"), dict):
+        chosen.append(str(settings["model"].get("name")))
+
+    # Qwen tells models apart by name and address, and uses the first of two equal ones.
+    here = [e for e in entries if isinstance(e, dict) and str(e.get("baseUrl")).rstrip("/") == address.rstrip("/")]
+    known, theirs = {str(e.get("id")) for e in here}, {str(e.get("id")) for e in here if not is_ours(e)}
+
+    def keep(model):
+        in_use = any(c == model or c.endswith(":" + model) for c in chosen)
+        return model not in theirs and (model in models or in_use)
+
+    result, removed = [], 0
+    for e in entries:
+        if isinstance(e, dict) and is_ours(e) and (e["baseUrl"], e["envKey"]) == (address, name):
+            if not keep(e["id"]):
+                removed += 1
+                continue
+            if e["id"] in models:
+                e = entry(e, e["id"], models[e["id"]])
+        result.append(e)
+    new = [entry(like, model, size) for model, size in models.items() if model not in known]
+    changed = result + new != entries
+    settings["modelProviders"][provider] = result + new
+    return changed, len(new), removed
+
+
+def update(path, server, models):
+    """Writes the file in one step, or not at all. Returns (written, added, removed)."""
+    folder = os.open(os.path.dirname(path), os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)    # against another start of this program
+        for _ in range(5):
+            before, settings = load(path)
+            counts = merge(settings, server, models)
+            if not counts[0]:
+                return counts
+            text = before.decode("utf-8")
+            indent = re.match(r"\s*\{\r?\n([ \t]+)", text)
+            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False,
+                              allow_nan=False) + text[len(text.rstrip()):]
+            temp = path + ".hm-new"
+            if os.path.lexists(temp):
+                os.unlink(temp)    # from a start that was killed
+            with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+                os.fchmod(f.fileno(), os.stat(path).st_mode & 0o7777)
+                f.flush()
+                os.fsync(f.fileno())
+            # Qwen and the owner do not know the lock, so look again at the last moment.
+            with open(path, "rb") as f:
+                same = f.read() == before
+            if same:
+                os.replace(temp, path)
+                return counts
+            os.unlink(temp)
+        raise BlockingIOError
+    finally:
+        os.close(folder)
+
+
+def main():
+    folder = os.environ.get("QWEN_HOME") or os.path.expanduser("~/.qwen")
+    path = os.path.realpath(folder + "/settings.json")
+    if os.path.lexists(folder + "/.hm-keep-models"):
+        return say("Turned off for this account by .hm-keep-models.")
+    try:
+        settings = load(path)[1]
+        servers_found = list(servers(settings))
+    except Exception:
+        return say("There is no settings.json, or it has comments or mistakes: left alone.")
+    changed = False
+    for server in servers_found:
+        shown = re.sub(r"//.*@", "//", re.split("[?#]", server[1])[0])    # there can be a password in it
+        key = key_for(server[2], settings, folder)
+        if not key or not isinstance(key, str):
+            say(f"{shown}: skipped, {server[2]} is not set")
+            continue
+        try:
+            written, added, removed = update(path, server, ask(server[1], key))
+            changed = changed or written
+            say(f"{shown}: {added} added, {removed} removed")
+        except Exception as e:    # whatever a server or a file does, Qwen goes on with what it had
+            # Not the text of the error: it can have the key in it.
+            say(f"{shown}: nothing changed ({e.code if isinstance(e, urllib.error.HTTPError) else type(e).__name__})")
+    if changed and not NOW:
+        # Qwen may have read the file before the change, and begun to watch it only after.
+        for wait in (5, 15):
+            time.sleep(wait)
+            os.utime(path)
+
+
+if __name__ == "__main__":
+    main()

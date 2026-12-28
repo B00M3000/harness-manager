@@ -10,6 +10,7 @@
 |---|---|
 | Start an agent | `hm run app claude`, `hm run app qwen`, `hm run app agy` |
 | Use another account | `hm run app claude@work` |
+| Get new models of your own server in Qwen | Start Qwen, wait a few seconds, then `/model` |
 | Continue the last Claude conversation | `hm run app claude --continue` |
 | Open a shell in the project | `hm enter app`, or just `hm enter` in its folder |
 | Run one command inside | `hm enter app -- npm test` |
@@ -71,6 +72,8 @@ push, with `https://` and with SSH addresses.
 |---|---|
 | Install or repair Docker access | `hm setup` |
 | Connect an editor over ACP | `hm acp app claude`; see [zed-settings.json](../zed-settings.json) |
+| Stop adding models to a Qwen account | `hm enter app -- touch /home/dev/.accounts/qwen/default/.hm-keep-models` |
+| See why Qwen has no new models | `hm enter app -- /opt/hm/libexec/qwen-models --now`; for another account put `env QWEN_HOME=/home/dev/.accounts/qwen/work` after `--` |
 
 ## Where things are
 

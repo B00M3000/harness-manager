@@ -9,6 +9,7 @@ for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do ba
 shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/release-test.sh   # needs only git
+packaging/qwen-models-test.py # QWEN=FILE also tests with the real Qwen Code, FILE is its cli-entry.js
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
 packaging/build-deb.sh
 dpkg-deb -c dist/latest/harness-manager.deb
@@ -18,7 +19,7 @@ dpkg-deb -c dist/latest/harness-manager.deb
 shellcheck 0.9 reports known noise: SC1007 (`local x= y=`), SC2034 and SC2154
 (variables shared between `hm` and `init.sh`), SC2155, SC1091, SC2015, SC2016 and
 SC2086 (`$sudo` in `install.sh`). Look at any other code, or a new place for these.
-CI runs `docs-test.sh`, `release-test.sh` and `git-login-test.sh`, but not `bash -n` and
+CI runs `docs-test.sh`, `release-test.sh`, `git-login-test.sh` and `qwen-models-test.py`, but not `bash -n` and
 `shellcheck`, so run those yourself.
 
 With Docker, `./hm` runs from the checkout; it finds its files beside itself. On
@@ -49,8 +50,8 @@ publishes it.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` against a stand-in server; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; the `.deb` builds |
-| `package` | same, after `build` | The `.deb` installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` and `qwen-models` against stand-in servers; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; the `.deb` builds |
+| `package` | same, after `build` | The `.deb` installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; new models reach a running Qwen and an ACP session; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container |
 | `release` | `main`, if `VERSION` is new and every job above passed | If the commit is still the newest on `main`: publishes the release, then installs from it |
