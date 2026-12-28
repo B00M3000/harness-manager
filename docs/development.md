@@ -15,7 +15,7 @@ packaging/release-test.sh       # releases, with a stand-in for GitHub
 packaging/acpx-test.sh          # needs node 22.13 or newer and npm; ACPX=FILE skips the download
 ```
 
-On Debian or Ubuntu, `packaging/build-deb.sh` builds the package and
+On Ubuntu, `packaging/build-deb.sh` builds the package and
 `dpkg-deb -c dist/latest/harness-manager.deb` lists what is in it.
 
 The unit tests replace `docker.runner` with the fake in `tests/fake.py`. Tests that need tmux,
@@ -37,8 +37,8 @@ these scripts, which run in all projects. `hm` warns about that when it makes a 
 
 ## Tests on real Docker
 
-`packaging/it.sh` installs the built package and uses it like a person would. It changes Docker's
-settings and makes and removes projects, so it only runs on CI, or with `HM_THROWAWAY=1` on a
+`packaging/it.sh` installs the built package and uses it like a person would. It adds `hm`'s Docker
+service and makes and removes projects, so it only runs on CI, or with `HM_THROWAWAY=1` on a
 machine you can throw away:
 
 ```bash
@@ -56,7 +56,8 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `agents [isolated]` | With a made-up model: Claude, Qwen and Antigravity give work to each other through `acpx`, in nine directions; the right key and address for each account; what a worker may do with and without `--approve-all`; Antigravity's terminal sandbox; the same from `hm run`, `hm enter`, `hm window` and `hm acp`; Tab for `acpx` |
 | `agents_restart` | Conversations with workers, idle and busy, go on after `hm stop` and in a new container |
 | `qwen` | New models reach the real Qwen Code from `hm run`, `hm window`, `hm acp`, a plain `qwen` in `hm enter` and a worker of `acpx`, also in an isolated project; turned off for an account |
-| `upgrade [VERSION [COMMIT]]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
+| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the newest 0.2 instead. `next`: with the 0.2 that comes next, built from its commit |
+| `move [WORD...]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times, loses its terminal once, and gets Ctrl-C at the worst moments. Databases and a volume go along with the commands that `docs/migrating.md` has. The private Docker is broken once, and its network is removed once. Another old project is watched all the time, as in `side`. The words are the same; `current` also adds MySQL and MariaDB. From 0.2.3 on, a login made with `gt` itself comes along, and from 0.2.5 on, conversations with workers of `acpx` |
 
 **Antigravity is not pinned**, so a direction with it that fails is only a warning. Read the log of the
 `agents` jobs for `::warning::` before a release.
@@ -69,7 +70,7 @@ Every check is recorded, none stops the others, and one failure fails the run. W
 
 `packaging/install-test.sh` runs as root in a clean container with the repo at `/repo`. It has no
 Docker daemon, so it covers the installer, the package, what `hm setup` installs, the `docker`
-group in an old session, and `hm update` with made-up releases. Both scripts give the package a
+group in an old session, `hm update` with made-up releases, and that 0.2 is refused while `hm-docker` is on. Both scripts give the package a
 high version number where they need one, so they also work before the number is raised.
 
 **Break-out tests**, `packaging/break-out.sh`, are an optional extra that no release waits for. They act
@@ -91,9 +92,10 @@ The token is read-only except in `release`.
 | `acpx` | `acpx-test.sh`: names, settings, a repository's `.acpxrc.json`, keys, sandboxes and restarts, with the real acpx and a made-up agent |
 | `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
 | `bases` | Every base image, two per job |
-| `upgrade` | From 0.1.0, 0.2.1, the newest 0.2, and 0.2.5 from its commit until that is released, each with the steps that a user of it takes |
-| `install` | `install-test.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13 |
-| `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
+| `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04, each also with `current` and with `boot`, and with `ufw` on 24.04 |
+| `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, and with `current` on 24.04, from the newest and the next 0.2, and on 26.04 |
+| `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04 |
+| `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.
 
@@ -102,8 +104,7 @@ the tagged commit, so on an older commit, or a branch that was not updated since
 still starts the old `release` job. That one waits for fewer tests and publishes before
 the files are there. To close this for a branch, merge `main` into it.
 
-`upgrade` in `it.sh` knows only versions before 0.3. After 0.3.0 is released, add a way that starts
-from it: nothing has to be moved then, so the same containers must still be running.
+After 0.3.0 is released, add a section that upgrades from it: the same containers must still be running.
 
 ## Release
 
@@ -130,6 +131,19 @@ options, saved settings, stored logins, or existing projects that users would ha
 publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
 a tag always means that the tests passed, and "latest", which `install.sh` and
 `hm update` read, always has its files.
+
+### Trial versions
+
+A trial version comes from the branch `trial`, while `main` and normal updates stay where they are. Run the same
+`packaging/release.sh` there. CI publishes it as a pre-release: "latest" does not change, so `hm update` and
+`install.sh` do not offer it. People get it with its number, as in `docs/migrating.md`. The next one gets a new number.
+
+- `main` can release lower numbers after it, for example 0.2.6 after the trial 0.3.0, but only with a `publish.sh` that leaves
+  trials out when it looks for the newest number. **So bring this `publish.sh` to `main` before the first trial.** The older one
+  says that 0.2.6 is older than what is released, and publishes nothing.
+- When the trial is good, merge `trial` into `main` and release a new number there. A trial does not turn into a normal release.
+
+### When something fails
 
 **If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 
@@ -174,10 +188,13 @@ and keep the added calls few.
 
 ## Gotchas
 
-- **systemd refuses to start Docker** after three starts within a minute. Run
-  `systemctl reset-failed docker.service` before every restart, in code and in tests.
-- **Remapping hides everything.** After `hm setup` or the move from 0.2, `docker ps -a` and `docker volume ls` show only
-  what was made since. The old data is in `/var/lib/docker` itself, the new in a subfolder there.
+- **systemd refuses to start `hm-docker`** after three starts within a minute. Run
+  `systemctl reset-failed hm-docker` before every restart, in code and in tests.
+- **There are two Dockers.** `docker ps` shows the machine's, with the old projects. `hm`'s own is
+  `docker -H unix:///run/hm-docker.sock ps`. `it.sh` sets `DOCKER_HOST` for its own commands; `hm` ignores that variable.
+- **The package needs the tag in `v02` of `build-deb.sh`.** In a shallow clone, run `git fetch --tags` before `build-deb.sh`.
+- **`iptables -F`, or `ufw` and `netfilter-persistent` when they load rules,** can remove the lines that lead to `HM-FORWARD`. New
+  projects then have no internet. `hm setup --check` sees it, and `systemctl restart hm-docker` repairs it.
 - **A server in the tests** that keeps its files in a host folder needs `--userns=host` to find them
   under the same user after the remap. Never use that for a project. Only the container that fills
   `hm-tools` has it too, so that no project owns those files.
@@ -190,7 +207,7 @@ and keep the added calls few.
   image comes from there too.
 - **`gt`** needs Gitea 28 or newer.
 - **`postinst` cannot install Docker**: apt is locked while it runs.
-- **Every `hm` command imports `cli.py`, `docker.py`, `ui.py` and `migrations.py`.** Import slow modules
+- **Almost every `hm` command imports `cli.py`, `docker.py`, `ui.py`, `config.py` and `old.py`.** Import slow modules
   of Python, such as `tarfile`, only in the function that needs them. The package compiles `hmlib/` when it is
   installed, as you cannot write there and Python would do it again at every start.
 - **`x | head -1` and `x | grep -q` under `pipefail`** can fail with exit code 141, because the
@@ -200,12 +217,12 @@ and keep the added calls few.
   files, so "latest" would point to a release that `install.sh` and `hm update` cannot
   download. A tag without a release makes `release` stop, unless it is at the commit
   that was tested. To repair either, delete the release and the tag, then run all jobs
-  of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it. The
-  `upgrade` test builds it from its tag.
+  of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it.
 - **Release tags are made by GitHub**, so they are not in your clone until you run
   `git fetch --tags`. `release.sh` does that itself.
-- **A new 0.2 release** is the version to go back to from then on. Name it in `STEPS` in
-  `hmlib/migrations.py` and in `docs/migrating.md`.
+- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else in the code. All tests read it there.
+  Raise the number in `docs/migrating.md` and under `### Upgrade notes` too. When 0.2.5 is out, `next` in
+  `side-by-side.sh` can name the one after it; until then it does the same as `newest`.
 - **Testing `gh` on your own machine:** `gh` finds your real login through
   `XDG_CONFIG_HOME` and the desktop keyring even if you change `HOME`, and its credential
   helper prints that token. Unset the first and `DBUS_SESSION_BUS_ADDRESS`.

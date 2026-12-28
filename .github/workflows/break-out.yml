@@ -15,11 +15,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
+        docker: ["", current]   # "current" is the version that side-by-side.sh names, otherwise the one of the test machine
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }   # the tags: the package contains the scripts of hm 0.2
+      - if: matrix.docker == 'current'
+        run: |
+          version="$(sed -n 's/^docker_version=\([0-9.]*\).*/\1/p' packaging/side-by-side.sh)"
+          curl -fsSL https://get.docker.com | sudo VERSION="$version" sh >/dev/null
+          sleep 3; docker version -f '{{.Server.Version}}' | grep -x "$version"
       - run: shellcheck -s bash -S error packaging/break-out.sh packaging/it.sh
       - run: packaging/build-deb.sh
       - run: packaging/break-out.sh

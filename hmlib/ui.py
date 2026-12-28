@@ -91,8 +91,14 @@ def _write(text, stream):
     """The only place that writes. A line that is still moving goes away first."""
     with _lock:
         if _moving:
-            sys.stderr.write("\r\x1b[K")
+            _erase()
         print(text, file=stream, flush=True)
+
+
+def _erase():
+    with contextlib.suppress(OSError):
+        sys.stderr.write("\r\x1b[K")
+        sys.stderr.flush()
 
 
 def out(text=""):
@@ -101,8 +107,11 @@ def out(text=""):
 
 
 def _message(text, name=""):
+    """Never fails: the terminal can be gone, and what hm is doing then has to go on. Going back to an old project
+    after a lost connection depends on it."""
     mark = sign(name, sys.stderr) if name else ""
-    _write(_fold(text, sys.stderr, f"{mark} " if mark else "", "  " if fancy(sys.stderr) else ""), sys.stderr)
+    with contextlib.suppress(OSError):
+        _write(_fold(text, sys.stderr, f"{mark} " if mark else "", "  " if fancy(sys.stderr) else ""), sys.stderr)
 
 
 def say(text):
@@ -225,13 +234,14 @@ def guide(text):
 
 _lock = threading.RLock()
 _moving = False
+calm = False   # True: nothing moves. setup.finishing() sets it, as its own messages come at any moment
 
 
 @contextlib.contextmanager
 def busy(text):
     """Says what takes long. On a terminal with a moving sign and the time, which go away at the end."""
     global _moving
-    if not fancy(sys.stderr) or _moving:
+    if not fancy(sys.stderr) or _moving or calm:
         step(text)
         yield
         return
@@ -244,7 +254,7 @@ def busy(text):
             seconds = int(time.monotonic() - start)
             clock = f"  {seconds // 60}:{seconds % 60:02}" if seconds >= 3 else ""
             shown = text[:max(10, width(stream) - 4 - len(clock))]
-            with _lock:
+            with _lock, contextlib.suppress(OSError):
                 if not stop.is_set():
                     stream.write(f"\r\x1b[K{paint(frames[n % len(frames)], 'blue', stream)} {shown}{paint(clock, 'dim', stream)}")
                     stream.flush()
@@ -258,8 +268,7 @@ def busy(text):
     finally:
         with _lock:
             stop.set()
-            stream.write("\r\x1b[K")
-            stream.flush()
+            _erase()
             _moving = False
         thread.join()
 

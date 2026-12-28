@@ -72,7 +72,7 @@ class Words(unittest.TestCase):
                 ("hm init ", ":dirs"), ("hm init --image p", "python"), ("hm init --name ", ""), ("hm init --is", "--isolated"), ("hm init --isolated ", ""), ("hm build sho", "shop"),
                 ("hm account ", "ls set unset rm export import"), ("hm account set claude@", "claude@work"), ("hm account set claude@work ANTHROPIC_M", "ANTHROPIC_MODEL"), ("hm account export ", ":files"),
                 ("hm account ls --project ", "odd-lib"), ("hm account rm -p odd-lib qw", "qwen qwen@router"), ("hm account rm --y", "--yes"),
-                ("hm setup ", "--check --undo --yes"), ("hm update t", "tools"), ("hm update tools g", "gh gt"), ("hm update --d", "--dry-run"),
+                ("hm setup ", "--check --undo --yes"), ("hm update t", "tools"), ("hm update tools g", "gh gt"), ("hm update --undo ", ""), ("hm update --ch", "--check"),
                 ("hm up sho", "shop :dirs"), ("hm up ", "odd-lib shelf shop :dirs"), ("hm up shop ", "--no-docker"), ("hm up shop --", "--no-docker --help"), ("hm up --no-docker ", "odd-lib shelf shop :dirs"), ("hm auth shop git", "github gitea"), ("hm accounts sho", "shop")):
             with self.subTest(line):
                 self.assertEqual(self.tab(line), wanted.split())
@@ -83,6 +83,23 @@ class Words(unittest.TestCase):
         self.assertEqual(self.tab("hm set p"), ["port+=", "port-="])
         self.assertEqual(self.tab("hm git g"), ["github", "gitea"])
         self.assertEqual(self.tab("hm stop s"), ["shelf", "shop"])
+
+    def test_projects_of_0_2(self):
+        """Without asking Docker: the names come from their settings files."""
+        for name in ("late", "shop", "tools", "Odd"):   # shop has moved, so its old file is not used any more
+            config.write_private(config.paths().config_dir / f"{name}.env", f"PROJECT_DIR={self.home}/ws/{name}\n")
+        shop = config.load("shop")
+        shop.extra["from"] = "0.2"
+        config.save(shop)
+        for line, wanted in (("hm run la", "late"), ("hm run late c", "claude"), ("hm run late claude ", ""), ("hm enter ", "odd-lib shelf shop late tools"), ("hm ls l", "late"), ("hm window la", "late"),
+                             ("hm acp late ", "claude qwen agy"), ("hm git late g", "github gitea"), ("hm up l", "late :dirs"), ("hm down l", "late"), ("hm config l", "late"), ("hm auth l", "late"),
+                             ("hm set l", ""), ("hm stop l", ""), ("hm rm l", ""), ("hm update l", "late"), ("hm update s", ""), ("hm update t", "tools"), ("hm update --undo ", "shop")):
+            with self.subTest(line):
+                self.assertEqual(self.tab(line), wanted.split())
+        (self.home / "ws/late").mkdir()
+        os.chdir(self.home / "ws/late")
+        self.assertEqual(self.tab("hm run c"), ["claude"])
+        self.assertEqual(self.tab("hm git g"), ["github", "gitea"])
 
     def test_broken_files_say_nothing(self):
         folder = config.paths().config_dir / "projects"

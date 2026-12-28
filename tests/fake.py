@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import hmlib
-from hmlib import docker
+from hmlib import disk, docker
 
 
 class Replaced(BaseException):
@@ -25,14 +25,17 @@ class Replaced(BaseException):
 
 
 class FakeDocker:
-    """Remembers containers, volumes and networks well enough for hm. Everything else succeeds silently."""
+    """Remembers containers, volumes and networks well enough for hm. Everything else succeeds silently.
+    self.old is another one: the machine's own Docker, that hm only looks into."""
 
     def __init__(self):
-        self.calls = []        # arguments of every call, without "docker"
+        self.old = None
+        self.calls = []        # arguments of every call, without "docker" and -H
         self.inputs = []       # what each call got on stdin (bytes or None), same order
         self.containers = {}   # name -> {"State": "running"|"exited"|"created", "Status": "Up 3 hours", "Labels": {}, "Args": [...]}
         self.volumes = {}      # name -> labels
         self.networks = {}     # name -> labels
+        self.images = {}       # name -> labels
         self.rules = []
         self.info = {"SecurityOptions": ["name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns", "name=userns"],
                      "MemTotal": 16 << 30, "LiveRestoreEnabled": True, "ServerVersion": "29.4.2", "Driver": "overlay2"}
@@ -48,8 +51,10 @@ class FakeDocker:
     # --- the two things hmlib.docker uses
 
     def runner(self, argv, input=None, stdin=None, stdout=None, stderr=None, **_):
+        if self.old and tuple(argv[:3]) != docker.HM:
+            return self.old.runner(argv, input, stdin, stdout, stderr)
         assert argv[0] == "docker", argv
-        args = [str(a) for a in argv[1:]]
+        args = [str(a) for a in argv[3 if tuple(argv[:3]) == docker.HM else 1:]]
         if input is None and hasattr(stdin, "read"):
             input = stdin.read()
         self.calls.append(args)
@@ -65,15 +70,15 @@ class FakeDocker:
         return subprocess.CompletedProcess(argv, code, _bytes(out), _bytes(err))
 
     def execvp(self, file, argv):
-        assert file == "docker" and argv[0] == "docker", argv
-        self.calls.append(list(argv[1:]))
+        assert file == "docker" and tuple(argv[:3]) == docker.HM, argv
+        self.calls.append(list(argv[3:]))
         self.inputs.append(None)
-        raise Replaced(list(argv[1:]))
+        raise Replaced(list(argv[3:]))
 
     # --- a very small Docker
 
     def _answer(self, args):
-        ok, kinds = ("", "", 0), {"container": self.containers, "volume": self.volumes, "network": self.networks}
+        ok, kinds = ("", "", 0), {"container": self.containers, "volume": self.volumes, "network": self.networks, "image": self.images}
         verb, rest = args[0], args[1:]
         if verb in kinds and rest:
             things, sub, name = kinds[verb], rest[0], rest[-1]
@@ -91,6 +96,8 @@ class FakeDocker:
                     if things.pop(n, None) is None:
                         return "", f"No such {verb}: {n}", 1
                 return ok
+        if verb == "pull":
+            self.images[rest[-1]] = {}
         if verb == "info":
             return json.dumps(self.info), "", 0
         if verb == "stats":
@@ -163,6 +170,7 @@ class HmTest(unittest.TestCase):
         self.home = Path(os.path.realpath(temp.name)) / "home"
         self.home.mkdir()
         self.docker = FakeDocker()
+        self.old_docker = self.docker.old = FakeDocker()
         self.out, self.err = io.StringIO(), io.StringIO()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "HM_", "DOCKER_"))}
         env.update(HOME=str(self.home), HM_REGROUPED="1")   # so that no test ever restarts itself with sg or sudo
@@ -170,6 +178,7 @@ class HmTest(unittest.TestCase):
                       mock.patch.object(sys, "stdin", io.StringIO()),
                       mock.patch.object(sys, "stdout", self.out),
                       mock.patch.object(sys, "stderr", self.err),
+                      mock.patch.object(disk, "free", lambda *_: 100 << 30),
                       mock.patch.object(docker, "runner", self.docker.runner),
                       mock.patch.object(docker, "execvp", self.docker.execvp)):
             patch.start()

@@ -9,25 +9,24 @@ import stat
 from pathlib import Path
 from unittest import mock
 
-from hmlib import cli, config, initcmd, migrations, project, window
+from hmlib import cli, config, initcmd, project, window
 
-from tests import test_setup
 from tests.fake import HmTest, Replaced
 
 GUEST = Path(__file__).resolve().parent.parent / "guest"
 TOKEN = "tok-123_secret"
 
 
-class Story:
-    """What both classes use."""
-
-    def prepare(self):
+class Flow(HmTest):
+    def setUp(self):
+        super().setUp()
         for patch in (mock.patch.object(project, "APPARMOR_PROFILE", "/"), mock.patch.object(cli.docker, "join_group"),
                       mock.patch.object(os, "getuid", return_value=1000), mock.patch.object(project.socket, "socket", mock.MagicMock())):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.home)
+        self.dir = self.home / "ws/app"
 
     def hm(self, *argv, code=0):
         """Runs hm and returns (stdout, stderr)."""
@@ -47,13 +46,6 @@ class Story:
     def inside(self, call):
         """The command in the project, without the options of docker exec."""
         return call[next(i for i, a in enumerate(call) if a in self.docker.containers) + 1:]
-
-
-class Flow(Story, HmTest):
-    def setUp(self):
-        super().setUp()
-        self.prepare()
-        self.dir = self.home / "ws/app"
 
     def init(self, *more):
         os.environ["HM_GIT_TOKEN"] = TOKEN
@@ -181,51 +173,3 @@ class Flow(Story, HmTest):
             self.assertNotIn(bad, create)
         self.assertRegex(self.hm("ls", "--isolated")[0], "lib +running")
         self.assertIn("ITS CODE", self.hm("rm", "lib", code=1)[1])
-
-
-class Moved(Story, test_setup.FromOldToNew):
-    """From 0.2.4 to this version, and back."""
-
-    test_there_and_back_and_there = test_docker_does_not_start_with_the_new_settings = test_a_copy_fails = None   # these are in test_setup
-
-    def setUp(self):
-        super().setUp()
-        self.prepare()
-
-    def test_update_use_undo(self):
-        for command in (["ls"], ["run", "app", "claude"], ["init", "--yes"]):
-            self.assertIn("hm update", self.hm(*command, code=1)[1])
-        self.assertIn("nothing was changed", self.hm("update", "--finish", "0.2.4", code=1)[1])
-        self.assertTrue((self.conf / "app.env").exists())
-        self.hm("update", "--finish", "0.2.4", "--yes")
-        self.assertEqual((migrations.layout(), migrations.pending()), (3, []))
-
-        out, _ = self.hm("ls")
-        for name in ("app", "web", "plain"):
-            self.assertRegex(out, rf"{name} +stopped")
-        self.assertIn("project app: its next start takes", self.hm("setup", "--check", code=self.check_code())[0])
-        self.assertEqual(self.inside(self.becomes("run", "app", "claude@work")), ["/opt/hm/launch", "claude@work"])
-        self.assertNotIn("is gone", self.said)
-        self.assertFalse((self.data / "moving/app.tar").exists())
-        self.assertIn(["timeout", "30", "/opt/hm/git-login", "sync"], [self.inside(c) for c in self.docker.find("exec")])
-        create = self.docker.find("create", "--name", "hm-app")[0]
-        self.assertIn(f"{self.data}/accounts:/home/dev/.accounts", create)
-        self.assertTrue((self.data / "accounts/claude/work/.credentials.json").exists())
-        # The commands of 0.2 still work.
-        self.hm("up", "app")
-        self.hm("down", "app", "--yes")
-        self.assertEqual(self.docker.containers["hm-app"]["State"], "exited")
-
-        self.assertIn("nothing was changed", self.hm("update", "--undo", code=1)[1])
-        self.hm("update", "--undo", "--yes")
-        self.assertEqual(migrations.layout(), 2)
-        self.assertTrue((self.conf / "app.env").exists())
-        self.assertIn("hm-accounts", self.docker.volumes)
-        self.assertIn("hm update", self.hm("ls", code=1)[1])
-        self.hm("update", "--finish", "0.2.4", "--yes")
-        self.assertIn("hm-app", self.docker.containers)
-        self.assertRegex(self.hm("ls")[0], "app +stopped")
-
-    def check_code(self):
-        """The machine that runs the tests may not have /dev/net/tun."""
-        return 0 if all(os.path.exists(d) for d in ("/dev/net/tun", "/dev/fuse")) else 1

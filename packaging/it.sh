@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Tests the packaged hm on real Docker. Use a throwaway machine: it changes Docker's
-# settings, and makes and removes projects. Build the package first.
+# Tests the packaged hm on real Docker. Use a throwaway machine: it adds hm's Docker
+# service, and makes and removes projects. Build the package first.
 #   packaging/it.sh core|isolated|git|agents [isolated]|agents_restart|qwen
-#   packaging/it.sh window [BASE] | bases BASE... | upgrade [VERSION [COMMIT]]
+#   packaging/it.sh window [BASE] | bases BASE... | side [WORD...] | move [WORD...]
 # Every check is recorded and none stops the others. One failure fails the run.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 repo="$PWD" section="${1:-}"; shift || true
-[ -n "${CI:-}${HM_THROWAWAY:-}" ] || { echo "This changes Docker's settings and removes projects. On a machine you can throw away: HM_THROWAWAY=1 $0 $section" >&2; exit 1; }
+[ -n "${CI:-}${HM_THROWAWAY:-}" ] || { echo "This sets hm up and removes projects. On a machine you can throw away: HM_THROWAWAY=1 $0 $section" >&2; exit 1; }
 t="$(mktemp -d)"; chmod 755 "$t"
 results=() finished=
+export DOCKER_HOST=unix:///run/hm-docker.sock   # for the docker commands in here. hm itself does not need it
 init_msg='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 
 # --- recording
@@ -56,8 +57,8 @@ web() { curl -fsS --max-time 5 --retry 15 --retry-all-errors --retry-delay 1 "$@
 facts() { docker inspect -f "$2" "hm-$1"; }        # PROJECT FORMAT
 root_in() { docker exec -u 0 -w / "hm-$1" "${@:2}"; }   # what an agent with sudo can do
 docker_ready() { retry 90 hm run "$1" -- docker version; }
-restart_docker() {   # systemd refuses after three starts in a minute, unless its count is reset
-  sudo systemctl reset-failed docker.service 2>/dev/null; sudo systemctl restart docker; retry 60 docker version
+restart_docker() {   # hm's own. systemd refuses after three starts in a minute, unless its count is reset
+  sudo systemctl reset-failed hm-docker 2>/dev/null; sudo systemctl restart hm-docker; retry 60 docker version
 }
 again() { hm stop "$1" --yes && hm run "$1" -- true; }   # PROJECT
 mounts() { facts "$1" '{{range .Mounts}}{{println .Type .RW .Destination}}{{end}}' | grep . | sort; }
@@ -66,7 +67,7 @@ acp() {     # PROJECT TOOL: only JSON may come out
   if grep '"protocolVersion":1' <<<"$out" >/dev/null && ! grep -v '^{' <<<"$out"; then echo "answered"; return; fi
   echo "stdout: $out"; echo "stderr: $(tail -n 20 "$t/acp-$2.err")"; return 1
 }
-bridge_ip() { ip="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"; }
+bridge_ip() { ip="$(env -u DOCKER_HOST docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"; }
 install_hm() {
   check "install the package" sudo apt-get install -y -qq ./dist/harness-manager_*.deb
   check "hm setup" hm setup --yes
@@ -518,21 +519,14 @@ window() {   # [BASE]
   same "and not started by itself" "" root_in win sh -c 'grep -lz "^HM_WINDOW=" /proc/[0-9]*/environ 2>/dev/null; true'
 }
 
-old_package() {   # VERSION COMMIT: the released .deb, or one built from the commit when there is none (0.1.0 has no files)
-  local base="https://github.com/B00M3000/harness-manager/releases/download/v$1" d="$t/old"
-  mkdir -p "$d/latest"
-  if curl -fsSL --retry 5 -o "$d/latest/harness-manager.deb" "$base/harness-manager.deb" -o "$d/latest/SHA256SUMS" "$base/SHA256SUMS"; then echo "released package"
-  else mkdir "$d/src"; git archive "$2" | tar -x -C "$d/src" && echo "$1" > "$d/src/VERSION" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/latest/"; fi
-  (cd "$d/latest" && sha256sum --check SHA256SUMS)
-}
-
 # --- agents that work together. The model is made up, so none of this needs a login.
 
 agents_project() {   # NAME [INIT-OPTION...]
   check "hm init $1" hm init "${@:2}" --yes --name "$1" --git-name T --git-email t@example.com
   bring "$1"
 }
-bring() { local f; for f in packaging/acpx-model.py packaging/acpx-directions.sh tests/test_qwen_models.py; do docker cp -q "$f" "hm-$1:/tmp/"; done; }
+bring() { local f;   # into the project of whichever Docker DOCKER_HOST names
+  for f in packaging/acpx-model.py packaging/acpx-directions.sh tests/test_qwen_models.py; do docker cp -q "$f" "hm-$1:/tmp/"; done; }
 directions() {   # PROJECT MODE...: acpx-directions.sh in the project, with all that it says
   local out rc=0; out="$(hm run "$1" -- /tmp/acpx-directions.sh "${@:2}" 2>&1 </dev/null)" || rc=$?
   echo "$out"; return $rc
@@ -614,134 +608,9 @@ qwen() {   # new models of the account's own servers reach Qwen Code, however it
   done
 }
 
-upgrade() {   # [VERSION [COMMIT]]: from a release of 0.1 or 0.2, with projects and logins in it. COMMIT: before it is released
-  local old="${1:-0.2.1}" url tok ip tool A="$HOME/.local/share/harness-manager/accounts"
-  check "get v$old" old_package "$old" "${2:-v$old}"
-  check "install v$old" sudo apt-get install -y -qq "$t/old/latest/harness-manager.deb"
-  same "it is v$old" "$old" hm version
-  check "its hm setup" hm setup
-
-  echo "== projects and logins made with v$old"
-  # The server keeps its data in a folder, to start it again after Docker has changed.
-  bridge_ip; mkdir "$t/gitea"; server gitea gitea/gitea:latest gitea 3101 -v "$t/gitea:/data"
-  check "a project" env HM_GIT_TOKEN="$tok" hm init "$HOME/it/app" --yes --name app --packages file --memory 1g --ports 3456 \
-    --git-host gitea --git-url "$url" --repo "$url/tester/demo.git" --git-name T --git-email t@example.com
-  check "a second one, without Docker" hm init "$HOME/it/plain" --yes --name plain --no-docker --git-name P --git-email p@example.com
-  local own=''; if dpkg --compare-versions "$old" ge 0.2.3; then own=1   # from then on, a login made with gt itself works for git
-    check "a login made with gt itself" bash -c "echo '$tok' | docker exec -i hm-plain gt auth login --host '$url' --with-token"
-    check "git uses it" docker exec -e GIT_TERMINAL_PROMPT=0 hm-plain git ls-remote -q "$ssh/tester/demo.git"; fi
-  check "stand-in logins" docker exec hm-app bash -ec '
-    cd ~/.accounts
-    for a in claude/default claude/work qwen/default agy/home; do mkdir -p $a; chmod 700 $a; echo "stand-in for $a" > $a/login; chmod 600 $a/login; done
-    mkdir -p claude/work/projects/x; echo history > claude/work/projects/x/s.jsonl; ln -s login claude/work/link'
-  echo work > "$HOME/it/app/uncommitted.txt"
-  sums() { find . -type f -exec sha256sum {} + | LC_ALL=C sort -k 2; }
-  docker exec -w /home/dev/.accounts hm-app bash -c "$(declare -f sums); sums" > "$t/accounts.before"
-  docker exec -w /home/dev/.config hm-app bash -c "$(declare -f sums); sums" > "$t/config.before"
-  check "the lists for comparing are complete" bash -c "grep claude/work/login '$t/accounts.before' && grep git/credentials '$t/config.before'"
-  docker rm -f srv-gitea >/dev/null
-  local talk=''; if dpkg --compare-versions "$old" ge 0.2.5; then talk=1   # after the lists, as this changes files of the accounts
-    bring app; check "conversations with workers of acpx" docker exec -w "$HOME/it/app" hm-app /tmp/acpx-directions.sh busy
-    docker exec hm-app pkill -f acpx; fi
-  start_tool() {   # keeps running until its stdin is closed
-    rm -f "$t/in"; mkfifo "$t/in"; docker exec -i hm-app harness --acp claude@work < "$t/in" > "$t/acp" 2>&1 & tool=$!
-    exec 9> "$t/in"; echo "$init_msg" >&9; retry 60 grep protocolVersion "$t/acp"
-  }
-  start_tool; check "a tool is running" grep protocolVersion "$t/acp"
-
-  echo "== install the new version"
-  # Built with a high number, so this also works before the number is raised.
-  cp -r "$repo" "$t/new"; echo 99.0.0 > "$t/new/VERSION"
-  check "build the package" "$t/new/packaging/build-deb.sh"
-  sed 's/^## Unreleased$/## 99.0.0 - 2030-01-01/' "$repo/CHANGELOG.md" > "$t/new/dist/latest/CHANGELOG.md"
-  export HM_DOWNLOAD_URL="file://$t/new/dist/latest" HM_LATEST=99.0.0
-  if [ -f /usr/share/harness-manager/update.sh ]; then
-    refuses "hm update stops while a tool runs" "running" hm update --yes
-    same "and installs nothing" "$old" hm version
-    exec 9>&-; wait "$tool" 2>/dev/null
-    hm update --yes </dev/null 2>&1 | tail -n 40   # installs; then the new version has questions, and no terminal
-    same "hm update installs the new version" 99.0.0 hm version
-    start_tool
-  else
-    install_new() { bash "$repo/install.sh" > "$t/log" 2>&1; cat "$t/log"; grep 'hm update' "$t/log"; }
-    check "install.sh installs it and says to run hm update" install_new
-  fi
-  same "containers were left alone" "true true" bash -c "echo \$(docker inspect -f '{{.State.Running}}' hm-app hm-plain)"
-  refuses "other commands say to run hm update" "hm update" hm run app claude --version
-
-  echo "== the move"
-  check "hm update --dry-run shows what happens" bash -c "hm update --dry-run | tee /dev/stderr | grep app"
-  refuses "hm update asks first" "nothing was changed" hm update --stop-running
-  refuses "hm update --yes does not cut off a running tool" "running" hm update --yes
-  check "its container still runs" bash -c "docker inspect -f '{{.State.Running}}' hm-app | grep true"
-  same "and Docker is as before" 0 bash -c "docker info -f '{{.SecurityOptions}}' | grep -c name=userns; true"
-  check "hm update --yes --stop-running" hm update --yes --stop-running
-  exec 9>&-; wait "$tool" 2>/dev/null
-  check "Docker runs containers in a user namespace" bash -c "docker info -f '{{.SecurityOptions}}' | grep name=userns"
-  new_sums() { (cd "$1" && sums); }
-  new_sums "$A" > "$t/accounts.after"   # with more files than before: the tool that ran made some
-  same "every login and its history came along" "" bash -c "grep -vxFf '$t/accounts.after' '$t/accounts.before' | sed 's/^/missing or changed: /'"
-  same "logins are private" "600 700" bash -c "echo \$(stat -c %a '$A/claude/work/login' '$A/claude/work')"
-  same "links came along" login readlink "$A/claude/work/link"
-  check "hm update again changes nothing" hm update --yes
-  check "hm setup changes nothing" hm setup --yes
-  # --userns=host: only so that this test server finds its files under the same user as before.
-  docker run -d --name srv-gitea --userns=host -p 3101:3000 -v "$t/gitea:/data" gitea/gitea:latest >/dev/null
-  retry 120 curl -fs "$url/api/v1/version" || { echo "The Git server of this test did not start again:"; docker logs --tail 50 srv-gitea; }
-  moved_projects
-
-  echo "== back to 0.2, and forward again"
-  docker rm -f srv-gitea >/dev/null
-  refuses "hm update --undo asks" "nothing was changed" hm update --undo
-  # What the owner changed since then stays.
-  sudo python3 -c 'import json; p="/etc/docker/daemon.json"; d=json.load(open(p)); d["max-concurrent-downloads"]=5; json.dump(d, open(p, "w"))'
-  check "hm update --undo" hm update --undo --yes --stop-running
-  same "your own Docker setting stayed" 5 sudo python3 -c 'import json; d=json.load(open("/etc/docker/daemon.json")); assert "userns-remap" not in d; print(d["max-concurrent-downloads"])'
-  check "the old volumes and containers are back" bash -c "docker volume inspect hm-accounts hm-app_git-auth && docker inspect hm-app-docker"
-  check "the old settings are back" test -f "$HOME/.config/harness-manager/app.env"
-  refuses "other commands say to run hm update again" "hm update" hm run app claude --version
-  in_volume() { docker run --rm -v "$1:/v" busybox sh -c "$2"; }
-  check "a newer login in 0.2" in_volume hm-accounts 'echo newer > /v/claude/work/login'
-  check "a newer commit name in 0.2" in_volume hm-app_git-auth 'printf "[user]\n\tname = Later\n" >> /v/git/config'
-  sed -i 's/^HM_PORTS=.*/HM_PORTS=3456 3457/' "$HOME/.config/harness-manager/app.env"
-  check "hm update after an undo" hm update --yes --stop-running
-  same "the newer login came along" newer cat "$A/claude/work/login"
-  sed -i '/claude.work.login$/d' "$t/accounts.before"
-  check "the project starts again" hm up app
-  same "the newer commit name came along" Later hm enter app -- git config --global user.name
-  same "the newer port came along" "127.0.0.1:3457 -> 3457" bash -c "hm ls app | grep -o '127.0.0.1:3457 -> 3457'"
-  same "work in the project folder is still there" work hm enter app -- cat uncommitted.txt
-  same "every login is still there" "" bash -c "cd '$A' && sha256sum --quiet --check '$t/accounts.before'"
-  check "Git logins are still there" hm enter app -- test -s /home/dev/.config/git/credentials
-  [ -z "$talk" ] || { bring app; told "the conversations with workers go on" app again moved; }
-}
-
-moved_projects() {
-  echo "== the moved projects"
-  check "hm ls" bash -c "hm ls | grep app && hm ls | grep plain"
-  check "hm up, the old way to start" hm up app
-  check "Docker inside is ready" docker_ready app
-  same "work in the project folder" work hm enter app -- cat uncommitted.txt
-  same "commit identity" t@example.com hm enter app -- git config --global user.email
-  same "commit identity of the second project" p@example.com hm enter plain -- git config --global user.email
-  root_in app bash -c "cd /home/dev/.config; $(declare -f sums); sums" > "$t/config.after"
-  same "Git logins came along unchanged" "" bash -c "grep -vE ' ./git/config\$' '$t/config.before' | grep -vxFf '$t/config.after' | sed 's/^/missing or changed: /'"
-  check "the Git login works" hm enter app -- git ls-remote -q
-  [ -z "$own" ] || check "so does the one made with gt itself, for SSH addresses" hm enter plain -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "$ssh/tester/demo.git"
-  check "saved package" hm enter app -- sh -c 'command -v file'
-  same "both memory caps add up" 2147483648 facts app '{{.HostConfig.Memory}}'
-  echo hi > "$HOME/it/app/index.html"; docker exec -d -u dev -w "$HOME/it/app" hm-app python3 -m http.server 3456 --bind 127.0.0.1
-  same "saved port" hi web 127.0.0.1:3456/index.html
-  same "no Docker where there was none" "" docker volume ls -q --filter name=hm-plain-docker
-  check "hm run with a moved account" hm run app claude@work --version
-  check "ACP with a moved account" acp app claude@work
-  check "hm accounts, the old way to list" bash -c "hm accounts plain | grep claude@work"
-  check "hm config, the old way to show settings" hm config app
-  check "hm down, the old way to stop" hm down app --yes
-}
-
 case "$section" in
-  core|isolated|window|agents|agents_restart|qwen|upgrade|bases) "$section" "$@" ;;
+  core|isolated|window|agents|agents_restart|qwen|bases) "$section" "$@" ;;
+  side|move) . packaging/side-by-side.sh; . packaging/move.sh; "$section" "$@" ;;
   git) git_logins ;;
   *) trap - EXIT; sed -n '4,5s/^# *//p' "$0" >&2; exit 1 ;;
 esac

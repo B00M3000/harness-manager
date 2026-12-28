@@ -1,82 +1,351 @@
-"""The commands of hm 0.2. They keep working until at least 1.0.
-On a terminal they name the new command. The help does not show them."""
-import json
-import os
+"""Projects of hm 0.2. They go on in the machine's own Docker, and hm hands every command for them to the
+unchanged scripts of 0.2, in the folder v02 of the package. So one hm works for both kinds, with the same
+commands: what 0.2 calls differently is translated here. The old commands for new projects are in oldcommands.py.
 
-from . import config, project, ui
+This is asked before anything else, and it never needs hm's own Docker: old projects have to work before
+hm setup, and while the new service is down. Nothing in here changes an old project. move.py does, for one
+project at a time and only after you said yes."""
+import os
+import re
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+from . import config, docker, ui
 from .errors import HmError
 
+V02 = Path(__file__).resolve().parent.parent / "v02" / "hm"
+execv = os.execv
+PASSED_ON = ("up", "down", "build", "run", "acp", "auth", "enter", "shell", "accounts", "config")   # 0.2 has these
+TRANSLATED = ("window", "git", "stop", "rm", "set")   # and not these. For some of them it has another name
+GIT = ("github", "gitea", "forgejo")
+KEYS = ("PROJECT_DIR", "HM_BASE_IMAGE", "HM_PACKAGES", "HM_MEM", "DOCKER_MEM", "HM_DOCKER", "HM_PORTS")
 
-def up(argv):
-    ap = ui.Parser(prog="hm up", usage="hm up PROJECT|FOLDER [--no-docker]", description="From hm 0.2: starts a project, or makes one from a folder.")
-    ap.add_argument("project")
-    ap.add_argument("--no-docker", action="store_true")
-    a = ap.parse_args(argv)
-    if config.is_project(a.project):
-        ui.renamed("hm up PROJECT", "hm window PROJECT, hm run or hm enter. All of them start the project")
-        p = config.load(a.project)
-    elif os.path.isdir(a.project):
-        ui.renamed("hm up FOLDER", "hm init FOLDER")
-        folder = config.check_folder(a.project)
-        p = next((q for q in config.all_projects() if q.dir == folder), None)
-        if p is None:
-            config.check_apart(folder)
-            name = config.check_new_name(config.slug(folder))
-            if config.exists(name):
-                raise HmError(f"There is already a project called {name}. Use: hm init {folder} --name OTHER-NAME")
-            p = config.Project(name, folder, config.PRESETS["node"], docker=not a.no_docker)
-            config.save(p)
-            project.create(p)
+
+# --- what there is
+
+def env_file(name):
+    return config.paths().config_dir / f"{name}.env"
+
+
+def read_env(file):
+    """KEY=value lines, as data. Like 0.2, the last line for a key wins and unknown keys are ignored."""
+    values = {}
+    for line in file.read_text(encoding="utf-8", errors="surrogateescape").split("\n"):
+        key, _, value = line.partition("=")
+        if key in KEYS:
+            values[key] = value
+    return values
+
+
+def is_name(text):
+    """0.2 allowed more names than 0.3 does, such as tools, or longer ones."""
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", text))
+
+
+def is_new(name):
+    try:
+        return config.exists(name)
+    except HmError:   # a name that 0.3 does not allow
+        return False
+
+
+def saved():
+    """{name: settings} of the old projects with a settings file. One that was moved is a new project."""
+    found = {}
+    for file in config.old_settings():
+        name = file.name.removesuffix(".env")
+        if is_name(name) and not is_new(name):
+            try:
+                found[name] = read_env(file)
+            except OSError:
+                found[name] = {}
+    return found
+
+
+def containers():
+    """{name: Found} of the projects that have a container from 0.2"""
+    return _look() or {}
+
+
+def _look():
+    """containers(), or None when the machine's Docker does not answer."""
+    try:
+        code, out = docker.old_try(["ps", "-a", "--filter", "name=^hm-", "--format", '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.project"}}\t{{.Status}}'])
+    except HmError:   # there is no Docker
+        return None
+    if code != 0:
+        return None
+    rows = [line.split("\t") for line in out.splitlines()]
+    states = {row[0]: (row[1], row[3]) for row in rows if len(row) == 4 and row[0] == row[2] and is_name(row[0][3:]) and not is_new(row[0][3:])}
+    private = {row[2]: (row[1], row[3]) for row in rows if len(row) == 4 and row[0] == f"{row[2]}-docker"}
+    if not states:
+        return {}
+    folders = dict(line.split("\t", 1) for line in docker.old_try(
+        ["inspect", "-f", '{{slice .Name 1}}\t{{.Config.WorkingDir}}', *states])[1].splitlines() if "\t" in line)
+    return {name[3:]: Found(folders.get(name, ""), *_since(*state), _docker_state(state[0], private.get(name))) for name, state in states.items()}
+
+
+class Found(NamedTuple):
+    folder: str
+    state: str           # running or stopped
+    since: str | None    # "3 hours", when it runs
+    docker: str | None   # how its private Docker does, None without one
+
+
+def _since(state, status):
+    """As hm ls of 0.2 says it"""
+    return ("running", status.partition(" (")[0].removeprefix("Up ").lower()) if state == "running" else ("stopped", None)
+
+
+def _docker_state(project, private):
+    if private is None:
+        return None
+    state, status = private
+    if (project, state) != ("running", "running"):
+        return "stopped"
+    return "ready" if "(healthy)" in status else "starting" if "starting" in status else "not answering"
+
+
+def sides(name):
+    """{container: {"running", "image", "folder"}} of this one project, also when it is a new one by now. None when
+    the machine's Docker does not answer."""
+    found, wanted = {}, (f"hm-{name}", f"hm-{name}-docker")
+    try:
+        code, out = docker.old_try(["ps", "-a", "--filter", f"name=^hm-{name}(-docker)?$", "--format", '{{.Names}}\t{{.Label "com.docker.compose.project"}}'])
+        if code != 0:
+            return None
+        for container, _, owner in (line.partition("\t") for line in out.splitlines()):
+            if container in wanted and owner == wanted[0]:
+                code, out = docker.old_try(["inspect", "-f", "{{.State.Running}}\t{{.Image}}\t{{.Config.WorkingDir}}", container])
+                if code != 0:
+                    return None
+                running, image, folder = out.rstrip("\n").split("\t", 2)
+                found[container] = {"running": running == "true", "image": image, "folder": folder}
+    except HmError:   # there is no Docker
+        return None
+    return found
+
+
+def running(name):
+    """True when a container of this old project runs. Without the machine's Docker none does."""
+    return any(c["running"] for c in (sides(name) or {}).values())
+
+
+def names():
+    return sorted({**saved(), **containers()})
+
+
+def is_old(name):
+    if not is_name(name) or is_new(name):
+        return False
+    return env_file(name).is_file() or name in containers()
+
+
+def folders():
+    """{name: folder} of every old project"""
+    found = {name: its.folder for name, its in containers().items()}
+    found |= {name: values["PROJECT_DIR"] for name, values in saved().items() if values.get("PROJECT_DIR")}
+    return {name: os.path.realpath(folder) for name, folder in found.items() if folder}
+
+
+def find_here():
+    """The old project that the current folder is in, unless a new one is nearer. None if there is none."""
+    try:
+        here = os.path.realpath(os.getcwd())
+    except FileNotFoundError:   # the folder was deleted
+        return None
+    new = config.find_here(here)
+    if new and new.dir == here:
+        return None   # without asking the machine's Docker
+    found = {name: folder for name, folder in folders().items() if config.inside(here, folder)}
+    name = max(found, key=lambda n: len(found[n]), default=None)
+    return None if name is None or (new and len(new.dir) >= len(found[name])) else name
+
+
+# --- passing commands on
+
+def _with_folder(word):
+    """For hm up DIR and hm build DIR: the old project in this folder."""
+    if not os.path.isdir(word):
+        return None
+    here = os.path.realpath(word)
+    if any(p.dir == here for p in config.all_projects()):
+        return None
+    return next((name for name, folder in folders().items() if folder == here), None)
+
+
+def _project(command, args):
+    """(old project, arguments without its name) when this command is about one, otherwise (None, args)."""
+    first = next((i for i, a in enumerate(args) if not a.startswith("-") and (command != "window" or i == 0 or args[i - 1] not in ("-n", "--name"))), None)
+    if "--" in args and first is not None and args.index("--") < first:
+        first = None   # hm run -- ls
+    word = args[first] if first is not None else None
+    tool = word is not None and command in ("run", "acp", "window") and config.is_tool(word)
+    if tool and args[first + 1:] and config.is_tool(args[first + 1]) and is_old(word):
+        tool = False   # a project that is called claude
+    if word is not None and not tool:
+        rest = args[:first] + args[first + 1:]
+        if is_old(word):
+            return word, rest
+        if command in ("up", "build"):
+            name = _with_folder(word)
+            return name, rest if name else args
+        # hm set memory=8g and hm git github have no name in them either.
+        if not (command == "set" and "=" in word or command == "git" and word in GIT):
+            return None, args
+    if command in ("up", "down", "accounts", "config", "build"):   # these need a name
+        return None, args
+    return find_here(), args
+
+
+def _in_0_2(command, args):
+    """(command, arguments) as 0.2 knows them, or None when it has nothing like that."""
+    if command in ("run", "acp") and args[:1] == ["--new"]:
+        args = args[1:]   # 0.2 always makes a new account
+    if command == "run" and args[:1] == ["--"]:
+        return "enter", args
+    if command == "git":
+        return ("auth", args) if args[:1] == ["github"] and len(args) == 1 or args[:1] in (["gitea"], ["forgejo"]) and len(args) == 2 else None
+    if command == "window":
+        tools = [a for i, a in enumerate(args) if not a.startswith("-") and args[i - 1:i] not in (["-n"], ["--name"])]
+        return ("run", tools) if tools else ("enter", [])
+    return (command, args) if command in PASSED_ON else None
+
+
+def _answer(command, name):
+    """For what 0.2 cannot do. None when the command is not one of those."""
+    file = env_file(name)
+    return {
+        "stop": f"To stop it: hm down {name}. That also removes programs that you installed by hand in it. Code, logins and databases stay.",
+        "rm": f"hm {_version()} deletes nothing of the old setup. To stop it: hm down {name}",
+        "set": f"To change its settings, edit {file}, then run: hm up {name}" if file.is_file() else
+               f"It has no settings file. hm init of 0.2 makes one: {V02} init FOLDER",
+        "git": f"To log it in to a Git server: hm git {name} github, or gitea URL, or forgejo URL. The rest you set with git itself, in: hm enter {name}",
+    }.get(command)
+
+
+def cut_off(name):
+    """This file is there while hm update moves the project, and stays when that is cut off."""
+    return config.paths().data_dir / "moving" / f"{name}.unfinished"
+
+
+def _version():
+    return (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
+
+
+def scripts():
+    """Which 0.2 the scripts are from. Nothing when this hm does not run from its package."""
+    try:
+        return (V02.parent / "VERSION").read_text().strip()
+    except OSError:
+        return ""
+
+
+def route(argv):
+    """Becomes hm 0.2 when the command is about one of its projects. Otherwise it returns, and the new hm goes on."""
+    command, args = (argv[0], argv[1:]) if argv else (None, [])
+    if command not in (*PASSED_ON, *TRANSLATED) or set(args[:1]) & {"-h", "--help"}:
+        return
+    if command == "build" and not args and saved():
+        name, args = None, []   # it builds the images of every old project; the new hm has none
     else:
-        raise HmError(f"No project or folder called '{a.project}'. Make a project with: hm init")
-    if a.no_docker and p.docker:
-        ui.note(f"{p.name} was made with its own Docker, and keeps it.")
-    project.ensure_running(p)
-    ui.done(f"Ready: hm run {p.name} claude")
+        name, args = _project(command, args)
+        if name is None:
+            return
+        found = _in_0_2(command, args)
+        if found is None:
+            raise HmError(f"{name} is a project of your old setup (hm 0.2). {_answer(command, name)}\n{_to_move(name)}")
+        if command not in ("build", "config") and cut_off(name).exists():
+            from . import move
+            if not move.stays_old(name, start=command != "down"):
+                return   # another hm has moved it while this one waited
+        if command == "window":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise HmError("hm window needs a terminal. Over ssh, add -t: ssh -t HOST hm window PROJECT")
+            ui.warn(f"{name} is in your old setup (hm 0.2), which has no windows that keep running. This is only for this terminal, and ends with it.")
+        command, args = found
+        if command in ("up", "build") and not env_file(name).is_file():
+            name = folders().get(name, name)   # without a settings file it only knows the folder
+    if not V02.is_file():
+        raise HmError("The scripts of hm 0.2 are only in the package, and this hm does not run from it. Install the package, see the README.")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    execv(str(V02), [str(V02), command, *([name] if name else []), *args])
 
 
-def down(argv):
-    ui.renamed("hm down", "hm stop")
-    from . import projects
-    return projects.stop(argv)
+def can_move(name):
+    """0.2 allowed names that 0.3 needs for itself, such as tools."""
+    try:
+        return bool(config.check_name(name))
+    except HmError:
+        return False
 
 
-def build(argv):
-    ui.Parser(prog="hm build", usage="hm build [PROJECT]", description="From hm 0.2, where it built images. Now it updates the shared tools.").parse_known_args(argv)
-    ui.renamed("hm build", "hm update tools")
-    from . import tools
-    return tools.update([])
+def _to_move(name):
+    return f"To move it to the new setup: hm update {name}" if can_move(name) else stays(name)
 
 
-def auth(argv):
-    ui.renamed("hm auth", "hm git")
-    from . import gitcmd
-    return gitcmd.git(argv)
+def stays(name):
+    return (f"{name} stays in your old setup, and works there as before. It cannot move under that name, because hm 0.3 "
+            + ("uses it: hm update tools is for the coding tools." if name == "tools" else "does not allow it."))
 
 
-def _one(command, argv):
-    ap = ui.Parser(prog=f"hm {command}", usage=f"hm {command} PROJECT", description="From hm 0.2.")
-    ap.add_argument("project")
-    return project.find(ap.parse_args(argv).project)
+# --- for hm ls and hm init
+
+class Row(NamedTuple):
+    name: str
+    state: str           # running, stopped or unknown
+    since: str | None
+    docker: str | None   # ready, starting, not answering, stopped, unknown, or None without one
+    folder: str
 
 
-def accounts(argv):
-    p = _one("accounts", argv)
-    ui.renamed("hm accounts", "hm account ls")
-    from . import accounts as those
-    for name in those.names(p):
-        ui.out(name)
+def rows():
+    """What hm ls shows of the old projects"""
+    known, made = saved(), _look()
+    there, found = made or {}, []
+    for name in sorted({**known, **there}):
+        values, its = known.get(name, {}), there.get(name)
+        wants = (values.get("HM_DOCKER") or "1") == "1"
+        folder = values.get("PROJECT_DIR") or (its.folder if its else "") or "?"
+        if its:   # hm up --no-docker makes one without, whatever its settings say
+            found.append(Row(name, its.state, its.since, its.docker, folder))
+        else:
+            state = "unknown" if made is None else "stopped"
+            found.append(Row(name, state, None, state if wants else None, folder))
+    return found
 
 
-def config_(argv):
-    p = _one("config", argv)
-    ui.renamed("hm config", "hm ls PROJECT")
-    file = config.settings_file(p.name)
-    ui.say(f"# {file}")
-    ui.out(json.dumps(json.loads(file.read_text(encoding="utf-8")), indent=2))
+def _second_clone(name):
+    file = env_file(name)
+    return ((f"To change its settings, edit {file}, then run: hm up {name}\n" if file.is_file() else "")
+            + f"To try the new setup, use a second clone in another folder: hm init ~/ws/{name}-try --repo URL\n"
+            + _to_move(name))
 
 
-def shell(argv):
-    ui.renamed("hm shell", "hm enter")
-    from . import run
-    return run.enter(argv)
+def check_folder(folder):
+    """A folder belongs to one side only: the agents of both would overwrite each other's work."""
+    for name, its in folders().items():
+        if config.inside(folder, its) or config.inside(its, folder):
+            where = "is" if folder == its else "is inside the folder of" if config.inside(folder, its) else "is around the folder of"
+            raise HmError(f"{folder} {where} {name}, a project of your old setup (hm 0.2). {_second_clone(name)}")
+
+
+def check_name(name):
+    if is_old(name):
+        raise HmError(f"{name} is a project of your old setup (hm 0.2). {_second_clone(name)}")
+
+
+def ports():
+    """[(name, address, port of this machine)], also of projects that do not run now"""
+    found = []
+    for name, values in saved().items():
+        for word in values.get("HM_PORTS", "").split():
+            # 3000, 8080:3000, 127.0.0.1:8080:3000 and ranges such as 3000-3005:3000-3005, maybe with /tcp
+            m = re.fullmatch(r"(?:(\d+\.\d+\.\d+\.\d+):)?(\d+)(?:-(\d+))?(?::[\d-]+)?(/tcp)?", word)
+            if m:
+                last = min(int(m[3] or m[2]), 65535)
+                address = m[1] or ("0.0.0.0" if ":" in word else "127.0.0.1")
+                found += [(name, address, port) for port in range(int(m[2]), last + 1)]
+    return found

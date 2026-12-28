@@ -16,7 +16,6 @@ changing how containers, logins or Docker work.
 | `hm` | Entry script; starts `hmlib/cli.py` |
 | `hmlib/cli.py`, `commands.py` | Finds the function for a command; the list of commands that the help and the Tab key show |
 | `hmlib/run.py`, `projects.py`, `check.py` | `hm run`, `enter` and `acp`; `hm ls`, `set`, `stop` and `rm`; `hm setup --check` |
-| `hmlib/old.py` | The commands of 0.2, which keep working until at least 1.0 |
 | `hmlib/ui.py` | How `hm` looks: the only file that prints, asks and shows help |
 | `hmlib/complete.py` | What the Tab key suggests |
 | `completion/hm.bash`, `_hm`, `hm.fish` | The Tab key in bash, zsh and fish. They only ask `hm __complete` |
@@ -24,8 +23,11 @@ changing how containers, logins or Docker work.
 | `hmlib/docker.py`, `errors.py` | The only module that runs `docker`; `HmError`, a message for the user |
 | `hmlib/plan.py` | Pure functions that build Docker arguments. The security rules are here |
 | `hmlib/project.py` | Create, start, stop, remove, ports, memory |
-| `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup` |
-| `hmlib/update.py`, `migrations.py`, `move.py` | `hm update`; the steps that bring older data along; the step from 0.2 |
+| `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup` and `--undo` |
+| `hmlib/old.py` | Projects of hm 0.2: finds them, and hands their commands to the scripts of 0.2 |
+| `hmlib/oldcommands.py` | The commands of 0.2 for new projects. They keep working until at least 1.0 |
+| `hmlib/move.py` | `hm update PROJECT` and `--undo PROJECT`: moves one project of 0.2, and takes it back |
+| `hmlib/update.py`, `disk.py` | `hm update`; checks for free disk space |
 | `hmlib/gitcmd.py` | `hm git`, and the Git questions that `hm init` shares with it |
 | `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
 | `hmlib/tools.py`, `window.py` | The shared tools volume; `hm window` |
@@ -46,8 +48,12 @@ changing how containers, logins or Docker work.
 | `tests/` | Unit tests with a fake Docker (`tests/fake.py`) |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` |
 | `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
+| `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
+| `packaging/hm-fw` | Its firewall rules |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager`. Lets the Docker inside work; it is no protection |
 | `packaging/it.sh` | Tests on real Docker, in sections |
+| `packaging/side-by-side.sh`, `side-by-side.py` | Its section `side`: a real 0.2 project does not notice 0.3; the probes for that |
+| `packaging/move.sh` | Its section `move`: a real 0.2 project moves and comes back, while another one notices nothing |
 | `packaging/acpx-test.sh` | Tests `guest/acpx` with the real acpx and a made-up agent; needs no Docker |
 | `packaging/acpx-directions.sh` | Runs in a project, for `it.sh`: every tool gives work to every other, each with its own key |
 | `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
@@ -60,14 +66,27 @@ changing how containers, logins or Docker work.
 | `packaging/release-test.sh` | Tests both with a stand-in for GitHub; needs only git |
 | `.github/workflows/package.yml` | CI and release publishing |
 | `.github/workflows/break-out.yml` | Runs `break-out.sh`, by hand. No release waits for it |
-| `docs/migrating.md` | The guide for moving from an older version; `hm help migrate` prints it |
+| `docs/migrating.md` | The guide for people who come from 0.2; `hm help migrate` prints it |
 
 On a user's machine: settings are in `~/.config/harness-manager/projects/NAME.json`,
 accounts and saved Git logins in `~/.local/share/harness-manager`. Containers are
 `hm-NAME` and `hm-NAME-port-PORT`; volumes are `hm-NAME-home`, `hm-NAME-docker`, and
-`hm-NAME-code` and `hm-NAME-accounts` for isolated projects. `hm-tools` is shared.
+`hm-NAME-code` and `hm-NAME-accounts` for isolated projects. `hm-tools` is shared. All of these are in
+`hm`'s own Docker, `/run/hm-docker.sock`, with its settings in `/etc/hm`. Projects of 0.2 are in the machine's
+Docker, with settings in `~/.config/harness-manager/NAME.env`.
 
 ## Rules for changes
+
+**The first rule: nothing may stop, restart, change or hide projects of hm 0.2, their containers, volumes,
+networks and `.env` files, or the machine's own Docker.** Reach that Docker only through `docker.old_try`, and
+only to look. `packaging/it.sh side` tests this. The one exception is `hmlib/move.py`: after a yes it may stop
+and start the two containers of that one project, with `docker.old_change`. It removes nothing, except
+the container of a private Docker that cannot start, which it makes again with the files of 0.2, and its own short-lived containers that read a volume. Volumes are never touched.
+Once it began to stop something, no signal and no closed terminal may keep it from starting that again
+(`setup.finishing`, and the messages of `ui.py`, which never fail).
+
+**The two sides of one project never run at once.** `projects/NAME.json` decides which one it is. Whatever starts
+one side first makes sure that the other one is stopped.
 
 Security, do not weaken these without the maintainer's agreement:
 
@@ -105,9 +124,8 @@ logins working:
 - Settings files have `"schema": 1`. Keep unknown keys when saving.
 - Keep commands, options, names of volumes and containers, and file locations. New ones may
   be added. A change that breaks one is a breaking release.
-- When stored data has to change, raise the layout number: add a step to
-  `hmlib/migrations.py` and a section to `docs/migrating.md`. A step backs up first, checks its
-  result, can run again after a crash, and deletes nothing. Never edit a step that was released.
+- A change of stored data backs up first, checks its result, can run again after a crash, and deletes nothing.
+  Describe it in `docs/migrating.md`.
 - An older `hm` runs `hm update --plan OLD` from the unpacked new package, and `--finish OLD`
   after the install. Keep both, `/usr/share/harness-manager/hm`, the release files
   `harness-manager.deb` and `SHA256SUMS`, and `## X.Y.Z` headings in `CHANGELOG.md`.
@@ -139,6 +157,8 @@ When you add something:
 - **An option:** add it to the parser and to `OPTIONS` in `hmlib/complete.py`. A test compares them.
 - **A tool:** add `guest/tools/TOOL.json`, its download in `guest/update-tools.sh`, and its
   name to `ALL_TOOLS` in `hmlib/config.py`; one with accounts also to `TOOLS`.
+- **A new release of 0.2:** raise `v02` in `packaging/build-deb.sh` at once, and nothing else. The package has its
+  scripts, for old projects, and refuses to replace a newer 0.2. The `unit` job fails until then.
 - **A file:** put it in `hmlib/` or `guest/`. The `.deb` takes both folders whole. Scripts
   need their executable bit.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and `## Unreleased` in
@@ -164,7 +184,7 @@ packaging/acpx-test.sh     # needs node 22.13 or newer and npm; a CI job of its 
 packaging/build-deb.sh     # needs dpkg-deb
 ```
 
-The tests on real Docker change Docker's settings, so only run them on a throwaway machine,
+The tests on real Docker add a Docker service and firewall rules, so only run them on a throwaway machine,
 or let CI do it:
 
 ```bash
@@ -178,13 +198,16 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `unit`, `acpx`, `test`, `bases`, `upgrade` and
+Pushes to `main` and pull requests run the CI jobs `unit`, `acpx`, `test`, `bases`, `side-by-side`, `move` and
 `install` in `package.yml`. The break-out tests are a separate, optional workflow.
 
 **A new number in `VERSION` on `main` publishes a release**, whether you push it or
 merge it. If every job passes, the same run publishes the `.deb` it tested and makes
 the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
 release, and only with `packaging/release.sh`. On another branch, keep the number that `main` has.
+
+**The branch `trial` works the same way**, but what it publishes is a trial version, which `hm update` and the
+installer do not offer. The first one, 0.3.0, is for Ubuntu. Fedora follows before the normal 0.3.0.
 
 **Only the newest commit on `main` is published.** While a new number waits for its tests,
 do not push anything else to `main`: the earlier commit is then not published, and the

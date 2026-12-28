@@ -5,11 +5,12 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
-from . import config, docker, plan, project, ui
+from . import config, disk, docker, old, plan, project, ui
 from .errors import HmError
 
-SIGNS = {"running": "on", "unfinished": "half", "stopped": "off"}
-COLOURS = {"running": "green", "unfinished": "yellow", "stopped": "dim"}
+OLD_RUNS = "old one runs"   # a project that came from hm 0.2, and that someone started there again
+SIGNS = {"running": "on", "unfinished": "half", OLD_RUNS: "half", "stopped": "off", "unknown": "off"}
+COLOURS = {"running": "green", "unfinished": "yellow", OLD_RUNS: "yellow", "stopped": "dim", "unknown": "yellow"}
 DOCKER_COLOURS = {"ready": "green", "starting": "yellow", "not answering": "red"}
 
 
@@ -28,15 +29,18 @@ true"""
 
 
 def states():
-    """Two functions that say of a project: "running", "stopped", or "unfinished" when its setup failed; and since
-    when it runs, for example "3 hours", or None."""
+    """Two functions that say of a project: "running", "stopped", "unfinished" when its setup failed, or OLD_RUNS; and
+    since when it runs, for example "3 hours", or None."""
+    if not config.all_projects():
+        return (lambda p: "stopped"), (lambda p: None)   # whoever has only old projects may not have hm's Docker
     code, text = docker.try_run(["ps", "-a", "--filter", "label=hm.role=project", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"])
     if code != 0:
         docker.info()   # says what to do when Docker cannot be reached
         raise HmError(f"Docker does not list the projects. {docker.reason(text)}")
     found = {name: status.partition(" (")[0].removeprefix("Up ").lower() for name, state, status in
              (line.split("\t", 2) for line in text.splitlines()) if state == "running"}
-    return (lambda p: "unfinished" if project._unfinished(p).exists() else "running" if p.container in found else "stopped",
+    there = {p.name for p in config.all_projects() if p.extra.get("from") and p.container not in found and old.running(p.name)}
+    return (lambda p: OLD_RUNS if p.name in there else "unfinished" if project._unfinished(p).exists() else "running" if p.container in found else "stopped",
             lambda p: found.get(p.container))
 
 
@@ -47,7 +51,7 @@ def docker_states(shown, state, since):
         if not p.docker:
             return None
         if state(p) != "running":
-            return "stopped"
+            return "unknown" if state(p) == "unknown" else "stopped"
         code, _ = docker.try_run(plan.exec_args(p, ["docker", "version", "--format", "{{.Server.Version}}"], tty=False, cwd="/", interactive=False), timeout=5)
         return "ready" if code == 0 else "starting" if "second" in since(p) else "not answering"
     with ThreadPoolExecutor(16) as pool:
@@ -55,8 +59,13 @@ def docker_states(shown, state, since):
 
 
 def _facts(p, state, since, inner):
-    return {"name": p.name, "state": state(p), "isolated": p.isolated, "docker": p.docker, "folder": None if p.isolated else p.dir,
+    return {"name": p.name, "setup": "new", "state": state(p), "isolated": p.isolated, "docker": p.docker, "folder": None if p.isolated else p.dir,
             "running_for": since(p) if state(p) == "running" else None, "docker_state": inner[p.name]}
+
+
+def _old_facts(row):
+    return {"name": row.name, "setup": "old", "state": row.state, "isolated": False, "docker": row.docker is not None, "folder": row.folder,
+            "running_for": row.since, "docker_state": row.docker}
 
 
 def _more(p, state):
@@ -85,40 +94,75 @@ def ls_parser():
 
 def ls(argv):
     a = ls_parser().parse_args(argv)
+    if a.project and old.is_old(a.project):
+        return _ls_old(a)
     found = [project.find(a.project)] if a.project else [p for p in config.all_projects() if p.isolated or not a.isolated]
     if a.quiet:
-        for p in found:
-            ui.out(p.name)
+        for name in [p.name for p in found] + ([] if a.project or a.isolated else old.names()):
+            ui.out(name)
         return
-    state, since = states()
+    code = 0
+    try:
+        state, since = states()
+    except HmError as e:   # the old projects do not need hm's Docker, so they are still worth a list
+        ui.fail(str(e))
+        back = {p.name for p in found if p.extra.get("from") and old.running(p.name)}
+        code, state, since = 1, (lambda p: OLD_RUNS if p.name in back else "unknown"), (lambda p: None)
     inner = docker_states(found, state, since)
+    before = [] if a.project or a.isolated else old.rows()
     if a.json:
-        facts = [_facts(p, state, since, inner) | (_more(p, state(p)) if a.project else {}) for p in found]
+        facts = [_facts(p, state, since, inner) | (_more(p, state(p)) if a.project else {}) for p in found] + [_old_facts(row) for row in before]
         ui.out(json.dumps(facts[0] if a.project else facts, indent=2))
-    elif a.project:
+        return code
+    if a.project:
         show(found[0], state(found[0]), since(found[0]), inner[found[0].name])
-    elif not found:
+        return code
+    if not (found or before):
         ui.say("No isolated projects. Make one with: hm init --isolated" if a.isolated else "No projects yet. Make one with: hm init")
-    else:
-        normal, isolated = [p for p in found if not p.isolated], [p for p in found if p.isolated]
-        if normal:
-            _table(normal, isolated, state, since, inner)
-        if normal and isolated:
+    sections = [("", [_row(p, state, since, inner) for p in found if not p.isolated]),
+                ("" if a.isolated else "Isolated", [_row(p, state, since, inner) for p in found if p.isolated]),
+                ("Old setup (0.2)", [_old_row(row) for row in before])]
+    sections = [(title, rows) for title, rows in sections if rows]
+    for n, (title, rows) in enumerate(sections):
+        if n:
             ui.out()
-        if isolated:
-            if not a.isolated:
-                ui.title("Isolated")
-            _table(isolated, normal, state, since, inner)
+        if title:
+            ui.title(title)
+        ui.table(("PROJECT", "STATE", "DOCKER", "FOLDER"), [row for row, _ in rows], signs=[sign for _, sign in rows],
+                 beside=[row for m, (_, others) in enumerate(sections) if m != n for row, _ in others])
+    if disk.warning():
+        ui.warn(disk.warning())
+    return code
+
+
+def _ls_old(a):
+    row = next(row for row in old.rows() if row.name == a.project)
+    if a.quiet:
+        ui.out(row.name)
+    elif a.json:
+        ui.out(json.dumps(_old_facts(row), indent=2))
+    else:
+        file = old.env_file(row.name)
+        ui.title(row.name)
+        ui.fields([("Setup", "old (hm 0.2)"), ("State", _running(row.state, row.since)), ("Code", ui.home(row.folder)), ("Docker", row.docker or "no"),
+                   *([("Settings", ui.home(str(file)))] if file.is_file() else [])])
+        ui.note(f"To move it to the new setup, and to see first what comes along: hm update {row.name}" if old.can_move(row.name) else old.stays(row.name))
 
 
 def _running(state, since):
     return (f"running ({since})" if state == "running" and since else state, COLOURS[state])
 
 
-def _table(shown, others, state, since, inner):
-    rows, beside = ([[p.name, _running(state(p), since(p)), (inner[p.name] or "no", DOCKER_COLOURS.get(inner[p.name], "dim")), "(inside)" if p.isolated else ui.home(p.dir)] for p in these]
-                    for these in (shown, others))
-    ui.table(("PROJECT", "STATE", "DOCKER", "FOLDER"), rows, signs=[SIGNS[state(p)] for p in shown], beside=beside)
+def _row(p, state, since, inner):
+    return ([p.name, _running(state(p), since(p)), _docker(inner[p.name]), "(inside)" if p.isolated else ui.home(p.dir)], SIGNS[state(p)])
+
+
+def _old_row(row):
+    return [row.name, _running(row.state, row.since), _docker(row.docker), ui.home(row.folder)], SIGNS[row.state]
+
+
+def _docker(state):
+    return state or "no", DOCKER_COLOURS.get(state, "dim")
 
 
 def show(p, state, since, inner):
@@ -137,7 +181,9 @@ def show(p, state, since, inner):
     if "accounts" in more:
         rows += [("Accounts", ", ".join(more["accounts"]) or "none used yet"), ("Running", ", ".join(more["sessions"]) or "nothing")]
     ui.fields(rows)
-    if state == "unfinished":
+    if state == OLD_RUNS:
+        ui.warn(f"{p.name} runs in your old setup (hm 0.2) now. To stop that one and go on here: hm update {p.name}. To go back to it: hm update --undo {p.name}")
+    elif state == "unfinished":
         ui.warn(f"{p.name} is not ready: its setup did not finish. To try again: hm enter {p.name}")
     elif state == "stopped" and not docker.inspect(p.container):
         ui.note(f"Its next start sets {p.name} up, which takes a few minutes: hm window {p.name}")
@@ -278,3 +324,7 @@ def rm(argv):
     ui.confirm([*lines, *running_lines(p)], a.yes)
     project.remove(p)
     ui.done(f"{p.name} is removed.")
+    if p.extra.get("from") and old.is_old(p.name):
+        ui.note(f"Its old copy from hm 0.2 is still there, with its own logins and databases, and is under Old setup in hm ls again. To start that one: hm up {p.name}\n"
+                f"If its Docker does not get ready then: hm down {p.name}, and hm up {p.name} again. That removes programs that you installed by hand in it; "
+                "code, logins and databases stay.")

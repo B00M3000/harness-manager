@@ -22,7 +22,7 @@ OPTIONS = {
     "window": ("--name",), "run": ("--new",), "enter": (), "acp": (),
     "ls": ("--isolated", "--json", "--quiet"), "set": ("--yes",), "stop": ("--yes",), "rm": ("--yes",),
     "git": _GIT_OPTIONS, "account": ("--project", "--yes"),
-    "setup": ("--check", "--undo", "--yes"), "update": ("--check", "--dry-run", "--undo", "--stop-running", "--yes"),
+    "setup": ("--check", "--undo", "--yes"), "update": ("--check", "--undo", "--stop-running", "--yes"),
 }
 ACCOUNT_COMMANDS = {"ls": (), "set": (), "unset": (), "rm": ("--yes",), "export": ("--yes",), "import": ("--yes",)}
 
@@ -34,12 +34,35 @@ def projects(isolated=False):
     return [n for n in names if load(n).isolated] if isolated else names
 
 
+def old_projects():
+    """The projects of hm 0.2 that have settings. Those without need Docker to find, which takes too long here."""
+    files = config.old_settings()
+    if not files:
+        return []
+    from . import old   # only for those who need it: this answers at every press of Tab
+    return [f.stem for f in files if old.is_name(f.stem) and not old.is_new(f.stem)]
+
+
+def moved():
+    return [n for n in projects() if load(n).extra.get("from")]
+
+
 def load(name):
     """The project; an empty one if there is none."""
     try:
         return config.load(name)
     except Exception:
         return config.Project(name, "", "")
+
+
+def old_here():
+    """The project of hm 0.2 whose folder this is, or None."""
+    from . import old
+    with contextlib.suppress(OSError):
+        cwd = os.path.realpath(os.getcwd())
+        found = {name: values.get("PROJECT_DIR", "") for name, values in old.saved().items()}
+        inner = [name for name, folder in found.items() if folder and config.inside(cwd, os.path.realpath(folder))]
+        return max(inner, key=lambda name: len(found[name]), default=None)
 
 
 def here():
@@ -110,12 +133,13 @@ def suggest(words):
     if command not in OPTIONS:
         return []
     if before[0] == "up":   # from hm 0.2: a project or a folder
-        return ["--no-docker", *(["--help"] if word.startswith("-") else [])] if word.startswith("-") or [a for a in args if a != "--no-docker"] else [*projects(), ":dirs"]
+        return ["--no-docker", *(["--help"] if word.startswith("-") else [])] if word.startswith("-") or [a for a in args if a != "--no-docker"] else [*projects(), *old_projects(), ":dirs"]
     if args and command in ("init", "git", "window") and value(args[-1]) is not None:
         return value(args[-1])
     given = [a for n, a in enumerate(args) if not a.startswith("-") and not (n and command in ("init", "git", "window") and value(args[n - 1]) is not None)]
     p = load(given[0]) if given and config.is_project(given[0]) else None
-    if command in ("run", "acp", "window", "enter") and ("--" in args or any(config.is_tool(a) for a in given[1 if p else 0:])):
+    before_0_3 = bool(given) and given[0] in old_projects()
+    if command in ("run", "acp", "window", "enter") and ("--" in args or any(config.is_tool(a) for a in given[1 if p or before_0_3 else 0:])):
         return []   # the rest belongs to the tool
     if word.startswith("-"):
         return [*OPTIONS[command], "--help"]
@@ -124,15 +148,18 @@ def suggest(words):
     if command == "setup":
         return OPTIONS["setup"]
     if command == "update":
-        return ["tools", *OPTIONS["update"]] if not args else []
-    own = p or here()
-    names = [] if given else projects()
-    if command in ("run", "acp", "window"):
-        return names + (tools(own) if own else [])
+        if args[-1:] == ["--undo"]:
+            return moved()
+        return ["tools", *old_projects(), *OPTIONS["update"]] if not args else []
+    own = None if before_0_3 else p or here()
+    # hm set, stop and rm are only for new projects: hm 0.2 has nothing like them.
+    names = [] if given else projects() + ([] if command in ("set", "stop", "rm") and before[0] != "down" else old_projects())
+    if command in ("run", "acp", "window"):   # an old project keeps its accounts in Docker, so only the tools are known
+        return names + (tools(own) if own else list(config.TOOLS) if before_0_3 or old_here() else [])
     if command == "set":
         return names + (settings(own, word) if own else [])
     if command == "git":
-        return names + (list(GIT) if own and not set(given) & set(GIT) else [])
+        return names + (list(GIT) if (own or before_0_3 or old_here()) and not set(given) & set(GIT) else [])
     return names
 
 

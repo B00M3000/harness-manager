@@ -4,11 +4,10 @@ import fcntl
 import os
 import re
 import socket
-import time
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 
-from . import config, docker, plan, ui
+from . import config, disk, docker, old, plan, ui
 from .errors import HmError
 
 APPARMOR_PROFILE = "/etc/apparmor.d/harness-manager"
@@ -50,6 +49,8 @@ def find(name=None):
             raise HmError(f"{name} is not in a project. See hm ls, or make one with: hm init {name}")
         return p
     if name:
+        if old.is_old(name):
+            raise HmError(f"{name} is a project of your old setup (hm 0.2), and this works only with new ones. To move it: hm update {name}")
         return config.load(name)
     try:
         p = config.find_here(os.getcwd())
@@ -73,12 +74,18 @@ def workdir(p):
 @contextmanager
 def lock(p):
     """One hm at a time may make, start, stop or remove a project."""
+    with _lock_file(p.name, p.name):
+        yield
+
+
+@contextmanager
+def _lock_file(file, what):
     folder = config.private_dir(config.paths().data_dir / "locks")
-    with open(folder / f"{p.name}.lock", "a") as f:
+    with open(folder / f"{file}.lock", "a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            with ui.busy(f"Waiting for another hm that is working on {p.name}"):
+            with ui.busy(f"Waiting for another hm that is working on {what}"):
                 fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -92,6 +99,10 @@ def _running(found):
     return bool(found and found["State"]["Running"])
 
 
+def is_running(p):
+    return _running(docker.inspect(p.container))
+
+
 # --- making and starting
 
 def create(p):
@@ -100,8 +111,19 @@ def create(p):
         _ensure(p)
 
 
+def ensure_reachable(p):
+    """What docker.inspect says about its container."""
+    try:
+        return docker.inspect(p.container)
+    except HmError:
+        if p.extra.get("from") and old.running(p.name):   # you went back to hm 0.2 for a while
+            raise HmError(f"{p.name} runs in your old setup (hm 0.2), and hm's own Docker does not answer. To use the old one: hm update --undo {p.name}") from None
+        raise
+
+
 def ensure_running(p):
-    if _running(docker.inspect(p.container)) and not _unfinished(p).exists():
+    found = ensure_reachable(p)
+    if _running(found) and not _unfinished(p).exists():
         return
     with lock(p):
         _ensure(p)
@@ -111,9 +133,10 @@ def _ensure(p):
     found = docker.inspect(p.container)
     if found and (found["Config"].get("Labels") or {}).get("hm.project") != p.name:
         raise HmError(f"hm cannot start {p.name}: Docker has something else under the name that it needs, which this hm did not make. "
-                      f"See it with docker ps -a, rename or remove it, then run: hm enter {p.name}")
+                      f"See it with docker -H unix://{docker.SOCKET} ps -a, rename or remove it, then run: hm enter {p.name}")
     if not _running(found):
         _check_dir(p)
+        _check_old_side(p)
     if found is None:
         if docker.inspect(f"hm-{p.name}-home", "volume") and not _unfinished(p).exists():
             ui.note(f"Something removed {p.name} from Docker, so hm makes it again. Your code, home folder and logins are kept, "
@@ -124,7 +147,7 @@ def _ensure(p):
             with ui.busy(f"Starting {p.name}"):
                 docker.run(["start", p.container], quiet=True)
         except HmError as e:
-            raise HmError(f"{p.name} does not start. {e}\nIf that cannot be solved, run: docker rm {p.container}, and then: hm enter {p.name}\n"
+            raise HmError(f"{p.name} does not start. {e}\nIf that cannot be solved, run: docker -H unix://{docker.SOCKET} rm {p.container}, and then: hm enter {p.name}\n"
                           "That makes the project again and keeps its code, home folder, logins and Docker data.") from None
     if _unfinished(p).exists():
         _set_up(p)
@@ -150,17 +173,23 @@ def _check_dir(p):
                       f"run: hm rm {p.name}, then make the project again with hm init in the new folder.")
 
 
+def _check_old_side(p):
+    """A project that came from hm 0.2 still has its old containers. The agents of both would overwrite each other's work."""
+    if p.extra.get("from") and old.running(p.name):
+        raise HmError(f"{p.name} runs in your old setup (hm 0.2) right now, and only one of the two may use its folder. Someone started the old one "
+                      f"by hand. To stop that one and go on here: hm update {p.name}. To go back to it: hm update --undo {p.name}")
+
+
 def _make(p):
     info = docker.info()
     if not docker.remapped(info):
         raise HmError("Docker does not separate root in a project from root on this machine yet, "
                       "so hm does not start projects. Run: hm setup")
+    disk.check()
     from . import tools
     tools.ensure_tools()
     host = this_host(info)
-    if p.docker and host.apparmor and not os.path.exists(APPARMOR_PROFILE):
-        raise HmError("Docker inside a project needs the AppArmor profile from hm's .deb package. "
-                      "Install hm from the package, or make the project with --no-docker.")
+    check_profile(p, host)
     if not p.isolated:
         config.private_dir(host.accounts_dir)   # Docker would make it as root
     if os.getuid() and os.stat(host.guest_dir).st_uid == os.getuid():
@@ -169,7 +198,7 @@ def _make(p):
     get_image(p.image)
     ui.step(f"Making {p.name} from {p.image}")
     if docker.inspect(p.network, "network") is None:
-        docker.run(plan.network_args(p), quiet=True)
+        _make_network(p)
     for args in plan.volume_args(p):            # does nothing for volumes that exist
         docker.run(args, quiet=True)
     _unfinished(p).touch()
@@ -189,9 +218,27 @@ def get_image(image):
         raise HmError(f"The base image {image} could not be downloaded. Check its name and your connection. Docker said: {docker.reason(text)}")
 
 
+def _make_network(p):
+    with _lock_file(".network", "the network"):   # two projects at the same time must not take one name; no project starts with a dot
+        there = docker.run(["network", "ls", "-q"], quiet=True).split()
+        taken = docker.run(["network", "inspect", "-f", f'{{{{index .Options "{plan.BRIDGE}"}}}}', *there], quiet=True).split() if there else []
+        docker.run(plan.network_args(p, plan.free_bridge(taken)), quiet=True)
+
+
 def _around(p):
     """The name of a project whose folder holds this one's. hm makes none like that, but 0.2 did."""
-    return "" if p.isolated else next((q.name for q in config.all_projects() if not q.isolated and q.dir != p.dir and config.inside(p.dir, q.dir)), "")
+    if p.isolated:
+        return ""
+    folders = {q.name: q.dir for q in config.all_projects() if not q.isolated}
+    if p.extra.get("from"):
+        folders |= old.folders()
+    return next((name for name, folder in folders.items() if folder != p.dir and config.inside(p.dir, folder)), "")
+
+
+def check_profile(p, host):
+    if p.docker and host.apparmor and not os.path.exists(APPARMOR_PROFILE):
+        raise HmError("Docker inside a project needs the AppArmor profile from hm's .deb package. "
+                      "Install hm from the package, or make the project with --no-docker.")
 
 
 def this_host(info):
@@ -228,19 +275,13 @@ def _saved_packages(p):
 
 
 def _unpack_moved(p):
-    """Git logins and settings from 0.2, which hm update packed."""
+    """Git logins and settings from hm 0.2, which move.py packed for this new container. When it was cut off, it runs again."""
     tar = config.paths().data_dir / "moving" / f"{p.name}.tar"
     if p.isolated or not tar.exists():
         return
-    # There are newer ones when you moved to 0.3 before and went back to 0.2 in between. Keep a copy of
-    # those. A new project has nothing but an empty file from setup.sh. Every move has its own copy, named
-    # after the time of its tar, so when this runs again after a crash the copy stays the first one.
-    keep = ".config-before-update-" + time.strftime("%Y%m%d-%H%M%S", time.localtime(tar.stat().st_mtime))
-    unpack = (f'cd /home/dev && mkdir -p .config && if [ -n "$(find .config -type f -size +0 -print -quit)" ] && [ ! -e {keep} ]; then '
-              f'rm -rf {keep}.part && cp -a .config {keep}.part && mv {keep}.part {keep} && '
-              f'echo "The Git logins and settings that {p.name} had until now are kept in it, in ~/{keep}"; fi && tar -xf - -C .config')
     with open(tar, "rb") as f, ui.lines() as said:
-        code = docker.call(plan.exec_args(p, ["sh", "-c", unpack], tty=False, cwd="/"), stdin=f, stdout=said, stderr=said)
+        code = docker.call(plan.exec_args(p, ["sh", "-c", "mkdir -p /home/dev/.config && tar -xf - -C /home/dev/.config"], tty=False, cwd="/"),
+                           stdin=f, stdout=said, stderr=said)
     if code != 0:
         raise HmError(f"Could not unpack the old Git logins from {tar}. To try again, run: hm enter {p.name}")
     tar.unlink()
@@ -327,6 +368,10 @@ def check_free(port):
             its, number, _ = config.port_parts(other)
             if number == outside and (its == address or "0.0.0.0" in (its, address)):
                 raise HmError(f"Port {outside} of this machine belongs to the project {p.name}. Use another one, such as {_other(outside)}:{inside}")
+    for name, its, number in old.ports():   # also when it does not run now
+        if number == outside and (its == address or "0.0.0.0" in (its, address)):
+            raise HmError(f"Port {outside} of this machine belongs to {name}, a project of your old setup (hm 0.2). "
+                          f"Use another one, such as {_other(outside)}:{inside}")
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # a closed connection does not count
         try:

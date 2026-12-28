@@ -6,7 +6,7 @@ from the rest of your machine. The container is made once and kept: tools, ports
 memory change without a restart.
 
 [Quick start](docs/quickstart.md) | [Cheat sheet](docs/cheatsheet.md) |
-[Editors](docs/editors.md) | [Moving from 0.2](docs/migrating.md)
+[Editors](docs/editors.md) | [Coming from 0.2](docs/migrating.md)
 
 ## Install
 
@@ -22,12 +22,14 @@ hm init        # asks a few questions, then makes your first project
 
 - installs Docker with the script from get.docker.com, if it is missing
 - adds you to the `docker` group, which is equivalent to root on this machine
-- makes Docker run containers in a user namespace, so root in a container is an unused
-  user here. This applies to **all** containers on the machine, and Docker then hides the
-  containers and images you had. They are not deleted. `hm setup --undo` brings them back
-- lets containers keep running when Docker itself restarts
+- adds a second Docker service, `hm-docker`, that is only for `hm`'s projects. In it, root in a
+  container is an unused user of this machine
 
-Use a machine or VM that is mainly for this, with one `hm` user.
+**The Docker you already have stays as it is.** It does not restart, and its containers, images and
+volumes stay where they are. `hm setup --undo` turns the second service off again and keeps its data.
+
+It needs Docker 28 or newer, systemd, and about 15 GB of free disk space. It does not work together with
+firewalld, so not on a normal Fedora yet; that follows before the normal 0.3.0. Use a machine or VM that is mainly for this, with one `hm` user.
 
 ### Update
 
@@ -36,11 +38,11 @@ hm update          # hm itself
 hm update tools    # Claude Code, Qwen Code, Antigravity, acpx and the Git CLIs
 ```
 
-`hm update` shows what is new and what it would change in your projects, and asks first.
+`hm update` shows what is new, and asks first.
 `hm update --check` only looks. From 0.3 on, neither restarts a project. If a version ever
 has to, `hm update` says so before you agree.
 
-**Coming from 0.2?** See [Moving from 0.2](#moving-from-02).
+**Coming from 0.2?** See [Coming from 0.2](#coming-from-02).
 
 ## Make a project
 
@@ -238,41 +240,41 @@ internet and your local network, and can use every login you give it.
 Zed and other editors that speak ACP (Agent Client Protocol) can use the tools in a project. See
 [docs/editors.md](docs/editors.md).
 
-## Moving from 0.2
+## Coming from 0.2
 
-0.3 works differently inside, so your projects are moved once. Read
-[docs/migrating.md](docs/migrating.md) first; `hm help migrate` prints it too.
+0.3 works differently inside. It runs next to your 0.2 projects, and one `hm` command works for both.
+**Read [docs/migrating.md](docs/migrating.md) first.** It has every step; `hm help migrate` prints it too.
+
+0.3 comes out as a trial version first, for Ubuntu, which `hm update` does not offer. So name its number, here `0.3.0`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
-hm update
+curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash
+hm --version   # must say 0.3.0 before you go on
+hm setup       # adds the new setup beside the old one
+hm ls          # shows both
+hm update app  # later: moves one project, after showing what comes along
+hm update --undo app
 ```
 
-From 0.2.2 on, `hm update` alone is enough. It lists what it found and asks before it changes
-anything. Until then, other commands only tell you to run it.
+- **Nothing in your 0.2 projects changes until you move one.** They keep running, with the same commands, containers,
+  databases and logins.
+- An old and a new project cannot share a folder, a name or a port. Try 0.3 with a second clone.
+- New projects have their own accounts, so log in once more there.
+- A move brings Git logins, settings, API keys and conversations along, but not the databases in the project's
+  private Docker, and no sign-ins. The old project stays, stopped, so that you can go back.
+- Do not run `docker volume prune -a`: it deletes the databases and logins of old projects that are down.
 
-| Carried over | Not carried over |
-|---|---|
-| Projects, with their folder, image, packages, ports and memory cap | **Databases, images and containers in a project's private Docker** |
-| Harness logins, settings and history | Running agents |
-| Git logins and commit identity | Files in a container outside the project folder, such as `~/.cache` |
+What is different in new projects:
 
-**Save databases first**; the guide shows how. Finish what is running, or add `--stop-running`.
-
-Nothing old is deleted. `hm update --undo` gives Docker its previous settings back, so you can
-install 0.2 again and find everything. Keep the old volumes until you are happy, as they use
-disk space.
-
-What is different:
-
-- Each project is one container, and the first start sets it up again. There are no images
-  to build.
+- A project is one container that is kept, and the first start sets it up. There are no images to build.
 - `docker compose` services are on `localhost`, not `docker:PORT`.
-- The two memory caps are added up into one.
+- Files that a container in the project writes as root are not yours. `hm enter app -- sudo chown -R dev: FILE`
+  changes that, or `user: "1000"` in the compose file avoids it.
+- One memory cap counts for the project and its Docker.
 - `hm down` asks before it stops a project, and keeps the container. Scripts need `--yes`.
 - New accounts need `--new`, so a typing mistake does not make one.
 
-The commands of 0.2 still work, and tell you the new one when you type them:
+The commands of 0.2 still work for both, and tell you the new one when you type them for a new project:
 
 | 0.2 | Now |
 |---|---|
@@ -283,6 +285,9 @@ The commands of 0.2 still work, and tell you the new one when you type them:
 | `hm accounts`, `hm config` | `hm account ls`, `hm ls app` |
 | `hm shell`, `hm enter app -- npm test` | `hm enter`, `hm run app -- npm test` |
 | `hm version` | `hm --version` |
+
+The new ones also work for old projects, as far as 0.2 has something like it. `hm set`, `hm stop` and `hm rm`
+say what to do instead, and `hm window` opens a shell or a tool that ends with your terminal.
 
 ## Limits
 

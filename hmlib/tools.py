@@ -6,7 +6,7 @@ VM's own "nobody". That takes --userns=host, which a project never gets; the sho
 here run as nobody, without any capability, and see nothing of yours."""
 import re
 
-from . import config, docker, ui
+from . import config, disk, docker, ui
 from .errors import HmError
 
 NAMES = config.ALL_TOOLS
@@ -49,6 +49,7 @@ def update(names=()):
 
 
 def _install(wanted):
+    disk.check()
     _claim()
     docker.run(["volume", "create", VOLUME], quiet=True)
     _pull(IMAGE)

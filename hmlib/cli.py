@@ -15,7 +15,7 @@ FUNCTIONS = {
     "init": "initcmd.init", "window": "window.window", "run": "run.run", "enter": "run.enter", "acp": "run.acp",
     "ls": "projects.ls", "set": "projects.set_", "stop": "projects.stop", "rm": "projects.rm",
     "git": "gitcmd.git", "account": "accounts.account", "setup": "setup.setup", "update": "update.update",
-    "up": "old.up", "down": "old.down", "build": "old.build", "auth": "old.auth", "accounts": "old.accounts", "config": "old.config_", "shell": "old.shell",
+    "up": "oldcommands.up", "down": "oldcommands.down", "build": "oldcommands.build", "auth": "oldcommands.auth", "accounts": "oldcommands.accounts", "config": "oldcommands.config_", "shell": "oldcommands.shell",
 }
 PASS_ON = ("run", "acp", "enter", "shell")   # after the first word, --help can belong to the tool
 
@@ -49,16 +49,22 @@ def show_version(argv):
         raise HmError("Use: hm --version, or for the tools too: hm --version --verbose")
     ui.out(f"hm {version()}")
     if argv[1:]:
-        join_group(argv)
+        not_root()
+        docker.not_as_old()
+        again(argv)
         from . import tools
         ui.out(f"Docker {docker.info().get('ServerVersion', 'unknown')}\n")
         tools.versions()
     return 0
 
 
-def join_group(argv):
+def not_root():
     if os.getuid() == 0:
         raise HmError("Run hm as your normal user, not with sudo.")
+
+
+def again(argv):
+    """With the docker group, when this terminal does not have it yet."""
     docker.join_group([sys.executable, "-I", str(ROOT / "hm"), *argv])
 
 
@@ -99,15 +105,14 @@ def run(argv):
         near = difflib.get_close_matches(name, HELP, 1)
         ui.fail(f"hm has no command '{name}'." + (f" Did you mean: hm {near[0]}" if near else " See: hm --help"))
         return 2
+    docker.not_as_old()
     asks = {"-h", "--help"} & set(rest[:1] if name in PASS_ON else rest)
     if not asks:
         if name != "setup":
-            join_group(argv)
-        elif os.getuid() == 0:
-            raise HmError("Run hm as your normal user, not with sudo.")
-        from . import migrations
-        # Everything after this only knows the newest way to store data.
-        migrations.gate("update tools" if (name, rest[:1]) == ("update", ["tools"]) else name)
+            again(argv)
+            from . import old
+            old.route(argv)   # first: projects of hm 0.2 work also when the rest of this hm does not
+        not_root()
     return call(name, rest)
 
 

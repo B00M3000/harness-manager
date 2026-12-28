@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from hmlib import cli, config, docker, gitauth, migrations, project
+from hmlib import cli, config, docker, gitauth, project, setup
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest, Replaced
@@ -227,8 +227,8 @@ class Projects(CliTest):
     def test_ls_json(self):
         self.hm("ls", "--json")
         self.assertEqual(json.loads(self.out.getvalue()), [
-            {"name": "app", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir, "running_for": "3 hours", "docker_state": "ready"},
-            {"name": "iso", "state": "running", "isolated": True, "docker": True, "folder": None, "running_for": "3 hours", "docker_state": "ready"}])
+            {"name": "app", "setup": "new", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir, "running_for": "3 hours", "docker_state": "ready"},
+            {"name": "iso", "setup": "new", "state": "running", "isolated": True, "docker": True, "folder": None, "running_for": "3 hours", "docker_state": "ready"}])
 
     def test_one_project_in_full(self):
         self.p.ports, self.p.packages, self.p.memory = [3000, "0.0.0.0:8080:80"], ["jq"], "8g"
@@ -392,25 +392,28 @@ class Others(CliTest):
             self.hm("ls")
             self.becomes("run", "app", "claude")
 
+    def check(self, info=True, code=0, exists=True):
+        """hm setup --check on a machine where the service, its firewall and everything else is good, unless changed here."""
+        files = lambda f: exists and "unfinished" not in str(f)
+        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", files), mock.patch.object(setup.os.path, "islink", return_value=True), \
+                mock.patch.object(setup, "_sh", return_value=("hm's rules are there\n", 0)), mock.patch.object(setup, "_your_rules", return_value=[]), \
+                mock.patch.object(setup, "_saved_net", return_value="10.213"), mock.patch.object(setup, "_others", return_value=[]), \
+                mock.patch.object(setup, "_firewall_problem", return_value=""), mock.patch.object(setup, "_installed_docker", return_value=""):
+            self.hm("setup", "--check", code=code)
+        return self.out.getvalue()
+
     def test_check(self):
         self.docker.volumes["hm-tools"] = {}
-        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", lambda f: "unfinished" not in str(f)):
-            self.hm("setup", "--check")
-            self.assertNotIn("PROBLEM", self.out.getvalue())
-            self.docker.info["SecurityOptions"].remove("name=userns")
-            self.hm("setup", "--check", code=1)
-        self.assertRegex(self.out.getvalue(), "PROBLEM .*userns-remap.*run: hm setup")
+        self.assertNotIn("PROBLEM", self.check())
+        self.docker.info["SecurityOptions"].remove("name=userns")
+        self.assertRegex(self.check(code=1), "PROBLEM .*userns-remap.*run: hm setup")
 
     def test_check_after_a_move(self):
-        """Nothing is wrong when projects were not started yet, but settings that hm does not use are."""
+        """Nothing is wrong when projects were not started yet."""
         self.docker.containers.clear()
-        with mock.patch.object(os, "access", return_value=True), mock.patch.object(os.path, "exists", lambda f: "unfinished" not in str(f)):
-            self.hm("setup", "--check")
-            for text in ("note     shared tools", "note     project app: its next start takes"):
-                self.assertIn(text, self.out.getvalue())
-            with mock.patch.object(migrations, "strays", return_value=["x"]), mock.patch.object(migrations, "stray_names", return_value="late"):
-                self.hm("setup", "--check", code=1)
-        self.assertRegex(self.out.getvalue(), "PROBLEM .*not used: late.*hm update")
+        text = self.check()
+        for words in ("note     shared tools", "note     project app: its next start takes"):
+            self.assertIn(words, text)
 
     def test_root_is_refused(self):
         with mock.patch.object(os, "getuid", return_value=0):
@@ -455,20 +458,8 @@ class Others(CliTest):
         self.assertIn("Usage\n  hm COMMAND", done.stderr)
 
 
-class FromOldVersion(CliTest):
-    def test_projects_that_were_not_moved(self):
-        for p in (self.p, self.iso):
-            config.delete(p.name)
-        old = config.private_dir(config.paths().config_dir) / "x.env"
-        old.write_text("PROJECT_DIR=/x\n")
-        for argv in (["ls"], ["init", "--yes"], ["update", "tools"], ["build"], ["run", "x", "claude"], ["acp", "x", "claude"], ["up", "x"], ["stop", "x", "--yes"]):
-            self.assertIn("hm update", self.hm(*argv, code=1))
-            self.assertEqual(self.out.getvalue(), "")
-        for command in ("setup", "update"):
-            getattr(self.stub(command), command).return_value = 0
-            self.hm(command)
-        self.hm("version")
-        self.assertTrue(old.exists())
+class OldCommands(CliTest):
+    """up, down and the others from 0.2 also work for new projects. For old projects see test_old.py."""
 
     def test_up(self):
         project.stop(self.p)

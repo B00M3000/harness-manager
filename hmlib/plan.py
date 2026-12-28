@@ -3,9 +3,12 @@ security rule of a project container can be read, and tested, in this one file."
 from dataclasses import dataclass
 
 from . import config
+from .errors import HmError
 
 SCHEMA = 1
+BRIDGE = "com.docker.network.bridge.name"   # Docker's name for this option
 BASE = "node:24-bookworm"   # for hm's own small containers
+BRIDGES = 128               # packaging/hm-fw has rules for hmbr0 to hmbr127, and so many networks fit in hm's range
 DETACH = "ctrl-^,ctrl-^"    # Docker's default, ctrl-p ctrl-q, takes a key that harnesses use
 # What the terminfo files of a small Debian or Fedora image know. Anything else would break the screen.
 TERMS = ("xterm", "xterm-256color", "xterm-color", "screen", "screen-256color", "tmux", "tmux-256color",
@@ -40,8 +43,16 @@ def has_sudo(p):
     return p.docker or not p.isolated
 
 
-def network_args(p):
-    return ["network", "create", *_labels(p), p.network]
+def network_args(p, bridge):
+    return ["network", "create", "-o", f"{BRIDGE}={bridge}", *_labels(p), p.network]
+
+
+def free_bridge(taken):
+    """The first name for a bridge that no network has. The firewall rules of hm's Docker go by these names."""
+    for name in (f"hmbr{n}" for n in range(BRIDGES)):
+        if name not in taken:
+            return name
+    raise HmError(f"hm can have {BRIDGES} projects, and there are that many. Remove one first: hm rm PROJECT")
 
 
 def volume_args(p):

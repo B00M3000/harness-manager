@@ -3,7 +3,7 @@ import os
 import shlex
 import sys
 
-from . import config, docker, gitauth, gitcmd, project, ui
+from . import config, disk, docker, gitauth, gitcmd, old, project, ui
 from .ui import ask, menu, yes_no
 from .errors import HmError
 
@@ -29,9 +29,10 @@ def check_dir(folder, repo=""):
 
 def check_new_name(name, isolated):
     config.check_new_name(name)
+    old.check_name(name)
     if config.exists(name):
-        old = config.load(name)
-        raise HmError(f"There is already a project '{name}' ({old.dir or 'isolated'}). Pick another name with --name, or remove it with: hm rm {name}")
+        other = config.load(name)
+        raise HmError(f"There is already a project '{name}' ({other.dir or 'isolated'}). Pick another name with --name, or remove it with: hm rm {name}")
     if docker.inspect(f"hm-{name}"):
         raise HmError(f"Something in Docker that is not a project uses the name '{name}' already. Pick another name with --name.")
     # Volumes without settings: these were lost, or hm rm was cut off. Untrusted code could have changed
@@ -95,6 +96,7 @@ def init(argv):
         raise HmError("There is no terminal to ask questions on. Add --yes and give options. Nothing was changed.")
     if not docker.remapped(docker.info()):
         raise HmError("Docker is not ready for hm yet. Run: hm setup")
+    disk.check()
 
     def want(given, question, check, default=""):
         """The option; without one the answer, or with --yes the default."""

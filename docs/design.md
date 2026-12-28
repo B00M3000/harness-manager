@@ -7,7 +7,7 @@ machine. "Host" means the machine where `hm` runs, often a VM.
 ## Overview
 
 ```text
-host:  hm ── docker exec ──► hm-NAME        one permanent container per project
+host:  hm ── docker exec ──► hm-NAME        one permanent container per project, in hm-docker
                              │ boot.sh      root: starts what is below, waits
                              │ dockerd      root: this project's own Docker
                              │ portd.py     lets a port relay reach localhost
@@ -23,6 +23,44 @@ hm-NAME-home                 /home/dev                 Git logins, history, work
 hm-NAME-docker               /var/lib/docker           images and data of its Docker
 hm-NAME-code, -accounts      isolated projects only
 ```
+
+## A Docker service of its own
+
+`hm`'s projects run in a second Docker daemon, `hm-docker.service`. It uses the same program as the
+machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`, data in
+`/var/lib/hm-docker`, namespaces `hm` and `hm-plugins` in containerd, and settings in `/etc/hm/docker.json`.
+
+- **Why:** 0.3 needs `userns-remap`, which is a setting of a whole daemon. Turned on in the machine's
+  Docker, it restarts it, hides every container and image, and so stops all projects of 0.2 at once.
+  This way 0.2 and 0.3 work side by side, and a mistake in 0.3 cannot reach an old project.
+- **The first rule:** nothing in `hm` stops, restarts, changes or hides what is in the machine's Docker.
+  `docker.old_try` is the way to it, and is only used to look. Only a move changes something, see below.
+- **It writes no firewall rules.** Two daemons that both do delete each other's. `hm-fw` adds one chain,
+  `HM-FORWARD`, which the machine's Docker leads to from `DOCKER-USER`, and one rule for the internet.
+  Without rules of its own Docker does not keep networks apart either, so these rules do: a project gets answers
+  only, from other projects and from the network.
+- **Bridges have fixed names**, `hmbr0` to `hmbr127`, so the rules never change when a project is made. That
+  is also the limit: 128 projects. `hm` picks the bridge itself under a lock.
+- **`"bridge": "none"` is not possible, and `live-restore` must stay on.** In both other cases a starting daemon
+  deletes `docker0`, which belongs to the machine's Docker. So the default network is `hmbr255`, which
+  nothing uses.
+- **Addresses** come from 10.213.0.0/16, or the next free range up to 10.254. The choice is in `/etc/hm/net` and stays,
+  because existing networks have addresses from it.
+- **Rules of yours in `DOCKER-USER`** do not count for new projects, because `HM-FORWARD` comes first there and ends with
+  "accept". Behind them, Docker's own rules would drop everything. `hm setup` says so when it finds any.
+- **Old projects** keep the unchanged scripts of 0.2, in the folder `v02` of the package. They are from the newest 0.2, and
+  the package refuses to replace a newer one, because its projects would go back to older commands. `hmlib/old.py` looks
+  first whether a command is about one of them, and then becomes that script. It never needs `hm-docker`, so
+  old projects also work before `hm setup` and while that service is down.
+- **One set of commands for both.** `hm run app -- COMMAND`, `hm git` and `hm window` become what 0.2 has for them; `hm set`, `hm stop`
+  and `hm rm` say what to do instead. `hm update tools` is about the tools, so an old project of that name stays old.
+- **Refused for now:** firewalld and Docker's nftables rules, which ignore `DOCKER-USER`, and Docker older
+  than 28, with which it was never tried.
+- **Rejected:** changing the machine's Docker and moving all projects at once. It was built, and one failed step
+  would have taken every project down.
+
+`hm setup` takes back everything it added when the service does not start. `hm setup --undo` stops it and
+keeps the data, the ID ranges and the network range, so that `hm setup` finds all projects again.
 
 ## One permanent container
 
@@ -46,7 +84,7 @@ and keeps it. Nothing is built, and no `hm` command replaces it.
 
 ## Root inside is not root outside
 
-`hm setup` turns on Docker's `userns-remap` for the whole machine, with this map:
+`hm-docker` runs with `userns-remap`, with this map:
 
 | In the container | On the host |
 |---|---|
@@ -70,11 +108,11 @@ hands out container IDs in the order of those lines.
 - **Plain `docker run --privileged` does not start in a project.** It wants a new, writable `/sys`, and
   the kernel refuses that inside this user namespace. With `-v /sys:/sys` it gets the project's own
   `/sys` and starts. In the break-out tests it did not get out of the project with that.
-- **Cost:** the setting is for the whole Docker daemon. It hides older containers and images,
-  works for one `hm` user per machine, and makes Docker use the older `overlay2` storage.
+- **Cost:** it is a setting for a whole daemon, works for one `hm` user per machine, and makes Docker use
+  the older `overlay2` storage.
 - **Root inside can undo a read-only mount**, because it owns the mount namespace. So the shared
   tools must also belong to a user that no project has.
-- **The Docker inside uses 10.213.0.0/16** for its networks. With Docker's usual range it would take
+- **The Docker inside uses 10.212.0.0/16** for its networks. With Docker's usual range it would take
   172.17.0.1 for itself, and the project could not reach a server on the host at that address.
 - A container still shares the kernel. This is weaker than a VM.
 - **Rejected: the host's Docker socket.** Whoever can use it can mount `/`, so it gives agents
@@ -83,9 +121,8 @@ hands out container IDs in the order of those lines.
   `docker:PORT` instead of `localhost`, and in the experiment for 0.3.0 its daemon did not start
   together with the remap.
 
-`hm setup` also sets `live-restore`, so containers keep running while Docker restarts. Docker
-supports that for patch releases, not for every larger upgrade. If Docker does not answer
-after the change, `hm setup` puts the old settings back.
+`live-restore` lets containers keep running while `hm-docker` restarts. Docker supports that for patch
+releases, not for every larger upgrade.
 
 ## Same path inside and outside
 
@@ -101,9 +138,9 @@ sockets of tmux, the SSH agent and Docker are there.
 
 **Rejected: a project inside the folder of another one.** An agent in the outer one could replace the
 inner folder with a link to `~/.ssh`, and Docker would follow it at the next start. `hm` checks for links
-before it starts a project, but Docker starts containers by itself when the machine starts. Projects
-like that from 0.2 are carried over with a warning, and only `hm` starts them. A link that is swapped
-in the moment between the check and the start would still work.
+before it starts a project, but Docker starts containers by itself when the machine starts. A link that is
+swapped in the moment between the check and the start would still work. A folder of an old project is refused
+in the same way, as the agents of both would overwrite each other's work.
 
 ## Isolated projects
 
@@ -358,14 +395,14 @@ option or a word of it: `hm setup --check`, `hm update tools`, `hm set app port+
   pipe, with `NO_COLOR` or with `TERM=dumb` it is the same text with nothing added. Below 60
   columns a table becomes a list. A command in a message is never broken, because people copy it.
 - Results go to stdout, and questions and messages to stderr.
-- The commands of 0.2 are in `hmlib/old.py` until at least 1.0. They name the new command only when
+- The commands of 0.2 are in `hmlib/oldcommands.py` until at least 1.0. They name the new command only when
   stderr is a terminal, so scripts see no difference.
 - **`hm ls`** asks the Docker of every running project at the same time, each for at most 5 seconds. Only the
   exit code counts, because root in a project can print anything. Without an answer in the project's first
   minute it says `starting`, after that `not answering`.
 - **Tab:** the shell files in `completion/` only ask `hm __complete LINE` and show its answer, so all
   three shells know the same. `hmlib/complete.py` reads files and never asks Docker, because it has to
-  answer at once. So it does not know the accounts of an isolated project. It passes on only names
+  answer at once. So it does not know the accounts of an isolated project or of one from 0.2. It passes on only names
   of plain characters.
 
 ## Settings
@@ -375,27 +412,50 @@ every load and never executed. Settings of a newer `hm` that this one does not k
 
 ## Updates and stored data
 
-`hm update` is the one way to a newer `hm`. A number in `state.json`, the layout, says how the data
-on this machine is stored: 2 for `hm` 0.2, 3 for 0.3. `hmlib/migrations.py` has one step for each
-change of layout and runs them in order, so versions can be skipped.
+`hm update` is the one way to a newer `hm`.
 
 - **The new version decides.** Only it knows what it needs. So the old `hm` unpacks the new package
   and runs its `hm update --plan` before the install. If something is in the way, nothing is
-  installed. After the install the new `hm` runs the steps.
-- Every other command stops when the layout does not fit, and says to run `hm update`. So the rest
-  of the code knows only one layout.
-- A step copies what it changes to `~/.local/share/harness-manager/backup` first, counts only after
-  its own check passes, can run again after a crash, and deletes no old data.
-- **The step from 0.2** copies logins and Git settings out of the old volumes before it changes
-  Docker, because Docker hides those volumes afterwards. It compares every copy first.
+  installed. After the install the new `hm` runs `--finish`. In 0.3.0 both only say what happens to old projects.
+- **Back to 0.2 is refused while `hm-docker` is on**, by `install.sh` and by the package's `prerm`: new projects start
+  with files from the package that 0.2 does not have.
 - **Rejected:** moving data in the package's `postinst`. It runs as root, cannot ask, and does not
   know whose projects these are.
+
+## Moving a project from 0.2
+
+`hm update PROJECT` and `hm update --undo PROJECT`, in `hmlib/move.py`.
+
+- **One file decides.** With `projects/NAME.json` a project is new, without it old. A move writes that file as
+  its last step, and going back sets it aside before the old side starts. So a cut at any moment leaves the project
+  on one side, and running the command again finishes it.
+- **Both sides never run at once**, because they share the folder. The new container exists before the file
+  does, and Docker starts it again with the machine. So a mark, `moving/NAME.unfinished`, is there during a move,
+  and before an old project is used `hm` looks for it, waits for a move that goes on, and stops what a dead one left.
+  A new project that came from 0.2 does not start while its old containers run. `hm` does not stop those without
+  asking: only someone who started them by hand can be the reason.
+- **Going back starts the same containers.** One exception: with Docker 28.0.4 on Ubuntu, the private Docker of 0.2
+  cannot start a second time ("rootlesskit: operation not permitted"), also after a restart of the machine's Docker.
+  It seems that a privileged container gets its AppArmor profile only when it is made. Docker 29 does not have
+  this. `hm` then removes only that container and lets the scripts of 0.2 make it again. Its data is in volumes.
+- **Sign-ins are never copied**, not even into a temporary file. A refresh token works once, so of two copies the
+  first one to use it logs the other out. `SIGN_INS` in `move.py` has the file names; a new tool needs a line there.
+- **The accounts volume is read while other old projects write to it.** `tar` ends with 1 then, which is fine. The
+  end of the copy is checked. The container for this uses an image of 0.2 that is there, sees only that volume,
+  read-only, and has no network.
+- **Merging:** what is missing is added. A file that is an unchanged beginning of the old one is replaced by it,
+  which is what a conversation is that went on in the old setup. In all other cases the new one stays, and the old one
+  goes to `from-0.2`. The accounts folder is only written through open folders, without following links.
+- **Rejected:** carrying changes back, or a second time. That needs a merge of settings and logins for a rare case.
+- **Rejected:** changing the owner of files that containers wrote into the folder. It would break the way back.
 
 ## Packaging
 
 The `.deb` puts everything in `/usr/share/harness-manager`. It cannot install Docker from
 `postinst`, since apt holds its lock then, so `hm setup` does that. It raises the kernel's limit
-on file watchers, which all projects share, and never lowers it. `install.sh` checks a SHA-256
+on file watchers, which all projects share, and never lowers it. The package brings `hm-docker.service`, which
+stays off until `hm setup`. An update never restarts it, and removing the package stops it and keeps its data.
+The build takes the scripts of 0.2 from the tag in `v02` of `build-deb.sh`. `install.sh` checks a SHA-256
 file from the same release: that catches damaged downloads, not a compromised release.
 
 ## Docker group without a new login

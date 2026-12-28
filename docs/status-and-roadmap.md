@@ -5,22 +5,46 @@ for the current state.
 
 ## Verified
 
-**The design, by an experiment in CI** (commit a7fd3a6, on Ubuntu 24.04 with Docker 28.0.4 and
-Ubuntu 26.04 with Docker 29.4.2). It did not use `hm` itself:
+**The design, by two experiments in CI** (Ubuntu 24.04 with Docker 28 and Ubuntu 26.04 with Docker 29). They did
+not use `hm` itself:
 
 - Docker inside a container that is not privileged, under `userns-remap`: build, Compose with a
   health check, services on `localhost`, nested memory limits
 - `sudo apt install`; files by `dev` belong to the owner on the VM; a setuid file by root does not
   belong to root there
 - Agents and the Docker inside keep running when Docker on the VM restarts
-- Docker, services and installed packages are back after the project restarts
+- Two Docker daemons beside each other, with the firewall rules of only one
 
 Its test of an escape from a privileged nested container proved nothing, because that container
 never started. The break-out tests below replace it.
 
-**0.3.0 itself, on real Docker in CI.** `docs/development.md` lists the jobs:
+**Beside a real project of 0.2.2 or 0.2.4, in the CI job `side-by-side`** (Ubuntu 24.04 with and without ufw, and 26.04, both
+also with Docker 29.10.2 from the start). While
+0.3 was installed, set up, used, restarted, stopped, undone and removed:
 
-- A whole life of a project on Ubuntu 24.04 (Docker 28.0.4) and 26.04 (Docker 29.4.2): `hm init`,
+- No probe of the old project failed: its port from this machine and from another one, its private Docker, the
+  internet from it and from a container in it, and three connections that stayed open all the time
+- An `hm acp` session with it kept answering
+- Its containers, volumes, networks and settings file, the machine's Docker process, and all firewall rules that are not
+  `hm`'s were the same after every step
+- A failed `hm setup` left nothing behind
+- Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
+  start of the machine, which the test imitates in both orders
+
+**Moving a real project of 0.2.2, 0.2.4, or 0.2.5 as it was before its release, and taking it back, in the CI job `move`**
+(Ubuntu 24.04 with Docker 28.0.4 and 29.10.2, and 26.04 with 29.10.2):
+
+- Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
+- From 0.2.4 on, a login made with `gt` itself was there too, and from 0.2.5 on, conversations with workers of `acpx` went on
+- Killed three times on the way: using the old project brought it back, and `hm update` finished the move
+- After a lost connection, and after Ctrl-C twice, the old project ran again without another command
+- Postgres, MySQL, MariaDB and a volume came along with the commands of the guide
+- With Docker 28.0.4 the private Docker of 0.2 could not start again, and `hm` repaired it each time
+- No probe of another old project failed meanwhile, and its editor session kept answering
+
+**The rest of 0.3.0, in `hm`'s own Docker service, on real Docker in CI.** `docs/development.md` lists the jobs:
+
+- A whole life of a project on Ubuntu 24.04 and 26.04: `hm init`,
   Docker and Compose inside, `sudo apt install`, two accounts at once, ACP with all three tools,
   ports and memory without a restart, a restart of Docker, a container removed by hand, `hm rm`
 - Isolated projects: no host mount except `hm`'s guest folder, their own accounts, with and without
@@ -33,7 +57,7 @@ never started. The break-out tests below replace it.
   mouse (click, wheel, copying), also inside another tmux
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
-- `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
+- `install.sh` on Ubuntu 24.04 and 26.04, in a container without a running Docker
 - Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
   each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
   and address, also when the project's `.env` has another key. No tool can make a file without `--approve-all`,
@@ -41,12 +65,11 @@ never started. The break-out tests below replace it.
   busy. A problem with Antigravity is only a warning, because it is not pinned
 - New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
   plain `qwen` in `hm enter`, and as a worker with its own key
-- The move from 0.1.0, 0.2.1, 0.2.4, and 0.2.5 as it was before its release, with conversations of workers that go on
-  afterwards; back with `hm update --undo`, and forward again
-- Releases with the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
-  has other test jobs before `release`, and has not published anything yet
+- Releases with most of the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
+  has other test jobs before `release`, and has not published anything yet. No trial version came out yet
 
-**Break-out attempts**, by the optional `packaging/break-out.sh`, on the same two systems. None got out:
+**Break-out attempts**, by the optional `packaging/break-out.sh`, against projects in `hm`'s own Docker service, on the
+same two systems, each with the Docker that the test machine has and with 29.10.2. None got out:
 
 - From root in a project, and from containers inside it with all capabilities or `--privileged`, also with
   the project's root folder, network or processes: kernel settings, the disk and a file of the machine
@@ -64,12 +87,18 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 ## Not verified
 
 - Real harness logins and prompts, and real numbers in the usage bar. CI has no accounts
-- Continuing a real conversation after a restart
+- Continuing a real conversation after a restart, or after a move from 0.2. For Antigravity that may not work
+- The commands for databases in `docs/migrating.md` with large databases, other versions, or an app on top. CI runs them
+  with one small table each
+- After `hm rm` of a project that moved, with Docker 28.0.4: the old one has to be taken down with the commands
+  of 0.2 before it starts, see [migrating](migrating.md). That loses
+  programs that were installed by hand in its container
 - `acpx` with real logins and real models: whether they use the skill by themselves, and what Claude's auto
   mode says to a call with `--approve-all`. A worker's job of more than 10 minutes. The 150 to 400 MB for a worker
   were measured once, outside a container
 - New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
-- Break-out attempts from an isolated project with Docker inside, and through holes in the kernel
+- Break-out attempts from an isolated project with Docker inside, and through holes in the kernel. Break-out attempts
+  from a new project against the old ones, other than reaching their ports
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that can reach port
   26218 inside the container, so use `fj --host URL auth add-token`
@@ -77,10 +106,10 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 - `hm window` from a phone, or over a bad connection. `escape-time` is 0, the maintainer's setting: there,
   tmux 3.3a to 3.5a can take an arrow key for Esc. If that happens, 20 to 50 ms helps
 - The icons of `hm window` in a real terminal with a Nerd Font
-- A reboot of the machine. CI restarts Docker and the project only
-- `hm setup` on Debian 13 with a running Docker. CI tests only the install there
-- Fedora as the host, with SELinux. It is planned as the second supported system next to Ubuntu;
-  now it is only tested as a base image
+- A real reboot of the machine. CI only imitates one
+- Debian as the host. It is not promised, and no CI job has it
+- Fedora as the host, with SELinux. It becomes the second supported system before the normal 0.3.0, see below. Now it is
+  only tested as a base image
 - arm64
 - Larger Docker upgrades while projects run
 
@@ -100,6 +129,24 @@ Limits of `acpx`: prompts that wait in the queue are lost when the project stops
 cancelled job also ends with exit code 0; if a tool cannot load an old conversation, acpx starts
 a new one without saying so; Antigravity cannot ask the coordinator multiple-choice questions.
 
+## Limits of running beside 0.2
+
+- Databases, images and sign-ins do not move with a project. `hm setup` does not copy old settings or API keys for a
+  first trial; they come with the first project that moves.
+- The old containers and volumes of a project that moved stay. There is no command yet that removes them.
+- `hm` does not work with firewalld, with Docker's nftables rules, or with Docker older than 28.
+- **So not on a normal Fedora yet.** Missing for it: rules for firewalld, an SELinux label for `/var/lib/hm-docker`, and in the
+  `.rpm` what the `.deb` has: `hm-docker.service`, `hm-fw`, the scripts of 0.2 in `v02`, and the steps before a removal.
+- Rules of yours in the firewall chain `DOCKER-USER` count for old projects and other containers, but not for new projects.
+- A new project can reach every port of containers in a Docker network whose bridge you gave a name of your own
+  (`com.docker.network.bridge.name`). Docker's rules protect the others, `docker0` and `br-*`, also those of old projects.
+- Ubuntu may restart `hm-docker` after an update of Docker or its libraries. Agents go on, but the ports of new
+  projects are closed for some seconds.
+- At most 128 projects, with IPv4 only.
+- A VPN that starts later can use the same addresses as `hm`'s projects. `hm setup --check` names it.
+- Something that empties the firewall, such as `iptables -F`, cuts new projects off until `sudo systemctl restart
+  hm-docker`. For the machine's Docker the same is true, with its own service.
+- Both Dockers share the disk, the memory and the kernel. Give new projects a memory cap.
 ## Known security limits
 
 Do not use a normal project for code you do not trust. An isolated project avoids the first two

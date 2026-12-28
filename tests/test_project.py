@@ -5,7 +5,7 @@ import stat
 import threading
 from unittest import mock
 
-from hmlib import config, plan, project, ui
+from hmlib import config, disk, plan, project, ui
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest
@@ -128,42 +128,6 @@ class Create(ProjectTest):
         self.assertIn("dev", self.docker.calls[at])
         self.assertEqual(self.docker.calls[at + 1][-2:], ["/opt/hm/git-login", "sync"])   # so SSH addresses work too
 
-    def test_newer_git_settings_are_kept_when_old_ones_arrive(self):
-        """The shell line itself, for a project that was in 0.3 before."""
-        tar = config.private_dir(config.paths().data_dir / "moving") / "app.tar"
-        tar.write_bytes(b"x")
-        project.create(self.p)
-        line = next(c for c in self.docker.calls if "tar -xf" in c[-1])[-1]
-        old = self.home / "old/git"
-        old.mkdir(parents=True)
-        (old / "config").write_text("old")
-        packed = subprocess.run(["tar", "-cf", "-", "-C", old.parent, "."], capture_output=True, check=True).stdout
-        for name, now, copied in (("new", "", False), ("used", "newer", True)):
-            home = self.home / name
-            (home / ".config/git").mkdir(parents=True)
-            (home / ".config/git/config").write_text(now)
-            for _ in range(1 + copied):   # again after it was cut off: the copy stays the first one
-                subprocess.run(["sh", "-c", line.replace("/home/dev", str(home))], input=packed, check=True, stdout=subprocess.DEVNULL)
-            self.assertEqual((home / ".config/git/config").read_text(), "old")
-            self.assertEqual([f.read_text() for f in home.glob(".config-before-update-*/git/config")], ["newer"] if copied else [])
-
-    def test_every_move_keeps_the_git_settings_that_it_replaces(self):
-        home, tar = self.home / "dev", config.private_dir(config.paths().data_dir / "moving") / "app.tar"
-        (home / ".config").mkdir(parents=True)
-        for n in range(3):
-            (home / ".config/login").write_text(f"made in 0.3, {n}")
-            tar.write_bytes(b"x")
-            os.utime(tar, (1900000000 + n, 1900000000 + n))
-            project._unfinished(self.p).parent.mkdir(parents=True, exist_ok=True)
-            project._unfinished(self.p).touch()
-            self.docker.calls.clear()
-            project.create(self.p)
-            line = next(c for c in self.docker.calls if "tar -xf" in c[-1])[-1].replace("tar -xf - -C .config", "true").replace("/home/dev", str(home))
-            said = subprocess.run(["sh", "-c", line], check=True, capture_output=True, text=True).stdout
-            kept = {f.read_text() for f in home.glob(".config-before-update-*/login")}
-            self.assertEqual(kept, {f"made in 0.3, {i}" for i in range(n + 1)})
-            self.assertIn("~/.config-before-update-20", said)
-
     def test_a_project_inside_another_one_starts_only_with_hm(self):
         """hm makes none, but 0.2 did. An agent in the outer one can put a link where the inner folder is."""
         inner = Project("inner", self.folder("ws/app/inner"), "node")
@@ -239,8 +203,21 @@ class Running(ProjectTest):
         self.made()
         project.stop(self.p)
         self.docker.on("start hm-app", err="network hm-app not found", code=1)
-        with self.assertRaisesRegex(HmError, "app does not start.*network hm-app not found\n.*docker rm hm-app"):
+        with self.assertRaisesRegex(HmError, "app does not start.*network hm-app not found\n.*docker -H unix:///run/hm-docker.sock rm hm-app"):
             project.ensure_running(self.p)
+
+    def test_every_network_gets_its_own_bridge(self):
+        """The firewall rules of hm's Docker know the projects by these names."""
+        self.docker.networks.update(bridge={}, other={})
+        self.docker.on("network inspect -f", out="\nhmbr0\nhmbr2\nhmbr255\n")
+        project.create(self.p)
+        create = self.docker.find("network", "create")[0]
+        self.assertIn("com.docker.network.bridge.name=hmbr1", create)
+
+    def test_too_little_disk_space(self):
+        with mock.patch.object(disk, "free", lambda *_: 9 << 30), self.assertRaisesRegex(HmError, "9.0 GB is free.*Nothing was changed"):
+            project.create(self.p)
+        self.assertEqual((self.docker.containers, self.docker.volumes, self.docker.networks), ({}, {}, {}))
 
     def test_docker_is_down(self):
         self.docker.on("inspect", err="Cannot connect to the Docker daemon", code=1)

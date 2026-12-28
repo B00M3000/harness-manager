@@ -155,9 +155,23 @@ with `https://` and with SSH addresses.
 | Get newer harnesses and Git CLIs | `hm update tools`, or one: `hm update tools claude` |
 | See the version of `hm`, or of the tools too | `hm --version`, `hm --version --verbose` |
 | Check that everything is in order | `hm setup --check` |
-| Prepare Docker, or repair that | `hm setup` |
+| Add `hm`'s own Docker service, or repair it | `hm setup` |
+| Turn it off; projects and data are kept | `hm setup --undo` |
+| Look at it with Docker's own commands | `docker -H unix:///run/hm-docker.sock ps` |
 | Connect an editor | See [editors](editors.md) |
 | Get help | `hm --help`, `hm run --help`, `hm help migrate` |
+
+## Projects from hm 0.2
+
+They are under "Old setup (0.2)" in `hm ls`, and keep the commands of 0.2: `up`, `down`, `run`, `enter`, `auth`,
+`acp`, `accounts`, `config` and `build`. The guide: `hm help migrate`.
+
+| I want to | Command |
+|---|---|
+| Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
+| The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
+| Take it back | `hm update --undo app` |
+| Finish a move that was cut off | `hm update app` again. To leave it in the old setup, start it with `up` instead |
 
 ## Where things are
 
@@ -168,3 +182,6 @@ with `https://` and with SSH addresses.
 | Tool logins, all normal projects | `~/.local/share/harness-manager/accounts` |
 | Git logins kept with `--save` | `~/.local/share/harness-manager/git` |
 | The project's home folder, Git logins, conversations with workers, Docker images and data | In the project. They stay until `hm rm` |
+| All of that on the disk, for all new projects | `/var/lib/hm-docker` |
+| Old files that differed from new ones at a move | `~/.local/share/harness-manager/from-0.2` |
+| Settings of a project from `hm` 0.2 | `~/.config/harness-manager/app.env` |

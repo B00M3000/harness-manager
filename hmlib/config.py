@@ -1,4 +1,5 @@
 """Saved settings and the checks for everything a user types. Settings are data: JSON, never executed."""
+import contextlib
 import ipaddress
 import json
 import os
@@ -26,7 +27,7 @@ RESERVED = ("tools", "remap", "update")
 PORTD = 19999   # guest/portd.py listens here in every project
 # Folders of the machine itself. In them, or in one around them, are sockets of your other programs and of
 # Docker, and an agent that can use one of those is outside its project.
-SYSTEM = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/boot", "/var/lib/docker", "/var/lib/containerd")
+SYSTEM = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/boot", "/var/lib/docker", "/var/lib/hm-docker", "/var/lib/containerd")
 SHARED = ("/tmp", "/var/tmp", "/dev/shm")   # a folder in one of these is fine
 
 
@@ -202,7 +203,10 @@ def check_folder(value):
 
 def check_apart(folder):
     """No project in the folder of another one. An agent in the outer one could put a link where the inner
-    folder is, to a folder of yours, and Docker would give that to the inner project."""
+    folder is, to a folder of yours, and Docker would give that to the inner project. And no project in a
+    folder that hm 0.2 works in."""
+    from . import old
+    old.check_folder(folder)
     for p in all_projects():
         if not p.isolated and p.dir != folder and (inside(folder, p.dir) or inside(p.dir, folder)):
             where = f"inside the project {p.name} ({p.dir})" if inside(folder, p.dir) else f"around the project {p.name} ({p.dir})"
@@ -239,10 +243,21 @@ def write_private(path, text):
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temp, path)
+        rename(temp, path)
     except BaseException:
-        os.unlink(temp)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp)
         raise
+
+
+def rename(file, target):
+    """In one step, and still so after a power cut."""
+    os.replace(file, target)
+    folder = os.open(os.path.dirname(target), os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def settings_file(name):
@@ -253,8 +268,13 @@ def exists(name):
     return settings_file(name).is_file()
 
 
-def load(name):
-    file = settings_file(name)
+def aside_file(name):
+    """The settings of a project that went back to hm 0.2. Without its settings file, it is an old project again."""
+    return settings_file(name).parent / "back" / f"{name}.json"
+
+
+def load(name, file=None):
+    file = file or settings_file(name)
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -330,5 +350,5 @@ def find_here(cwd):
 
 
 def old_settings():
-    """Settings files of hm 0.2 that were not moved yet. hm update moves them."""
+    """Settings files of hm 0.2. They stay where they are, see old.py."""
     return sorted(paths().config_dir.glob("*.env"))

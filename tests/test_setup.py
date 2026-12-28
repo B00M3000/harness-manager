@@ -1,19 +1,18 @@
 """hm setup on a pretended machine: the files are in a temporary folder, sudo is left out, and systemctl,
-useradd and dockerd are stand-ins. No test touches the real /etc."""
+useradd, ip and dockerd are stand-ins. No test touches the real /etc."""
 import contextlib
 import io
+import ipaddress
 import json
 import os
 import pwd
-import signal
 import subprocess
 from unittest import mock
 
-from hmlib import config, docker, migrations, move, setup
+from hmlib import config, disk, docker, project, setup
 from hmlib.errors import HmError
 
 from tests.fake import HmTest
-from tests import test_move
 
 UID, GID = os.getuid() or 1000, os.getgid() or 1000
 OTHERS = "me:100000:65536\nyou:165536:65536\n"
@@ -31,10 +30,6 @@ def ids(text):
 
 
 class SubidText(HmTest):
-    def test_projects_go_by_their_own_name(self):
-        config.save(config.Project("app", str(self.folder("ws/app")), "node:24-trixie"))
-        self.assertEqual(setup._shown(["hm-app", "hm-app-port-3000", "hm-other", "my-db"]), "app, hm-other, my-db")
-
     def test_new(self):
         self.assertEqual(setup.subid_text("", 1000, 1000000), "hm-remap:1000000:1000\nhm-remap:1000:1\nhm-remap:1001001:64535\n")
 
@@ -78,46 +73,58 @@ class SubidText(HmTest):
             setup.subid_text(setup.subid_text("", 1000, 1000000), 1001, 1000000)
 
 
-class DaemonJson(HmTest):
-    def test_new(self):
-        for old in ("", "{}", " \n"):
-            self.assertEqual(json.loads(setup.daemon_json(old)),
-                             {"userns-remap": "hm-remap", "live-restore": True, "features": {"containerd-snapshotter": False}})
+class Texts(HmTest):
+    def test_docker_json(self):
+        data = json.loads(setup.docker_json("10.220", {}))
+        # Without these two, a Docker deletes docker0 when it starts, and that is the machine's Docker's.
+        self.assertIs(data["live-restore"], True)
+        self.assertEqual(data["bridge"], "hmbr255")
+        # Its own firewall rules would cut off the containers of the machine's Docker.
+        self.assertEqual((data["iptables"], data["ip6tables"]), (False, False))
+        self.assertEqual((data["userns-remap"], data["features"]), ("hm-remap", {"containerd-snapshotter": False}))
+        self.assertEqual(data["default-address-pools"], [{"base": "10.220.0.0/17", "size": 24}])
+        self.assertEqual(data["hosts"], ["unix:///run/hm-docker.sock"])
+        for key in ("data-root", "exec-root", "pidfile"):
+            self.assertIn("hm-docker", data[key])
 
-    def test_merges(self):
-        old = '{"log-driver": "local", "features": {"cdi": true, "containerd-snapshotter": true}, "live-restore": false}'
-        self.assertEqual(json.loads(setup.daemon_json(old)), {
-            "log-driver": "local", "features": {"cdi": True, "containerd-snapshotter": False}, "live-restore": True, "userns-remap": "hm-remap"})
+    def test_what_comes_from_the_machines_docker(self):
+        theirs = {"dns": ["10.0.0.2"], "registry-mirrors": ["https://m"], "proxies": {"http-proxy": "http://p"}, "insecure-registries": [],
+                  "live-restore": False, "iptables": True, "bridge": "none", "data-root": "/data", "hosts": ["tcp://0.0.0.0"], "userns-remap": "x"}
+        plain, data = json.loads(setup.docker_json("10.213", {})), json.loads(setup.docker_json("10.213", theirs))
+        self.assertEqual({k: v for k, v in data.items() if plain.get(k) != v}, {k: theirs[k] for k in ("dns", "registry-mirrors", "proxies")})
 
-    def test_again_changes_nothing(self):
-        new = setup.daemon_json('{"dns": ["1.1.1.1"]}')
-        self.assertEqual(setup.daemon_json(new), new)
-        odd = json.dumps(json.loads(new))   # the same settings, written in another way
-        self.assertEqual(setup.daemon_json(odd), odd)
-
-    def test_refuses(self):
-        for old, why in (("{", "not valid JSON"), ("[]", "does not look like"), ('{"features": 1}', "does not look like"),
-                         ('{"userns-remap": "default"}', "in its own way")):
-            with self.assertRaisesRegex(HmError, why):
-                setup.daemon_json(old)
+    def test_free_net(self):
+        nets = setup.networks("2: eth0    inet 192.168.1.5/24 brd 192.168.1.255 scope global eth0\\n"
+                              "default via 10.213.0.1 dev eth0\n0.0.0.0/1 via 10.8.0.1 dev tun0\n128.0.0.0/1 via 10.8.0.1 dev tun0\n"
+                              "10.213.4.0/24 dev hmbr3 proto kernel\nlocal 172.17.0.1 dev docker0 table local\n172.18.0.0/16\n")
+        self.assertEqual([str(n) for n in nets], ["192.168.1.0/24", "172.17.0.1/32", "172.18.0.0/16"])
+        self.assertEqual(setup.free_net(nets), "10.213")
+        for taken, free in ((["10.213.200.0/24"], "10.214"), (["10.208.0.0/12"], "10.224"), (["10.213.0.0/16", "10.214.1.1/32"], "10.215")):
+            self.assertEqual(setup.free_net([ipaddress.ip_network(n) for n in taken]), free)
+        with self.assertRaisesRegex(HmError, "VPN"):
+            setup.free_net([ipaddress.ip_network("10.0.0.0/8")])
 
 
 class Machine(HmTest):
-    """A machine with Docker, where the user is in the docker group."""
+    """A machine with Docker, where the user is in the docker group. Docker of hm is off."""
 
     def setUp(self):
         super().setUp()
         self.etc = self.home.parent / "etc"
-        (self.etc / "docker").mkdir(parents=True)
-        self.daemon, self.before = self.etc / "docker/daemon.json", self.etc / "docker/daemon.json.before-hm"
-        for name in ("subuid", "subgid"):
-            (self.etc / name).write_text(OTHERS)
-        self.docker.info["SecurityOptions"] = ["name=apparmor"]
-        self.sudo, self.user, self.accepts, self.starts, self.out = [], False, lambda data: True, lambda data: True, io.StringIO()
-        self.docker_works = True
+        for name in ("docker", "hm", "wants"):
+            (self.etc / name).mkdir(parents=True)
+        self.daemon, self.enabled, self.config, self.net = self.etc / "docker/daemon.json", self.etc / "wants/hm-docker", self.etc / "hm/docker.json", self.etc / "hm/net"
+        self.daemon.write_text('{"dns": ["10.0.0.2"], "log-driver": "journald"}')
+        for name in ("subuid", "subgid", "unit", "dockerd"):
+            (self.etc / name).write_text(OTHERS if name.startswith("sub") else "")
+        self.ran, self.user, self.accepts, self.starts, self.out = [], False, True, True, io.StringIO()
+        self.version, self.active, self.addresses, self.firewall, self.rules = "28.0.4", set(), "", "", ""
+        self.service(False)
         for target, name, value in (
-                (setup, "SUBUID", str(self.etc / "subuid")), (setup, "SUBGID", str(self.etc / "subgid")), (setup, "DAEMON", str(self.daemon)),
-                (setup, "BEFORE", str(self.before)), (setup, "runner", self.runner), (setup, "_systemd", lambda: True),
+                (setup, "SUBUID", str(self.etc / "subuid")), (setup, "SUBGID", str(self.etc / "subgid")), (setup, "THEIRS", str(self.daemon)),
+                (setup, "NET", str(self.net)), (setup, "CONFIG", str(self.config)), (setup, "ENABLED", str(self.enabled)),
+                (setup, "UNIT", str(self.etc / "unit")), (setup, "DOCKERD", str(self.etc / "dockerd")), (disk, "DATA", str(self.etc / "data")),
+                (setup, "runner", self.runner), (setup, "_systemd", lambda: True), (setup, "WAIT", 2),
                 (setup, "_has_user", lambda: self.user), (setup, "_members", lambda group: [pwd.getpwuid(os.getuid()).pw_name]),
                 (setup.shutil, "which", lambda name: "/usr/bin/" + name), (setup.time, "sleep", lambda s: None),
                 (setup.os, "geteuid", lambda: UID), (docker, "join_group", lambda command: None)):
@@ -125,346 +132,316 @@ class Machine(HmTest):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def service(self, runs):
+        self.docker.rules = [] if runs else [([], "", "Cannot connect", 1)]
+
     def runner(self, argv, input=None, text=None, stdout=None):
-        self.sudo.append(argv)
-        args, code = [a for a in argv if a != "sudo"], 0
+        self.ran.append(argv)
+        args, code, out = [a for a in argv if a != "sudo"], 0, ""
+        if args[0] == "timeout":
+            args = args[2:]
         if args[0] == "useradd":
             self.user = True
-        elif args[0] == "dockerd":
-            code = 0 if self.accepts(json.loads(open(args[-1]).read())) else 1
-        elif args[0] == "systemctl" and args[1] == "restart":
-            data = json.loads(self.daemon.read_text())
-            self.docker_works = bool(self.starts(data))
-            self.docker.rules = [] if self.docker_works else [(["version"], "", "Cannot connect", 1), (["info"], "", "Cannot connect", 1)]
-            self.docker.info["SecurityOptions"] = ["name=apparmor"] + (["name=userns"] if data.get("userns-remap") else [])
-        elif args[0] not in ("systemctl", "groupadd", "usermod", "curl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
+        elif args[0] == "userdel":
+            self.user = False
+        elif args[0] == str(self.etc / "dockerd"):
+            if args[1] == "--version":
+                out = f"Docker version {self.version}, build x\n"
+            else:
+                code = 0 if self.accepts else 1
+        elif args[0] == "systemctl":
+            code = self.systemctl(*args[1:])
+        elif args[0] == "ip":
+            out = self.addresses if "addr" in args else ""
+        elif args[0] == "iptables":
+            self.assertEqual(args[1:], ["-S", "DOCKER-USER"])
+            out = "-N DOCKER-USER\n-A DOCKER-USER -j HM-FORWARD\n" + self.rules + "-A DOCKER-USER -j RETURN\n"
+        elif args[0] == setup.FIREWALL:
+            code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
+        elif args[0] not in ("groupadd", "usermod", "curl", "journalctl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
             self.assertTrue(all(a.startswith(str(self.etc)) for a in args[1:] if a.startswith("/")), args)
             return subprocess.run(args, input=input, text=text, stdout=stdout)
-        return subprocess.CompletedProcess(argv, code, "")
+        return subprocess.CompletedProcess(argv, code, out)
+
+    def systemctl(self, verb, *args):
+        if verb == "is-active":
+            return 0 if args[0] in self.active else 3
+        self.assertIn(args, ((), ("hm-docker",), ("--now", "hm-docker")), "only hm's own service may be touched")
+        if verb == "enable" and not self.enabled.is_symlink():
+            self.enabled.symlink_to("x")
+        if verb == "disable":
+            self.enabled.unlink(missing_ok=True)
+            self.service(False)
+        if verb in ("start", "restart"):
+            if isinstance(self.starts, BaseException):
+                raise self.starts
+            self.service(self.starts)
+        return 0
 
     def files(self):
-        return {f.name: f.read_text() for f in self.etc.rglob("*") if f.is_file()}
+        return {str(f.relative_to(self.etc)): "" if f.is_symlink() else f.read_text() for f in self.etc.rglob("*") if f.is_file() or f.is_symlink()}
 
     def setup(self, *argv):
         with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
             return setup.setup(list(argv))
 
-    def restarts(self):
-        return [" ".join(c) for c in self.sudo if "restart" in c]
+    def services(self):
+        """What systemctl was asked to do."""
+        return [" ".join(c[c.index("systemctl") + 1:]) for c in self.ran if "systemctl" in c and "is-active" not in c]
+
+    def assert_machine_untouched(self):
+        """The first rule: nothing of the machine's own Docker is stopped, started, changed or hidden."""
+        self.assertEqual(self.daemon.read_text(), '{"dns": ["10.0.0.2"], "log-driver": "journald"}')
+        looks = {("info",), ("ps",), ("inspect",), ("network", "ls"), ("network", "inspect")}
+        for call in self.old_docker.calls:
+            self.assertTrue(tuple(call[:1]) in looks or tuple(call[:2]) in looks, call)
+        for command in self.ran:
+            if "systemctl" not in command:
+                self.assertNotIn("docker.service", " ".join(command))
 
 
 class Setup(Machine):
-    def test_changes_docker(self):
-        self.daemon.write_text('{"dns": ["1.1.1.1"]}')
-        self.daemon.chmod(0o600)
+    def test_adds_the_service(self):
         self.setup("--yes")
-        self.assertEqual(json.loads(self.daemon.read_text()), {
-            "dns": ["1.1.1.1"], "userns-remap": "hm-remap", "live-restore": True, "features": {"containerd-snapshotter": False}})
-        self.assertEqual(self.daemon.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.before.read_text(), '{"dns": ["1.1.1.1"]}')
-        self.assertEqual(self.before.stat().st_mode & 0o777, 0o600)
-        self.assertEqual((self.etc / "subuid").read_text(), OTHERS + f"hm-remap:1000000:1000\nhm-remap:{os.getuid()}:1\nhm-remap:1001001:64535\n")
-        self.assertEqual((self.etc / "subgid").read_text(), OTHERS + f"hm-remap:1000000:1000\nhm-remap:{os.getgid()}:1\nhm-remap:1001001:64535\n")
-        self.assertEqual(sorted(self.files()), ["daemon.json", "daemon.json.before-hm", "subgid", "subuid"])
-        self.assertIn(["sudo", "useradd", "-r", "-U", "-s", "/usr/sbin/nologin", "hm-remap"], self.sudo)
-        # systemd would refuse a fourth start within a minute.
-        lines = [" ".join(c) for c in self.sudo]
-        self.assertEqual(lines[lines.index("sudo systemctl restart docker") - 1], "sudo systemctl reset-failed docker.service")
-        for text in ('+  "userns-remap": "hm-remap"', "+hm-remap:1000000:1000", "Docker restarts", "system user hm-remap"):
-            self.assertIn(text, self.out.getvalue())
-        self.assertEqual(migrations.layout(), migrations.current())
-
-        self.assertEqual(setup.docker_plan(), [])
-        done, self.sudo = self.files(), []
-        self.setup()   # asks nothing, so it needs no terminal
-        setup.change_docker()
-        self.assertEqual((self.files(), self.restarts()), (done, []))
+        self.assertEqual(self.net.read_text(), "HM_NET=10.213\n")
+        self.assertEqual(self.config.read_text(), setup.docker_json("10.213", {"dns": ["10.0.0.2"]}))
+        self.assertEqual(ids((self.etc / "subuid").read_text())[1000], os.getuid())
+        self.assertEqual(self.services(), ["daemon-reload", "reset-failed hm-docker", "enable hm-docker", "start hm-docker"])
+        said = self.out.getvalue()
+        for words in ("The service hm-docker", "10.213.0.0/16", "The same dns as in", "does not change or restart", "Next: hm init"):
+            self.assertIn(words, said)
+        self.assertNotIn("10.0.0.2", said)   # the address of a proxy can hold a password
+        self.assert_machine_untouched()
+        # Again: nothing to do.
+        self.ran.clear()
+        before = self.files()
+        self.setup()
+        self.assertEqual((self.files(), self.services()), (before, []))
+        self.assertNotIn("useradd", str(self.ran))
 
     def test_asks(self):
         before = self.files()
         with self.assertRaisesRegex(HmError, "nothing was changed"):
             self.setup()
-        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: True, readline=lambda: "\n")), self.assertRaisesRegex(HmError, "Docker.s settings were not changed.*hm setup"):
+        self.assertEqual((self.files(), self.services(), self.user), (before, [], False))
+        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: True, readline=lambda: "\n")), self.assertRaisesRegex(HmError, "Nothing was changed"):
             self.setup()
-        self.assertEqual(self.files(), before)
-        self.assertFalse([c for c in self.sudo if c[0] == "sudo"])
+        self.assertEqual((self.files(), self.services(), self.user), (before, [], False))
 
-    def test_same_base_in_both_files(self):
-        (self.etc / "subgid").write_text("x:1000000:65536\n")
+    def test_old_projects(self):
+        config.write_private(config.paths().config_dir / "app.env", "PROJECT_DIR=/x\n")
         self.setup("--yes")
-        for name in ("subuid", "subgid"):
-            self.assertIn("hm-remap:1065536:1000\n", (self.etc / name).read_text())
+        self.assertIn("Your projects of hm 0.2 go on as before: app.", self.out.getvalue())
+        self.assertIn("hm init ~/ws/app-try", self.out.getvalue())
+        self.assert_machine_untouched()
 
-    def test_useradd_writes_to_the_files_too(self):
-        real = self.runner
-
-        def runner(argv, **kw):
-            if "useradd" in argv:
-                with open(self.etc / "subuid", "a") as f:
-                    f.write("hm-remap:231072:65536\n")
-            return real(argv, **kw)
-        with mock.patch.object(setup, "runner", runner):
-            self.setup("--yes")
-        self.assertEqual((self.etc / "subuid").read_text().count("hm-remap:"), 3)
-
-    def test_other_containers(self):
-        self.docker.containers |= {"db": {"State": "running", "Labels": {}}, "idle": {"State": "exited", "Labels": {}},
-                                   "hm-old": {"State": "running", "Labels": {"com.docker.compose.project": "hm-old"}}}
-        with self.assertRaisesRegex(HmError, "older hm"):   # hm update first, or its logins would be hidden
-            self.setup("--yes")
-        self.assertFalse(self.restarts())
-        del self.docker.containers["hm-old"]
-        with self.assertRaisesRegex(HmError, "nothing was changed"):
-            self.setup()
-        self.assertIn("DISAPPEAR FROM DOCKER THIS WAY: db, idle", self.out.getvalue())
-        self.assertFalse(self.docker.find("stop"))
+    def test_a_range_that_is_taken(self):
+        self.addresses = "9: tun0    inet 10.213.7.1/24 scope global tun0"
+        self.old_docker.on("network ls", out="abc\n")
+        self.old_docker.on("network inspect", out="10.214.0.0/16\n")
         self.setup("--yes")
-        self.assertEqual(self.docker.containers["db"]["State"], "exited")   # with live-restore it would run on, unseen
-        self.assertFalse(self.docker.find("rm"))
-
-    def test_docker_does_not_start(self):
-        self.docker.containers["db"] = {"State": "running", "Labels": {}}
-        for old in ('{"dns": ["1.1.1.1"]}', None):
-            with self.subTest(old=old):
-                self.daemon.write_text(old) if old else self.daemon.unlink()
-                self.starts = lambda data: "userns-remap" not in data
-                with self.assertRaisesRegex(HmError, "previous ones are back and Docker runs"):
-                    self.setup("--yes")
-                self.assertEqual(json.loads(self.daemon.read_text()), json.loads(old or "{}"))
-                self.assertEqual(len(self.restarts()), 2)
-                self.assertEqual(self.docker.containers["db"]["State"], "running")
-                self.assertTrue(setup.docker_plan())
-                self.sudo = []
-        self.starts = lambda data: True
-        self.setup("--yes")   # and later it works
-        self.assertEqual(setup.docker_plan(), [])
-
-    def test_a_lost_connection_puts_the_settings_back(self):
-        """SIGHUP while hm waits for Docker, as when SSH drops. A second one must not stop the way back."""
-        real, before = setup._restart_docker, [signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM)]
-        for undo in (False, True):
-            for number in (signal.SIGHUP, signal.SIGTERM):
-                with self.subTest(undo=undo, number=number):
-                    self.docker.containers["db"] = {"State": "running", "Labels": {}}
-                    was = self.daemon.read_text() if self.daemon.exists() else "{}\n"
-
-                    def restart():
-                        os.kill(os.getpid(), number)
-                        return real()
-                    with mock.patch.object(setup, "_restart_docker", restart), self.assertRaisesRegex(HmError, "interrupted.*previous ones are back"):
-                        self.setup("--yes", *(["--undo"] if undo else []))
-                    self.assertEqual(self.daemon.read_text(), was)
-                    self.assertEqual(self.docker.containers["db"]["State"], "running")
-                    self.assertEqual([signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM)], before)
-            self.setup("--yes")
-
-    def test_names_the_way_back_when_docker_is_down(self):
+        self.assertEqual(self.net.read_text(), "HM_NET=10.215\n")
+        # Once projects have addresses from it, it stays, also when something else takes it later.
+        self.addresses = "9: tun0    inet 10.215.7.1/24 scope global tun0"
         self.setup("--yes")
-        self.docker.rules = [(["version"], "", "Cannot connect", 1), (["info"], "", "Cannot connect", 1)]
-        with self.assertRaisesRegex(HmError, "hm setup --undo"):
-            self.setup("--yes")
-        self.daemon.write_text("{}")
-        with self.assertRaisesRegex(HmError, "Cannot reach Docker"):
-            self.setup("--yes")
-
-    def test_docker_ignores_the_settings(self):
-        """It answers, but does not remap: another daemon.json, for example of a Docker from snap."""
-        with mock.patch.object(docker, "remapped", lambda info: False), self.assertRaisesRegex(HmError, "previous ones are back"):
-            self.setup("--yes")
-        self.assertEqual(self.daemon.read_text(), "{}\n")
-
-    def test_docker_never_comes_back(self):
-        self.starts = lambda data: False
-        with self.assertRaisesRegex(HmError, "does not answer.*journalctl"):
-            self.setup("--yes")
-        self.assertNotIn("userns-remap", self.daemon.read_text())
-
-    def test_docker_rejects_the_settings(self):
-        self.accepts = lambda data: False
-        with self.assertRaisesRegex(HmError, "does not accept"):
-            self.setup("--yes")
-        self.assertFalse(self.daemon.exists())
-        self.assertFalse(self.restarts())
-        self.assertFalse(list(self.etc.rglob("*.hm-new")))
-
-    def test_cut_off_before_the_restart(self):
-        self.daemon.write_text('{"dns": ["1.1.1.1"]}')
-        with mock.patch.object(setup, "_restart_docker", side_effect=SystemExit), self.assertRaises(SystemExit):
-            self.setup("--yes")
-        self.assertIn("hm-remap", self.daemon.read_text())
-        self.assertTrue(setup.docker_plan())
-        self.setup("--yes")
-        self.assertEqual(self.before.read_text(), '{"dns": ["1.1.1.1"]}')   # not a copy of hm's own settings
-        self.assertEqual(setup.docker_plan(), [])
+        self.assertEqual(self.net.read_text(), "HM_NET=10.215\n")
+        self.assertEqual(self.setup("--check"), 1)
+        self.assertIn("10.215.7.0/24 is in it", self.out.getvalue())
 
     def test_refuses(self):
-        self.docker.info["SecurityOptions"] = ["name=rootless"]
-        with self.assertRaisesRegex(HmError, "rootless"):
+        cases = {"firewalld is active": lambda: self.active.add("firewalld"),
+                 "with nftables": lambda: self.old_docker.info.update(FirewallBackend={"Driver": "nftables"}),
+                 "Docker 28 or newer.*27.5.1": lambda: setattr(self, "version", "27.5.1"),
+                 "does not run from it": lambda: (self.etc / "unit").unlink(),
+                 "3.0 GB is free": lambda: setattr(disk, "free", lambda *_: 3 << 30)}
+        for words, spoil in cases.items():
+            with self.subTest(words), mock.patch.object(disk, "free", disk.free):
+                before = self.active.copy(), self.version, dict(self.old_docker.info)
+                spoil()
+                files = self.files()
+                with self.assertRaisesRegex(HmError, words + ".*Nothing was changed|from it"):
+                    self.setup("--yes")
+                self.assertEqual((self.files(), self.services(), self.user), (files, [], False))
+                (self.etc / "unit").touch()
+                self.active, self.version, self.old_docker.info = before[0], before[1], before[2]
+        self.setup("--yes")
+
+    def test_a_service_that_does_not_start_leaves_nothing(self):
+        for start in (False, KeyboardInterrupt()):
+            for user in (False, True):
+                self.starts, self.user, before = start, user, self.files()
+                with self.assertRaisesRegex(HmError, "taken back. The Docker that this machine has was not touched"):
+                    self.setup("--yes")
+                self.assertEqual((self.files(), self.user), (before, user))
+        self.assertIn(["sudo", setup.FIREWALL, "down"], self.ran)
+        self.accepts = False
+        with self.assertRaisesRegex(HmError, "does not accept the settings"):
             self.setup("--yes")
-        with mock.patch.object(setup.os, "geteuid", lambda: 0), self.assertRaisesRegex(HmError, "not with sudo"):
+        self.assertEqual(self.files(), before)
+        self.assert_machine_untouched()
+
+    def test_new_settings_that_do_not_work(self):
+        """The service was good before: it gets its earlier settings back, and is not removed."""
+        self.setup("--yes")
+        before = self.files()
+        self.daemon.write_text('{"dns": ["10.0.0.3"]}')
+        real, self.starts = self.systemctl, False
+
+        def once(verb, *args):
+            done = real(verb, *args)
+            self.starts = self.starts or verb == "restart"
+            return done
+        with mock.patch.object(self, "systemctl", once), self.assertRaisesRegex(HmError, "taken back"):
             self.setup("--yes")
-        self.assertFalse(self.restarts())
+        self.assertEqual({**self.files(), "docker/daemon.json": ""}, {**before, "docker/daemon.json": ""})
+        self.assertNotIn("disable", " ".join(self.services()))
+        self.setup("--yes")
+        self.assertIn("10.0.0.3", self.config.read_text())
+        self.assertIn("hm-docker restarts", self.out.getvalue())
+
+    def test_a_service_that_is_down_is_started(self):
+        self.setup("--yes")
+        self.service(False)
+        self.setup("--yes")
+        self.assertIn("hm starts it again", self.out.getvalue())
+        self.assertEqual(self.services()[-1], "restart hm-docker")
+
+    def test_a_service_without_the_safety_rules_is_not_good(self):
+        self.docker.info["LiveRestoreEnabled"] = False
+        with self.assertRaisesRegex(HmError, "taken back"):
+            self.setup("--yes")
+
+
+    def test_the_password_of_a_proxy(self):
+        self.setup("--yes")
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o644)
+        self.daemon.write_text('{"proxies": {"http-proxy": "http://me:secret@proxy.example"}}')
+        self.daemon.chmod(0o644)
+        self.setup("--yes")
+        self.assertIn("secret", self.config.read_text())
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("secret", self.out.getvalue())
+
+    def test_firewall_rules_of_yours(self):
+        self.rules = "-A DOCKER-USER -d 192.168.0.0/16 -j DROP\n"
+        self.setup("--yes")
+        self.assertIn("The firewall chain DOCKER-USER has 1 rules that are not hm's", self.out.getvalue())
 
 
 class InstallDocker(Machine):
     def test_missing_docker(self):
-        with mock.patch.object(setup.shutil, "which", lambda name: None), mock.patch.object(setup, "_members", lambda group: []):
+        (self.etc / "dockerd").unlink()
+        members, groups = [], []
+        with mock.patch.object(setup.shutil, "which", return_value=None), mock.patch.object(setup, "_members", lambda group: members), \
+                mock.patch.object(docker, "join_group", side_effect=lambda command: groups.append(command) or (self.etc / "dockerd").touch()):
             with self.assertRaisesRegex(HmError, "nothing was changed"):
                 self.setup()
-            self.assertFalse([c for c in self.sudo if c[0] == "sudo"])
-            self.assertIn("docker group. Its members can do anything on this machine, like root", self.out.getvalue())
+            self.assertEqual(self.ran, [])
             self.setup("--yes")
-        lines = [" ".join(c) for c in self.sudo if "is-active" not in c]
-        self.assertTrue(lines[0].startswith("curl -fsSL https://get.docker.com -o "), lines)
-        self.assertRegex(lines[1], "^sudo sh .*get-docker.sh$")
-        self.assertIn(f"sudo usermod -aG docker {pwd.getpwuid(os.getuid()).pw_name}", lines)
+        done = [c[:3] for c in self.ran]
+        self.assertIn(["sudo", "groupadd", "-f"], done)
+        self.assertEqual(groups[0][-2:], ["setup", "--yes"])
 
-    def test_working_docker_is_left_alone(self):
+    def test_docker_from_somewhere_else(self):
+        (self.etc / "dockerd").unlink()
+        with self.assertRaisesRegex(HmError, "snap.*Nothing was changed"):
+            self.setup("--yes")
+        self.assertEqual(self.ran, [])
+
+    def test_a_docker_that_does_not_run_is_left_alone(self):
+        self.old_docker.on("", err="Cannot connect", code=1)
         self.setup("--yes")
-        self.assertFalse([c for c in self.sudo if {"groupadd", "usermod", "curl", "enable"} & set(c)])
+        self.assertTrue(all("hm-docker" in s or s == "daemon-reload" for s in self.services()))
 
 
 class Undo(Machine):
-    def test_undo(self):
-        self.daemon.write_text('{"dns": ["1.1.1.1"]}')
-        self.setup("--yes")
-        subids = (self.etc / "subuid").read_text()
-        self.docker.containers["hm-app"] = {"State": "running", "Labels": {"hm.project": "app"}}
-        with self.assertRaisesRegex(HmError, "nothing was changed"):
-            self.setup("--undo")
-        self.assertIn("hm-remap", self.daemon.read_text())
-        self.setup("--undo", "--yes")
-        self.assertEqual(self.daemon.read_text(), '{"dns": ["1.1.1.1"]}')
-        self.assertFalse(self.before.exists())
-        self.assertEqual(self.docker.containers["hm-app"]["State"], "exited")
-        self.assertEqual((self.etc / "subuid").read_text(), subids)   # so that the next hm setup finds the same projects
-        with self.assertRaisesRegex(HmError, "nothing to undo"):
-            self.setup("--undo", "--yes")
-        self.setup("--yes")
-        self.assertEqual((self.etc / "subuid").read_text(), subids)
-        self.assertEqual(self.before.read_text(), '{"dns": ["1.1.1.1"]}')
-
-    def test_cut_off_before_the_restart(self):
-        for old in ('{"dns": ["1.1.1.1"]}', None):
-            with self.subTest(old=old):
-                self.daemon.write_text(old) if old else self.daemon.unlink()
-                self.setup("--yes")
-                with mock.patch.object(setup, "_restart_docker", side_effect=SystemExit), self.assertRaises(SystemExit):
-                    self.setup("--undo", "--yes")
-                self.assertNotIn("userns-remap", self.daemon.read_text())
-                self.sudo = []
-                self.setup("--undo", "--yes")
-                self.assertEqual(len(self.restarts()), 1)
-                self.assertFalse(docker.remapped(docker.info()))
-                self.assertFalse(self.before.exists())
-
-    def test_what_you_changed_since_then_stays(self):
-        self.daemon.write_text('{"dns": ["1.1.1.1"]}')
-        self.setup("--yes")
-        self.daemon.write_text(json.dumps({**json.loads(self.daemon.read_text()), "dns": ["9.9.9.9"], "debug": True}))
-        self.setup("--undo", "--yes")
-        self.assertEqual(json.loads(self.daemon.read_text()), {"dns": ["9.9.9.9"], "debug": True})
-
-    def test_docker_does_not_answer(self):
-        self.setup("--yes")
-        self.docker.rules = [(["ps"], "", "Cannot connect", 1)]
-        self.setup("--undo", "--yes")
-        self.assertIn("cannot see or stop", self.out.getvalue())
-        self.assertNotIn("userns-remap", self.daemon.read_text())
-
-    def test_there_was_no_file(self):
-        self.setup("--yes")
-        self.setup("--undo", "--yes")
-        self.assertEqual(self.daemon.read_text(), "{}\n")
-
-    def test_undo_fails(self):
-        self.setup("--yes")
-        self.starts = lambda data: "userns-remap" in data
-        with self.assertRaisesRegex(HmError, "previous ones are back"):
-            self.setup("--undo", "--yes")
-        self.assertIn("hm-remap", self.daemon.read_text())
-        self.assertTrue(self.before.exists())
-
-    def test_backup_is_gone(self):
-        self.setup("--yes")
-        self.before.unlink()
-        with self.assertRaisesRegex(HmError, "is gone"):
-            self.setup("--undo", "--yes")
-
-    def test_puts_the_old_projects_back(self):
-        """As hm update --undo calls it. It may have been cut off after Docker was changed back."""
-        move.old_dir().mkdir(parents=True)
-        (move.old_dir() / "app.env").write_text("PROJECT_DIR=/x\n")
-        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
-            setup.undo(True)
-        self.assertFalse(self.restarts())
-        self.assertTrue((move.old_dir().parent.parent / "app.env").exists())
-        self.assertFalse(move.moved())
-
-
-class FromOldToNew(Machine):
-    """hm update from 0.2 with the real move.py, setup.py and migrations.py. Docker shows other volumes and
-    containers once it remaps users, as the real one does."""
-
-    env, typical, tree = test_move.MoveTest.env, test_move.MoveTest.typical, test_move.MoveTest.tree
-
     def setUp(self):
         super().setUp()
-        root = self.home.parent / "volumes"
-        root.mkdir()
-        self.docker = test_move.OldDocker(root)
-        self.conf, self.data = config.paths()[:2]
-        self.hidden = ({}, {})
-        for patch in (mock.patch.object(docker, "runner", self.docker.runner), mock.patch.object(migrations, "IMAGES", 0)):
-            patch.start()
-            self.addCleanup(patch.stop)
-        self.typical()
+        self.setup("--yes")
+        self.docker.containers.update({"hm-app": {"State": "running", "Labels": {}}, "hm-app-port-3000": {"State": "running", "Labels": {}}})
+        config.save(config.Project("app", self.folder(), "node:24-trixie"))
+        self.ran.clear()
 
-    def runner(self, argv, **kw):
-        before = docker.remapped(self.docker.info)
-        done = super().runner(argv, **kw)
-        if docker.remapped(self.docker.info) != before:
-            self.assertFalse([n for n, c in self.docker.containers.items() if c["State"] == "running"])
-            self.hidden, (self.docker.containers, self.docker.volumes) = (self.docker.containers, self.docker.volumes), self.hidden
-        return done
-
-    def test_there_and_back_and_there(self):
-        app = self.folder("ws/app")
-        with self.assertRaisesRegex(HmError, "older hm"):
-            self.setup("--yes")   # would hide the old logins
-        steps = migrations.pending()
-        self.assertIn("app", "\n".join(migrations.plan_lines(steps)))
-        self.assertEqual(migrations.problems(steps[0], False), [])
-        migrations.run_steps(steps)
-        self.assertEqual((config.load("app").dir, migrations.layout(), setup.docker_plan()), (app, 3, []))
-        self.assertNotIn("hm-accounts", self.docker.volumes)
-        self.assertTrue((self.data / "accounts/claude/work/.credentials.json").exists())
-
-        step, backup = migrations.last_step()
-        self.docker.containers["hm-app"] = {"State": "running", "Labels": {"hm.project": "app"}}
-        migrations.undo_step(step, backup)
-        self.assertEqual((self.daemon.read_text(), migrations.layout()), ("{}\n", 2))
-        self.assertFalse(self.before.exists())
-        self.assertIn("hm-accounts", self.docker.volumes)
-        self.assertTrue((self.conf / "app.env").exists())
-
-        migrations.run_steps(migrations.pending())
-        self.assertEqual((migrations.layout(), setup.docker_plan()), (3, []))
+    def test_undo_and_again(self):
+        ids_before, net = (self.etc / "subuid").read_text(), self.net.read_text()
+        with self.assertRaisesRegex(HmError, "nothing was changed"):
+            self.setup("--undo")
+        self.assertEqual(self.services(), [])
+        self.setup("--undo", "--yes")
+        self.assertIn("Your new projects stop, with everything that runs in them: app", self.out.getvalue())
+        self.assertEqual(self.docker.find("stop")[0][:3], ["stop", "-t", "30"])
+        self.assertEqual({c["State"] for c in self.docker.containers.values()}, {"exited"})
+        self.assertFalse(self.enabled.is_symlink() or self.config.exists())
+        self.assertIn(["sudo", setup.FIREWALL, "down"], self.ran)
+        # With another base or range, hm setup could not bring the projects back.
+        self.assertEqual(((self.etc / "subuid").read_text(), self.net.read_text()), (ids_before, net))
+        self.assert_machine_untouched()
+        with self.assertRaisesRegex(HmError, "nothing to take back"):
+            self.setup("--undo", "--yes")
+        self.setup("--yes")
         self.assertIn("hm-app", self.docker.containers)
 
-    def test_docker_does_not_start_with_the_new_settings(self):
-        self.starts = lambda data: "userns-remap" not in data
-        with self.assertRaisesRegex(HmError, "previous ones are back"):
-            migrations.run_steps(migrations.pending())
-        self.assertIn("hm-accounts", self.docker.volumes)
-        self.starts = lambda data: True
-        migrations.run_steps(migrations.pending())
-        self.assertEqual(migrations.layout(), 3)
+    def test_projects_that_moved(self):
+        self.setup("--undo", "--yes")
+        self.assertNotIn("came from hm 0.2", self.out.getvalue())
+        self.setup("--yes")
+        for name in ("one", "two"):
+            config.save(config.Project(name, self.folder(name), "node:24-trixie", extra={"from": "0.2"}))
+        with self.assertRaisesRegex(HmError, "nothing was changed"):
+            self.setup("--undo")
+        self.assertIn("on neither side then: one, two. To take them back first: hm update --undo one, hm update --undo two", self.out.getvalue())
 
-    def test_a_copy_fails(self):
-        self.docker.break_copy = lambda volume, args, out: 1
-        with self.assertRaisesRegex(HmError, "Nothing was moved"):
-            migrations.run_steps(migrations.pending())
-        self.assertFalse(self.restarts())
-        self.assertFalse(self.daemon.exists())
-        self.assertEqual(self.docker.containers["hm-app"]["State"], "running")
+    def test_what_goes_on_without_docker(self):
+        """containerd's own process for a container. The tests' own Docker, if any, has another namespace."""
+        self.assertFalse(setup.still_running())
+        for namespace, found in (("moby", False), ("hm", True)):
+            process = subprocess.Popen(["/usr/bin/containerd-shim-runc-v2", "-c", "read x; :", "-namespace", namespace, "-id", "x"], executable="/bin/sh", stdin=subprocess.PIPE)
+            try:
+                self.assertEqual(setup.still_running(), found)
+            finally:
+                process.communicate(b"\n")
+
+    def test_a_service_that_does_not_answer(self):
+        self.service(False)
+        self.starts = False
+        self.setup("--undo", "--yes")
+        self.assertIn("goes on until this machine restarts", self.out.getvalue())
+        self.assertFalse(self.enabled.is_symlink())
+
+
+class Check(Machine):
+    def check(self, code):
+        self.out.truncate(0)
+        with mock.patch.object(os, "access", return_value=True), mock.patch.object(project, "APPARMOR_PROFILE", "/"):
+            real = os.path.exists
+            with mock.patch.object(os.path, "exists", lambda path: str(path).startswith("/dev/") or real(path)):
+                self.assertEqual(self.setup("--check"), code, self.out.getvalue())
+        return self.out.getvalue()
+
+    def test_good(self):
+        self.setup("--yes")
+        self.docker.info["ServerVersion"] = "28.0.4"
+        before = self.files()
+        text = self.check(0)
+        self.assertNotIn("PROBLEM", text)
+        self.assertNotIn("still runs", text)
+        self.assertEqual(self.files(), before)
+        self.docker.info["ServerVersion"] = "28.0.1"
+        self.assertIn("28.0.4 is installed: to change to it, run: sudo systemctl restart hm-docker", self.check(0))
+
+    def test_problems(self):
+        self.assertIn("not set up: run: hm setup", self.check(1))
+        self.setup("--yes")
+        self.firewall = "the rules in HM-FORWARD are not hm's\n"
+        self.assertRegex(self.check(1), "PROBLEM  firewall: the rules .*sudo systemctl restart hm-docker")
+        self.firewall = ""
+        self.docker.info["LiveRestoreEnabled"] = False
+        self.assertIn("PROBLEM  a restart of hm's Docker stops all projects", self.check(1))
+        self.docker.info["LiveRestoreEnabled"] = True
+        self.active.add("firewalld")
+        self.assertIn("PROBLEM  firewalld", self.check(1))
+        self.active.clear()
+        with mock.patch.object(disk, "free", lambda *_: 2 << 30):
+            self.assertIn("Only 2.0 GB", self.check(1))
+        self.service(False)
+        self.assertIn("PROBLEM  hm's own Docker service does not answer", self.check(1))

@@ -1,8 +1,10 @@
-"""hm setup --check: looks at this machine and the projects, and changes nothing."""
+"""hm setup --check: looks at this machine and the projects. Changes nothing, but reading the firewall needs sudo."""
+import ipaddress
 import os
 from pathlib import Path
 
-from . import config, docker, migrations, project, projects, ui
+from . import config, disk, docker, old, project, projects, setup, ui
+from .cli import version
 
 
 def check():
@@ -14,31 +16,69 @@ def check():
         problems += not good
         ui.checked(bool(good), text if good else bad, "" if good else fix)
 
-    info = docker.info()
-    ui.title(f"hm {migrations.version()}, Docker {info.get('ServerVersion', 'unknown')}")
-    test(docker.remapped(info), "root in a project is not root here (userns-remap)", "root in a project would be root here (userns-remap is off)", "run: hm setup")
-    test(info.get("LiveRestoreEnabled"), "projects survive a restart of Docker (live-restore)", "a restart of Docker stops all projects (live-restore is off)", "run: hm setup")
-    host = project.this_host(info)
+    info = setup._answers()
+    ui.title(f"hm {version()}, Docker {(info or {}).get('ServerVersion', 'unknown')}")
+    _service(test, info)
+    _network(test)
+    test(not disk.warning(), f"free disk space: {disk.free() / disk.GB:.0f} GB", f"free disk space: {disk.free() / disk.GB:.0f} GB", disk.warning())
+    host = project.this_host(info or {})
     if host.apparmor:
         test(os.path.exists(project.APPARMOR_PROFILE), "AppArmor profile", "the AppArmor profile is missing", "install hm from its .deb package")
     test(os.access(host.seccomp_path, os.R_OK), "hm's own files", "hm's own files are missing", "install hm again")
     for device in ("/dev/net/tun", "/dev/fuse"):
         test(os.path.exists(device), device, f"{device} is missing", f"Docker inside a project needs it; try: sudo modprobe {Path(device).name}")
-    test(migrations.layout() in (None, migrations.current()), "your data fits this hm", "your data is from another version of hm", "run: hm update")
-    if migrations.strays():
-        test(False, "", f"settings of hm 0.2 that are not used: {migrations.stray_names()}", "to carry them over, run: hm update")
-    found = config.all_projects()
-    made = {p.name: docker.inspect(p.container) for p in found}
-    if docker.inspect("hm-tools", "volume") or any(made.values()):
-        test(docker.inspect("hm-tools", "volume"), "shared tools", "the shared tools are missing", "run: hm update tools")
+    _projects(test, info)
+    waiting = old.names()
+    for name in waiting:
+        if old.cut_off(name).exists():
+            ui.checked(None, f"moving {name} was cut off", f"to finish it: hm update {name}. To leave it in the old setup: hm up {name}")
+    if waiting:
+        ui.checked(None, f"projects of your old setup (hm 0.2), which this does not check: {', '.join(waiting)}")
+    return 1 if problems else 0
+
+
+def _service(test, info):
+    restart = f"sudo systemctl restart {setup.SERVICE}"
+    if not os.path.islink(setup.ENABLED):
+        test(False, "", "hm's own Docker service is not set up", "run: hm setup")
     else:
+        test(info, "hm's own Docker service answers", "hm's own Docker service does not answer", f"try: {restart}. To see why: sudo journalctl -u {setup.SERVICE}")
+    if not info:
+        return
+    test(docker.remapped(info), "root in a project is not root here (userns-remap)", "root in a project would be root here (userns-remap is off)", "run: hm setup")
+    test(info.get("LiveRestoreEnabled"), "projects go on while hm's Docker restarts (live-restore)", "a restart of hm's Docker stops all projects (live-restore is off)", "run: hm setup")
+    have = setup._installed_docker()
+    if have and have != info.get("ServerVersion"):
+        ui.checked(None, f"hm's Docker still runs version {info.get('ServerVersion')}, and {have} is installed", f"to change to it, run: {restart}")
+    said, code = setup._sh("sudo", setup.FIREWALL, "check", check=False)
+    for line in said.splitlines() or ["hm's rules" if code == 0 else "hm could not look at it"]:
+        test(code == 0, f"firewall: {line}", f"firewall: {line}", f"try: {restart}")
+    for line in setup._your_rules():
+        ui.checked(None, line)
+
+
+def _network(test):
+    trouble = setup._firewall_problem() if setup._systemd() else ""
+    if trouble:
+        test(False, "", trouble, "projects may have no network")
+    net = setup._saved_net()
+    if net:
+        clash = [str(n) for n in setup._others() if n.overlaps(ipaddress.ip_network(f"{net}.0.0/16"))]
+        test(not clash, f"nothing else uses hm's network range {net}.0.0/16", f"something else uses hm's network range {net}.0.0/16", f"{', '.join(clash)} is in it, maybe from a VPN")
+
+
+def _projects(test, info):
+    found = config.all_projects()
+    made = {p.name: docker.inspect(p.container) for p in found} if info else {}
+    if info and (docker.inspect("hm-tools", "volume") or any(made.values())):
+        test(docker.inspect("hm-tools", "volume"), "shared tools", "the shared tools are missing", "run: hm update tools")
+    elif info:
         ui.checked(None, "shared tools", "hm gets them when the first project starts")
-    state, _ = projects.states()
+    state = projects.states()[0] if made else None
     for p in found:
-        if made[p.name]:
+        if made.get(p.name):
             test(state(p) != "unfinished", f"project {p.name}, {state(p)}", f"the setup of project {p.name} did not finish", f"run: hm enter {p.name}")
-        else:   # normal after hm update has carried it over
+        elif info:
             ui.checked(None, f"project {p.name}", "its next start takes a few minutes")
         if not p.isolated:
             test(os.path.isdir(p.dir), f"folder of {p.name}", f"the folder of {p.name} does not exist", f"put {p.dir} back, or run: hm rm {p.name}")
-    return 1 if problems else 0
