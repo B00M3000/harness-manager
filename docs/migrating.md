@@ -11,10 +11,10 @@ and what it does not, and asks before it changes anything. It deletes none of yo
 If it is cut off, run `hm update` again. It goes on where it stopped.
 You can skip versions: it does the steps in between by itself.
 
-`app` below is the name of your project. In 0.2, `hm ls` shows `hm-app` and `hm-app-docker` for it:
-leave out `hm-` and `-docker`. From 0.3.0 on, `hm ls` shows the name itself.
+`app` below is the name of your project, as `hm ls` shows it. Before 0.2.4, `hm ls` shows `hm-app` and
+`hm-app-docker` for it: leave out `hm-` and `-docker`.
 
-## 0.2.2 (or older) to 0.3.0
+## 0.2.4 (or older) to 0.3.0
 
 This is the big one. In 0.3.0 a project is one container that stays, with its own Docker inside.
 Docker's settings on your machine change too, so all of its containers stop and are hidden.
@@ -81,7 +81,7 @@ From 0.2.1, 0.2.0 or 0.1.0, which have no `hm update` yet, install once more, th
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
     hm update
 
-From 0.2.2:
+From 0.2.2 or newer:
 
     hm update
 
@@ -129,17 +129,17 @@ Services in a project are now at `localhost`, for example `localhost:5432`. In 0
 You installed 0.3.0, but `hm update` says that something is in the way, or you answered no. Your projects
 are as they were. Only install the old version again:
 
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.2 bash
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.4 bash
     hm up app
 
-0.2.2 works with the projects of every older version, and has `hm update` for the next try.
+0.2.4 works with the projects of every older version, and has `hm update` for the next try.
 
 ### Going back after the move
 
-Take the move back first. 0.2.2 cannot do that, and without it, it does not find your projects.
+Take the move back first. 0.2.4 cannot do that, and without it, it does not find your projects.
 
     hm update --undo
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.2 bash
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.4 bash
     hm up app
 
 The first command gives Docker its old settings back and restarts it, so everything that runs in your

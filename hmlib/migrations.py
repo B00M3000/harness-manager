@@ -514,7 +514,7 @@ def _shell_login_lines():
 
 
 STEPS = [
-    Step(2, 3, "Move your projects and logins from hm 0.2 to 0.3", restarts=True, old_hm="0.2.2", plan=_plan_3, check=_check_3,
+    Step(2, 3, "Move your projects and logins from hm 0.2 to 0.3", restarts=True, old_hm="0.2.4", plan=_plan_3, check=_check_3,
          run=_run_3, verify=_verify_3, running=_running_3, undo=_undo_3, undo_plan=_undo_plan_3, undo_check=_undo_check_3),
 ]
 
@@ -655,7 +655,7 @@ def problems(step, stop_running):
 
 
 def _busy(tools):
-    # hm 0.2.2 shows this too, and does not know the option.
+    # hm 0.2 shows this too, and does not know the option.
     return f"Still running: {', '.join(tools)}. Finish there first, or, with hm 0.3 or newer, add --stop-running."
 
 

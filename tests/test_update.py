@@ -325,7 +325,7 @@ class FinishTest(UpdateTest):
         self.release = "0.3.0"
 
     def test_new_machine(self):
-        for args in ([], ["--finish", "0.2.2"], ["--finish"]):
+        for args in ([], ["--finish", "0.2.4"], ["--finish"]):
             text, end = self.hm(*args)
             self.assertEqual(end, 0)
             self.assertIn("need no changes", text)
@@ -341,7 +341,7 @@ class FinishTest(UpdateTest):
 
     def test_from_the_old_hm(self):
         self.old_data()
-        text, end = self.hm("--finish", "0.2.2", answer="y")
+        text, end = self.hm("--finish", "0.2.4", answer="y")
         self.assertEqual(end, 0)
         for words in ("carried over", "Not carried over", "Docker restarts", "To go back: hm update --undo"):
             self.assertIn(words, text)
@@ -359,18 +359,18 @@ class FinishTest(UpdateTest):
         self.assertEqual({k: v for k, v in after.items() if "locks" not in k and k not in (".local", ".local/share", ".local/share/harness-manager")}, before)
 
     def test_plan_for_an_older_hm(self):
-        """0.2.2 runs this from a temporary folder, without a terminal, before it installs."""
-        self.assertEqual(self.hm("--plan", "0.2.2")[1], 0)
+        """0.2.4 runs this from a temporary folder, without a terminal, before it installs."""
+        self.assertEqual(self.hm("--plan", "0.2.4")[1], 0)
         self.old_data()
         before = self.snapshot()
-        text, end = self.hm("--plan", "0.2.2")
+        text, end = self.hm("--plan", "0.2.4")
         self.assertEqual(end, 0)
         self.assertIn("Not carried over", text)
         self.world.busy = ["claude in app"]
-        text, end = self.hm("--plan", "0.2.2")
+        text, end = self.hm("--plan", "0.2.4")
         self.assertEqual(end, 1)
         self.assertIn(BLOCKED, text)
-        self.assertEqual(self.hm("--plan", "0.2.2", "--stop-running")[1], 0)
+        self.assertEqual(self.hm("--plan", "0.2.4", "--stop-running")[1], 0)
         self.assertEqual(self.hm("--dry-run")[1], 1)
         self.assertEqual(self.snapshot(), before)
 
@@ -406,7 +406,7 @@ class FinishTest(UpdateTest):
         self.assert_moved()
         text, end = self.hm("--undo", answer="y")
         self.assertEqual(end, 0)
-        self.assertIn("HM_INSTALL_VERSION=0.2.2 bash", text)
+        self.assertIn("HM_INSTALL_VERSION=0.2.4 bash", text)
         self.assertIn("log in", text)
         self.assert_old()
         self.assertEqual(self.hm("--yes")[1], 0)
@@ -420,7 +420,7 @@ class FinishTest(UpdateTest):
             with self.subTest(args):
                 text, end = self.hm(*args, answer=answer)
                 self.assertIsInstance(end, HmError)
-                self.assertIn("HM_INSTALL_VERSION=0.2.2 bash", str(end))
+                self.assertIn("HM_INSTALL_VERSION=0.2.4 bash", str(end))
                 self.assertIn("hm help migrate", str(end))
         self.assertFalse(migrations.state_file().exists())
         # Once something was moved, only installing the old version is not enough.
@@ -433,7 +433,7 @@ class FinishTest(UpdateTest):
         self.assertNotIn("HM_INSTALL_VERSION", str(end))
 
     def test_way_back_names_the_version_from_before(self):
-        for old, named in (("0.2.4", "0.2.4"), ("0.2.1", "0.2.2"), ("", "0.2.2"), ("0.3.0", "0.2.2"), ("0.2.4;reboot", "0.2.2"), ("0.2.4\n", "0.2.2")):
+        for old, named in (("0.2.9", "0.2.9"), ("0.2.1", "0.2.4"), ("", "0.2.4"), ("0.3.0", "0.2.4"), ("0.2.9;reboot", "0.2.4"), ("0.2.9\n", "0.2.4")):
             with self.subTest(old):
                 self.doCleanups()
                 self.setUp()
@@ -488,6 +488,6 @@ class GuideTest(unittest.TestCase):
     def test_guide(self):
         """What hm help migrate prints."""
         text = (Path(update.__file__).resolve().parent.parent / "docs/migrating.md").read_text(encoding="utf-8")
-        for words in ("hm update --undo", "pg_dumpall", "mysqldump", "HM_INSTALL_VERSION=0.2.2", "NOT carried over", "docker volume ls", "hm setup --check"):
+        for words in ("hm update --undo", "pg_dumpall", "mysqldump", "HM_INSTALL_VERSION=0.2.4", "NOT carried over", "docker volume ls", "hm setup --check"):
             self.assertIn(words, text)
         self.assertEqual([c for c in text if c != "\n" and not c.isprintable()], [])

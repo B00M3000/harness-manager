@@ -12,6 +12,7 @@
 | Start a tool in this terminal | `hm run app claude`, or `qwen`, or `agy` |
 | Use another account | `hm run app claude@work` |
 | Make a new account | `hm run --new app claude@work` |
+| Continue the last Claude conversation | `hm run app claude -c` |
 | Open a shell in the project | `hm enter app` |
 | Run one command inside | `hm run app -- npm test` |
 | See all projects | `hm ls`, or `hm ls --isolated` |

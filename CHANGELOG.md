@@ -32,7 +32,8 @@ What works differently:
   `accounts` is `account ls`; `config` is `ls PROJECT`; `enter PROJECT -- COMMAND` is
   `run PROJECT -- COMMAND`; `version` is `--version`.
 - `hm down` and `hm stop` ask first. Scripts need `--yes`.
-- `hm ls` has new columns. Scripts should read `hm ls --json`.
+- `hm ls` says under DOCKER whether a project has its own Docker, not whether that is ready, and no longer
+  since when a project runs. Scripts should read `hm ls --json`.
 - A new project cannot be called `claude`, `qwen` or `agy`.
 - A new account needs `hm run --new`, so a typing mistake does not make one.
 - `hm init` makes no project in the folder of another one, or in a system folder such as `/tmp` itself.
@@ -43,7 +44,7 @@ What works differently:
 
 - A new look: colour, clear signs, tables that fit the screen, help with examples, and the time while
   something takes long. In scripts, with `NO_COLOR` and with `TERM=dumb`, output stays plain.
-- Tab completes commands, projects, tools, accounts, settings and options in bash, zsh and fish.
+- Tab also completes settings, options and saved Git logins, and works in zsh and fish too.
 - `hm ls PROJECT` shows a project in full: ports, memory, accounts, and what runs in it. `hm ls --json`
   is for programs.
 - `hm set PROJECT memory=8g port+=3000` changes a project while it runs. A port also reaches servers
@@ -58,14 +59,10 @@ What works differently:
   them in an encrypted file.
 - `hm git PROJECT` sets up Git at any time: the login, your commit name and the repository.
   `--save` keeps a login on this machine, and `--use` gives it to another project.
-- Git logins just work. After `hm init`, `hm git`, or a login with `gh`, `gt` or `fj` inside the
-  project, plain `git` can clone, fetch and push, also with SSH addresses such as
-  `ssh://git@HOST:2222/me/app.git`.
 - `hm update tools` updates the harnesses and Git CLIs for all projects at once. What runs keeps its
   version. `hm --version --verbose` shows them.
 - `hm stop`, `hm rm`, and `hm setup --check`, which looks for problems. What stops or removes
   something asks first.
-- Messages speak of projects, not of Docker's containers.
 - `hm update` can also move stored data to a new version, and take that back with `--undo`.
 - `hm run` and `hm enter` work in scripts and return the exit code. Inside a project folder, the
   project's name can be left out.
@@ -81,6 +78,34 @@ What works differently:
 ### For contributors
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
+
+## 0.2.4 - 2026-12-28
+
+- `hm ls` lists projects, not containers: one line each, with the state, whether its
+  private Docker is ready, and the folder. Projects that are not started are listed too.
+- Tab completes commands, project names, tools and accounts in bash. Open a new
+  terminal after the upgrade.
+- Clear messages instead of Docker's own when a project is stopped or does not exist.
+  `hm up` and `hm down` no longer print container names.
+
+## 0.2.3 - 2026-12-28
+
+- Git logins just work. After `hm init`, `hm auth`, or a login with `fj`, `gt` or `gh`
+  itself inside the project, plain `git` can clone, fetch and push. Before, a login made
+  with `fj auth add-token` was only known to `fj`.
+- SSH addresses such as `git@HOST:me/app.git` and `ssh://git@HOST:2222/me/app.git` work
+  too, for servers the project is logged in to. Git sends them over HTTPS, because
+  the container has no SSH keys. If a project uses its own SSH key, undo this inside it with
+  `git config --global --remove-section url.https://github.com/`.
+- `hm auth` can be repeated: the new login replaces the old one, also in `fj` and `gt`. It
+  says clearly when a token is refused, when the server cannot be reached, and when the
+  image has no `fj`.
+- **Existing projects:** run `hm build`, then `hm up PROJECT`, which restarts the project.
+  Logins you already made with `fj`, `gt` or `gh` then work for `git`. Without
+  rebuilding, everything works as before, and running `hm auth` again is enough to
+  make SSH addresses work. An older `fj` login to a server without https needs
+  `hm auth PROJECT forgejo http://...` once: `fj` does not say that it was for `http://`, and a
+  token is never sent over plain http on a guess.
 
 ## 0.2.2 - 2026-12-28
 

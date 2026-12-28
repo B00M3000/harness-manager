@@ -173,12 +173,14 @@ They are in the project's home volume, below `/home/dev/.config`.
   `gh`, but only for servers they are logged in to. It answers for exactly one host and port.
   - `fj` does not store whether a login is for http or https, so `git-login` notes it when the
     login is made for `http://`. All others are used only over https. A token never falls back to
-    http.
+    http. A login that `fj` made for `http://` before 0.2.3 has no note, so it needs `hm git` once.
   - `gt auth login` gets `--credential-store file`, because there is no desktop keyring.
 - There are no SSH keys inside. Git's `url.*.insteadOf` sends SSH addresses over HTTPS, only for
   servers the project is logged in to. The SSH port comes from the server's API. A server may only
   name its own host or one below it, so it cannot claim the addresses of GitHub or of a stranger
-  under the same `co.uk`.
+  under the same `co.uk`. A neighbour such as `ssh.example.com` for `git.example.com` is therefore not
+  rewritten; it needs a `git config` line by hand. If two servers share a host name, the newest
+  login gets `git@HOST:`.
   - `launch` starts `gh`, `gt` and `fj` through `git-login`, which does this after a login. Each
     server is done once, so what a user removes stays removed until the next login there.
     `~/.config/git/hm-servers` keeps these notes.

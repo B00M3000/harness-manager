@@ -2,7 +2,7 @@
 
 Only the new version knows what it changes in the data of an older one. So hm unpacks it and runs its
 `hm update --plan OLD` before the install, which changes nothing and fails when something is in the way.
-After the install it runs `hm update --finish OLD`. Version 0.2.2 does the same, so every later version
+After the install it runs `hm update --finish OLD`. 0.2.2 and later do the same, so every later version
 must keep both, and also: the names of the release files, /usr/share/harness-manager/hm in the package,
 and "## X.Y.Z" headings in CHANGELOG.md."""
 import argparse

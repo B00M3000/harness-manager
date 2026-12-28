@@ -72,8 +72,8 @@ something got out or that a check proved nothing: read which, and tell the maint
 
 ## CI
 
-`.github/workflows/package.yml` runs on `main` and pull requests. Tags start nothing. The token is
-read-only except in `release`.
+`.github/workflows/package.yml` runs on `main` and pull requests. Forks and other branches never publish.
+The token is read-only except in `release`.
 
 | Job | What |
 |---|---|
@@ -85,6 +85,11 @@ read-only except in `release`.
 | `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.
+
+`v*` tags start nothing on commits that have this workflow. GitHub reads the workflow from
+the tagged commit, so on an older commit, or a branch that was not updated since, a tag
+still starts the old `release` job. That one waits for fewer tests and publishes before
+the files are there. To close this for a branch, merge `main` into it.
 
 `upgrade` in `it.sh` knows only versions before 0.3. After 0.3.0 is released, add a way that starts
 from it: nothing has to be moved then, so the same containers must still be running.
@@ -180,5 +185,16 @@ and keep the added calls few.
 - **`x | head -1` and `x | grep -q` under `pipefail`** can fail with exit code 141, because the
   reader closes the pipe early. Use `sed -n 1p`, or `grep` with its output thrown away.
 - **An `EXIT` trap does not change the exit code** unless it calls `exit`.
-- **Do not make a release on the GitHub website, or push a `v*` tag.** Nothing adds the files, so
-  `install.sh` and `hm update` would find a "latest" without them. v0.1.0 has no files.
+- **Do not make a release on the GitHub website, or push a `v*` tag.** Nothing adds the
+  files, so "latest" would point to a release that `install.sh` and `hm update` cannot
+  download. A tag without a release makes `release` stop, unless it is at the commit
+  that was tested. To repair either, delete the release and the tag, then run all jobs
+  of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it. The
+  `upgrade` test builds it from its tag.
+- **Release tags are made by GitHub**, so they are not in your clone until you run
+  `git fetch --tags`. `release.sh` does that itself.
+- **A new 0.2 release** is the version to go back to from then on. Name it in `STEPS` in
+  `hmlib/migrations.py` and in `docs/migrating.md`.
+- **Testing `gh` on your own machine:** `gh` finds your real login through
+  `XDG_CONFIG_HOME` and the desktop keyring even if you change `HOME`, and its credential
+  helper prints that token. Unset the first and `DBUS_SESSION_BUS_ADDRESS`.

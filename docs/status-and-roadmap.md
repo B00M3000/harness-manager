@@ -33,7 +33,9 @@ never started. The break-out tests below replace it.
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
-- The move from 0.1.0, 0.2.1 and 0.2.2, back with `hm update --undo`, and forward again
+- The move from 0.1.0, 0.2.1 and 0.2.4, back with `hm update --undo`, and forward again
+- Releases with the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
+  has other test jobs before `release`, and has not published anything yet
 
 **Break-out attempts**, by the optional `packaging/break-out.sh`, on the same two systems. None got out:
 
@@ -56,6 +58,8 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 - Continuing a real conversation after a restart
 - Break-out attempts from an isolated project with Docker inside, and through holes in the kernel
 - `gh` login in the browser, and pushes to GitHub
+- Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that can reach port
+  26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor
 - `hm window` from a phone, or over a bad connection
 - A reboot of the machine. CI restarts Docker and the project only
@@ -71,6 +75,13 @@ the terminal, reconnect, reboot, and continue both. Then try Zed.
 ## Known bugs
 
 None known. 0.3.0 has not been used yet.
+
+Limits of Git logins made with `fj` itself; `hm git` has neither: `git` cannot use them for a server under a
+path, such as `https://example.com/git`, or for an `http://` server if the login was made before 0.2.3. With
+any login, an SSH address with a port works only if the login could see a repository when it was made,
+and only if its host is the website's host or below it.
+
+Not as in 0.2.4: `hm ls` does not say whether a project's Docker is ready, or since when the project runs.
 
 ## Known security limits
 

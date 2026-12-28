@@ -162,11 +162,29 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 
 ## Test and release
 
-Pushes to `main` and pull requests run all CI jobs. To release: list changes under
-`## Unreleased`, then run `packaging/release.sh patch|minor|major`. It pushes a commit with the
-new number in `VERSION`, and CI publishes that commit and makes the tag if every job in
-`package.yml` passes. The break-out tests are a separate, optional workflow. Never make a `v*` tag by
-hand. So a new number in `VERSION` on `main` **is** a release: do that only when the maintainer asks.
+Pushes to `main` and pull requests run the CI jobs `unit`, `test`, `bases`, `upgrade` and
+`install` in `package.yml`. The break-out tests are a separate, optional workflow.
+
+**A new number in `VERSION` on `main` publishes a release**, whether you push it or
+merge it. If every job passes, the same run publishes the `.deb` it tested and makes
+the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
+release, and only with `packaging/release.sh`. On another branch, keep the number that `main` has.
+
+**Only the newest commit on `main` is published.** While a new number waits for its tests,
+do not push anything else to `main`: the earlier commit is then not published, and the
+tests start over for yours. A fix for the release is the exception.
+
+**To stop a release** before its tag exists, put the last released number back in `VERSION`
+and push `main`. Cancelling the run on the Actions page stops it only until the next push.
+
+To release: list the changes under `## Unreleased`, commit, and run
+`packaging/release.sh patch|minor|major`. It pushes your commits and the number
+together. If a test fails there is no tag and no release: push a fix, the number stays.
+
+Never push a `v*` tag or make a release on the GitHub website. A tag blocks that number.
+On a commit from before releases worked this way, it also starts the old release job, which
+publishes after fewer tests. Sessions that cannot push tags can release, because only `main`
+is pushed. If you cannot push `main` either, see `docs/development.md`.
 
 ## Read more
 

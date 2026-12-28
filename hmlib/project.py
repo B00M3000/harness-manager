@@ -228,7 +228,7 @@ def _saved_packages(p):
 
 
 def _unpack_moved(p):
-    """Git logins and settings from 0.2.1, which hm update packed."""
+    """Git logins and settings from 0.2, which hm update packed."""
     tar = config.paths().data_dir / "moving" / f"{p.name}.tar"
     if p.isolated or not tar.exists():
         return

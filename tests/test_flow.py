@@ -184,7 +184,7 @@ class Flow(Story, HmTest):
 
 
 class Moved(Story, test_setup.FromOldToNew):
-    """From 0.2.2 to this version, and back."""
+    """From 0.2.4 to this version, and back."""
 
     test_there_and_back_and_there = test_docker_does_not_start_with_the_new_settings = test_a_copy_fails = None   # these are in test_setup
 
@@ -195,9 +195,9 @@ class Moved(Story, test_setup.FromOldToNew):
     def test_update_use_undo(self):
         for command in (["ls"], ["run", "app", "claude"], ["init", "--yes"]):
             self.assertIn("hm update", self.hm(*command, code=1)[1])
-        self.assertIn("nothing was changed", self.hm("update", "--finish", "0.2.2", code=1)[1])
+        self.assertIn("nothing was changed", self.hm("update", "--finish", "0.2.4", code=1)[1])
         self.assertTrue((self.conf / "app.env").exists())
-        self.hm("update", "--finish", "0.2.2", "--yes")
+        self.hm("update", "--finish", "0.2.4", "--yes")
         self.assertEqual((migrations.layout(), migrations.pending()), (3, []))
 
         out, _ = self.hm("ls")
@@ -222,7 +222,7 @@ class Moved(Story, test_setup.FromOldToNew):
         self.assertTrue((self.conf / "app.env").exists())
         self.assertIn("hm-accounts", self.docker.volumes)
         self.assertIn("hm update", self.hm("ls", code=1)[1])
-        self.hm("update", "--finish", "0.2.2", "--yes")
+        self.hm("update", "--finish", "0.2.4", "--yes")
         self.assertIn("hm-app", self.docker.containers)
         self.assertRegex(self.hm("ls")[0], "app +stopped")
 

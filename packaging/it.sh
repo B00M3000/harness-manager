@@ -300,10 +300,11 @@ server() {   # KIND IMAGE BINARY PORT: a real Git server with a private reposito
   tok="$(docker exec -u git "srv-$1" "$3" admin user generate-access-token --username tester --token-name t --scopes write:repository,write:user --raw | tail -n 1)"
   curl -fsS -H "Authorization: token $tok" -H 'Content-Type: application/json' -d '{"name":"demo","private":true,"auto_init":true}' "$url/api/v1/user/repos" >/dev/null
 }
-every_address() {   # KIND PROJECT: git works with all the addresses the server has
+every_address() {   # KIND PROJECT: clone, push and fetch work with all the addresses the server has
   local a
   for a in "$url/tester/demo.git" "git@$ip:tester/demo.git" "ssh://git@$ip/tester/demo.git" "$ssh/tester/demo.git"; do
-    check "$1: git reaches ${a/$ip/SERVER} in $2" hm run "$2" -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "$a"
+    check "$1: clone, push and fetch with ${a/$ip/SERVER} in $2" hm run "$2" -- env GIT_TERMINAL_PROMPT=0 bash -ec 'd="$(mktemp -d)"; git clone -q "$1" "$d"; cd "$d"
+      git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m x; git push -q; git fetch -q; echo done' _ "$a"
   done
 }
 
@@ -316,6 +317,7 @@ git_logins() {
       --repo "git@github.com:$GITHUB_REPO.git" --git-name T --git-email t@example.com
     check "GitHub: repository is there" test -f "$t/gh/README.md"
     check "GitHub: gh is logged in" hm run gh -- gh auth status
+    check "GitHub: another SSH address" hm run gh -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "ssh://git@github.com/$GITHUB_REPO.git"
     check "GitHub: login works with Antigravity's settings" hm run gh -- env HOME=/tmp GIT_CONFIG_GLOBAL=/home/dev/.config/git/config git ls-remote -q
   fi
   while read -r kind image bin port cli; do
@@ -344,6 +346,8 @@ git_logins() {
       if [ "$cli" = gt ]; then check "$kind: gt auth login" bash -c "echo '$tok' | hm run $kind-own -- gt auth login --host '$url' --with-token --yes"
       else check "$kind: fj auth add-token" bash -c "echo '$tok' | hm run $kind-own -- fj --host '$url' auth add-token"; fi
       every_address "$kind" "$kind-own"
+      check "$kind: restart it" again "$kind-own"
+      check "$kind: that login survives a restart" hm run "$kind-own" -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "$ssh/tester/demo.git"
     elif [ "$cli" = fj ]; then echo "::warning::fj was not tested, as Codeberg was down when the tools were installed"
     else check "$kind: $cli is installed" false; fi
 
@@ -515,6 +519,9 @@ upgrade() {   # [VERSION]: from a release of 0.1 or 0.2, with projects and login
   check "a project" env HM_GIT_TOKEN="$tok" hm init "$HOME/it/app" --yes --name app --packages file --memory 1g --ports 3456 \
     --git-host gitea --git-url "$url" --repo "$url/tester/demo.git" --git-name T --git-email t@example.com
   check "a second one, without Docker" hm init "$HOME/it/plain" --yes --name plain --no-docker --git-name P --git-email p@example.com
+  local own=''; if dpkg --compare-versions "$old" ge 0.2.3; then own=1   # from then on, a login made with gt itself works for git
+    check "a login made with gt itself" bash -c "echo '$tok' | docker exec -i hm-plain gt auth login --host '$url' --with-token"
+    check "git uses it" docker exec -e GIT_TERMINAL_PROMPT=0 hm-plain git ls-remote -q "$ssh/tester/demo.git"; fi
   check "stand-in logins" docker exec hm-app bash -ec '
     cd ~/.accounts
     for a in claude/default claude/work qwen/default agy/home; do mkdir -p $a; chmod 700 $a; echo "stand-in for $a" > $a/login; chmod 600 $a/login; done
@@ -608,6 +615,7 @@ moved_projects() {
   root_in app bash -c "cd /home/dev/.config; $(declare -f sums); sums" > "$t/config.after"
   same "Git logins came along unchanged" "" bash -c "grep -vE ' ./git/config\$' '$t/config.before' | grep -vxFf '$t/config.after' | sed 's/^/missing or changed: /'"
   check "the Git login works" hm enter app -- git ls-remote -q
+  [ -z "$own" ] || check "so does the one made with gt itself, for SSH addresses" hm enter plain -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "$ssh/tester/demo.git"
   check "saved package" hm enter app -- sh -c 'command -v file'
   same "both memory caps add up" 2147483648 facts app '{{.HostConfig.Memory}}'
   echo hi > "$HOME/it/app/index.html"; docker exec -d -u dev -w "$HOME/it/app" hm-app python3 -m http.server 3456 --bind 127.0.0.1

@@ -143,8 +143,13 @@ there are files already, `hm` offers to run `git init` and set `origin`. It asks
 `origin`, and never commits or pushes by itself.
 
 A login belongs to one project. `--save` also keeps it on this machine for other projects,
-where agents cannot see it. SSH addresses of that server work too, over HTTPS. A
-login made inside with `gh`, `gt` or `fj` works for `git` as well. Agents can use every login you give their project, so prefer a token limited to what it needs.
+where agents cannot see it. A login made inside with `gh`, `gt` or `fj` works for `git` as well.
+Agents can use every login you give their project, so prefer a token limited to what it needs.
+
+SSH addresses of that server work too. Git sends them over HTTPS, because a project has no SSH keys.
+If yours has its own key, undo this inside it with
+`git config --global --remove-section url.https://github.com/`. It stays undone until the next login
+to that server.
 
 ### Docker, ports, memory
 
