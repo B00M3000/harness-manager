@@ -66,7 +66,7 @@ Docker, with settings in `~/.config/harness-manager/NAME.env`.
 networks and `.env` files, or the machine's own Docker.** Reach that Docker only through `docker.old_try`, and
 only to look. `packaging/it.sh side` tests this. The one exception is `hmlib/move.py`: after a yes it may stop
 and start the two containers of that one project, with `docker.old_change`. It removes nothing, except
-the container of a private Docker that cannot start, which it makes again with the files of 0.2. Volumes are never touched.
+the container of a private Docker that cannot start, which it makes again with the files of 0.2, and its own short-lived containers that read a volume. Volumes are never touched.
 Once it began to stop something, no signal and no closed terminal may keep it from starting that again
 (`setup.finishing`, and `project.say`, which never fails).
 

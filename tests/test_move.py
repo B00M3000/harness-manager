@@ -41,6 +41,7 @@ class Machine:
         self.answers = self.private_docker = True
         self.starts_once = False   # Docker 28.0.4 on Ubuntu: a private Docker that was stopped does not start again
         self.tops, self.while_copying = {}, lambda: None
+        self.leftover = []   # labels of containers that docker run made and did not start
 
     def project(self, name, folder, running=True, sidecar=True):
         for container in (f"hm-{name}", f"hm-{name}-docker")[:1 + sidecar]:
@@ -65,6 +66,8 @@ class Machine:
 
     def answer(self, args):
         verb, last = args[0], args[-1]
+        if verb == "ps" and "status=created" in args:
+            return "".join(f"abc{i}\n" for i, label in enumerate(self.leftover) if f"label={label}" in args), "", 0
         if verb == "ps":
             wanted = args[args.index("--filter") + 1].removeprefix("name=")
             fields = args[-1].count("\\t") + args[-1].count("\t") + 1
@@ -83,6 +86,10 @@ class Machine:
             if verb == "stop" and self.starts_once and last.endswith("-docker") and self.containers[last]["running"]:
                 self.private_docker = False
             self.containers[last]["running"] = verb == "start"
+            return "", "", 0
+        if verb == "rm" and last.startswith("abc"):
+            assert args == ["rm", last]
+            del self.leftover[int(last[3:])]
             return "", "", 0
         if verb == "rm":
             assert last.endswith("-docker") and args == ["rm", last] and not self.containers[last]["running"], args
@@ -105,6 +112,7 @@ class Machine:
         if verb == "run":
             for a, b in (("--network", "none"), ("--log-driver", "none"), ("--cap-drop", "ALL")):
                 assert args[args.index(a) + 1] == b
+            assert args[args.index("--label") + 1] == f"{move.LOOKS}=app"
             volume = args[args.index("-v") + 1].removesuffix(":/from:ro")
             assert (self.root / volume).is_dir(), "docker run would make an empty volume"
             done = subprocess.run(["sh", *args[args.index("-c"):]], cwd=self.root / volume, capture_output=True)
@@ -370,7 +378,7 @@ class Moves(MoveTest):
     def test_room_for_the_accounts(self):
         """They are packed and unpacked in your home folder, which can be on another disk than hm's Docker."""
         self.machine.volume("hm-accounts", {"claude/default/big": "x" * (3 << 20), "agy/default/.cache/huge": "x" * (9 << 20)})
-        self.assertTrue(3 << 20 <= move._size("hm-accounts", "x") < 5 << 20)
+        self.assertTrue(3 << 20 <= move._size("app", "hm-accounts", "x") < 5 << 20)
         with mock.patch.object(move, "_size", lambda *_: 7 << 30):
             for where, words in ((self.data, "and about 14 GB for this"), (disk.DATA, "hm keeps 10 GB, because")):
                 with mock.patch.object(disk, "free", lambda path=disk.DATA: (9 if str(path) == str(where) else 100) << 30):
@@ -1038,6 +1046,19 @@ class Interrupted(MoveTest):
                             self.assertNotIn("hm start app", str(e))
                     self.move()
                     self.assert_moved()
+
+    def test_docker_run_is_cut_off_before_it_starts(self):
+        """--rm removes only what has started. Nothing of hm may stay in the machine's Docker."""
+        def cut(*_):
+            self.machine.leftover = [f"{move.LOOKS}=db", f"{move.LOOKS}=app"]
+            raise KeyboardInterrupt
+        self.machine.while_copying = cut
+        with self.assertRaisesRegex(HmError, "The old one runs again"):
+            self.move()
+        self.assertEqual(self.machine.leftover, [f"{move.LOOKS}=db"])   # that one can belong to another hm, just now
+        with mock.patch.object(move, "_size", side_effect=cut), self.assertRaisesRegex(HmError, "goes on in the old setup as before"):
+            self.move()
+        self.assertEqual(self.machine.leftover, [f"{move.LOOKS}=db"])
 
     def test_a_stopped_project_stays_stopped(self):
         def stopped():

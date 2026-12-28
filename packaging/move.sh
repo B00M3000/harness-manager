@@ -162,6 +162,7 @@ move() {
   check "the connection is lost while hm copies" bash -c "python3 '$repo/packaging/side-by-side.py' terminal hangup 'Copying settings' -- hm update app --yes --stop-running; rc=\$?; echo \"exit code \$rc\"; [ \$rc != 0 ]"
   same "the old one runs again" "true true" running
   same "and nothing is left to do" "" ls "$DATA/moving"
+  same "also no container that read a volume" "" docker ps -aq --filter label=harness-manager.looks-for
   same_containers "after a lost connection"; old_app_works "after a lost connection"
   py terminal ctrl-c "Stopping the old app" "Going back to the old app" -- hm update app --yes --stop-running > "$t/ctrl-c" 2>&1
   check "Ctrl-C while the old one stops" grep "The old one runs again, as before" "$t/ctrl-c"

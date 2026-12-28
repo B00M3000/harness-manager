@@ -66,8 +66,8 @@ def old_try(args):
 
 
 def old_change(args, stdout=None, env=None):
-    """The same, for what changes something there: start and stop, and making the container of a private Docker again
-    that cannot start. ONLY move.py may use this, for the one project that you said yes to. stdout: an open file for
+    """The same, for what changes something there: start and stop, making the container of a private Docker again
+    that cannot start, and hm's own short-lived containers that read a volume. ONLY move.py may use this, for the one project that you said yes to. stdout: an open file for
     the output. env: more variables."""
     kw = {"env": {**os.environ, **env}} if env else {}
     done = _call(args, ("docker",), stdin=DEVNULL, stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE, **kw)

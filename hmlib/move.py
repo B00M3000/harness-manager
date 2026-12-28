@@ -27,6 +27,7 @@ from .project import clean, say
 OLD_IMAGE = "node:24-trixie"      # what 0.2 used when nothing was chosen
 SMALL_IMAGE = "debian:13-slim"    # only when no image of 0.2 is left to read a volume with
 ACCOUNTS = "hm-accounts"
+LOOKS = "harness-manager.looks-for"   # label of the short-lived containers that read a volume, with the name of the project
 STOP_SECONDS = "60"               # Docker's own 10 are short for a database in the private Docker
 WAIT = 90                         # seconds that the private Docker gets to answer
 LOOK = 10                         # seconds for looking through the project folder
@@ -274,18 +275,19 @@ def _get_ready(p, there):
         tools.ensure_tools()
         if docker.inspect(p.image, "image") is None:
             docker.run(["pull", p.image])
-        size = _size(ACCOUNTS, _image(p.name, there)) if _has_volume(ACCOUNTS) else 0
+        size = _size(p.name, ACCOUNTS, _image(p.name, there)) if _has_volume(ACCOUNTS) else 0
         disk.check()   # again, after the downloads
         disk.check(2 * size, config.paths().data_dir)   # packed and unpacked at the same time
         return size
     except (HmError, KeyboardInterrupt) as e:
+        _no_leftovers(p.name)
         problem = str(e).removesuffix(" Nothing was changed.") or "Interrupted."
         raise HmError(f"{problem}\n{p.name} did not move, and goes on in the old setup as before.") from None
 
 
-def _size(volume, image):
+def _size(name, volume, image):
     leave_out = [f"--exclude=./{tool}/*/{path}" for tool in CACHES for path in CACHES[tool]]
-    out = _look_into(volume, image, 'du -sk "$@" .', leave_out)[1]   # it also fails when a file goes away meanwhile
+    out = _look_into(name, volume, image, 'du -sk "$@" .', leave_out)[1]   # it also fails when a file goes away meanwhile
     m = re.search(r"(?m)^(\d+)\s+\.$", out)
     if not m:
         raise HmError(f"hm could not see how large the volume {volume} is: {out.strip()}")
@@ -398,8 +400,17 @@ def _done(p, differ, sign_in):
 
 
 def _forget(name):
+    _no_leftovers(name)
     for file in (old.cut_off(name), _git_tar(name)):
         file.unlink(missing_ok=True)
+
+
+def _no_leftovers(name):
+    """When docker run is cut off before the container starts, --rm does not remove it. Only those: one that runs is not
+    removed without -f, and goes away by itself."""
+    for container in docker.old_try(["ps", "-aq", "--filter", f"label={LOOKS}={name}", "--filter", "status=created"])[1].split():
+        if re.fullmatch("[0-9a-f]+", container):
+            docker.old_change(["rm", container])
 
 
 # --- starting and stopping either side
@@ -639,19 +650,19 @@ def _image(name, there):
     return (docker.old_try(["image", "ls", "-q", "harness-manager"])[1].split() or [SMALL_IMAGE])[0]
 
 
-def _look_into(volume, image, script, args=(), stdout=None):
+def _look_into(name, volume, image, script, args=(), stdout=None):
     """Runs a shell line in a short-lived container that sees only this volume, and cannot write to it. Root in there
     may read every file, and nothing else. No log: Docker would write what it prints, logins too, to a file."""
-    return docker.old_change(["run", "--rm", "--log-driver", "none", "--network", "none", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+    return docker.old_change(["run", "--rm", "--label", f"{LOOKS}={name}", "--log-driver", "none", "--network", "none", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
                               "--security-opt", "no-new-privileges", "--user", "0:0", "-v", f"{volume}:/from:ro", "-w", "/from",
                               "--entrypoint", "sh", image, "-c", script, "sh", *args], stdout=stdout)
 
 
-def _read_volume(volume, image, target, leave_out=(), busy=False):
+def _read_volume(name, volume, image, target, leave_out=(), busy=False):
     """Copies a volume to a new tar file. busy: tools may write to it meanwhile, and then tar ends with 1."""
     patterns = [f"--exclude={p}" for p in leave_out]
     with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-        code, out = _look_into(volume, image, 'exec tar --anchored --wildcards --no-wildcards-match-slash "$@" -cf - .', patterns, stdout=f)
+        code, out = _look_into(name, volume, image, 'exec tar --anchored --wildcards --no-wildcards-match-slash "$@" -cf - .', patterns, stdout=f)
     with open(target, "rb") as f:   # tar ends with empty blocks. Without them the end is missing
         size = f.seek(0, os.SEEK_END)
         f.seek(max(0, size - 1024))
@@ -670,11 +681,11 @@ def _copy(name, there, git):
         try:
             if _has_volume(ACCOUNTS):
                 patterns = [f"./{tool}/*/{p}" for group in (SIGN_INS, CACHES) for tool in group for p in group[tool]] + ["./*/*/*.lock"]
-                _read_volume(ACCOUNTS, image, f"{stage}/accounts.tar", patterns, busy=True)
+                _read_volume(name, ACCOUNTS, image, f"{stage}/accounts.tar", patterns, busy=True)
                 differ = _add_accounts(f"{stage}/accounts.tar", stage)
-                signed_in = _signed_in(image)
+                signed_in = _signed_in(name, image)
             if git and _has_volume(f"hm-{name}_git-auth"):
-                _read_volume(f"hm-{name}_git-auth", image, f"{stage}/git.tar")
+                _read_volume(name, f"hm-{name}_git-auth", image, f"{stage}/git.tar")
                 _change_git(f"{stage}/git.tar", f"{stage}/git-new.tar")
                 config.rename(f"{stage}/git-new.tar", _git_tar(name))
         except ValueError as e:   # from accounts.py, for a link where a folder should be
@@ -684,10 +695,10 @@ def _copy(name, there, git):
                     if not accounts.has_login(f"{root}/{tool}/{account}", files[tool])]
 
 
-def _signed_in(image):
+def _signed_in(name, image):
     """[(tool, account)] that have a sign-in in the old setup. Only the names of the files are read."""
     globs = " ".join(f"./{tool}/*/{p}" for tool in SIGN_INS for p in SIGN_INS[tool])
-    code, out = _look_into(ACCOUNTS, image, f'for f in {globs}; do [ ! -s "$f" ] || echo "$f"; done')
+    code, out = _look_into(name, ACCOUNTS, image, f'for f in {globs}; do [ ! -s "$f" ] || echo "$f"; done')
     if code != 0:
         say("Note: hm could not see which accounts had a sign-in in the old setup. A tool asks for it when you start it.")
         return []
