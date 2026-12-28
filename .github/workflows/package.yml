@@ -23,6 +23,9 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: packaging/docs-test.sh
       - run: packaging/git-login-test.sh
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }   # what the image has
+      - run: packaging/acpx-test.sh
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
       - name: Test install.sh on clean systems
@@ -50,6 +53,16 @@ jobs:
         env:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_REPO_TOKEN: ${{ github.token }}
+
+  # The tools give each other work, before and after a restart.
+  acpx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/build-deb.sh
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: packaging/acpx-image-test.sh
 
   # A running project made by the first release keeps everything.
   upgrade:

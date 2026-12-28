@@ -19,6 +19,9 @@ changing how containers, logins or Docker work.
 | `complete.sh` | What Tab suggests; sourced by `hm` |
 | `harness` | Runs inside the container: picks the account, starts the tool |
 | `git-login` | Runs inside the container: Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth`. `hm` also sends it into older containers |
+| `acpx` | Runs inside the container: the `acpx` command, which starts the real acpx with hm's tools and accounts as agents |
+| `acpx-completion.bash` | Tab completion for `acpx` in a project's shell |
+| `skills/hm-agents/SKILL.md` | Tells the agents how to give each other work with `acpx` |
 | `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
 | `compose.yaml` | The project container |
 | `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
@@ -31,6 +34,10 @@ changing how containers, logins or Docker work.
 | `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
 | `packaging/git-login-test.sh` | Tests `git-login` with real git and a stand-in server; needs no Docker |
+| `packaging/acpx-test.sh` | Tests `acpx` with the real acpx and a made-up agent; needs no Docker |
+| `packaging/acpx-image-test.sh` | Builds the image, runs `acpx-directions.sh` in it, and restarts the container in between |
+| `packaging/acpx-directions.sh` | Runs in the container: every tool gives work to every other, each with its own key |
+| `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
@@ -60,6 +67,12 @@ Behaviour:
 - No TTY (`-t`) for `hm acp`, and print nothing extra on its stdout.
 - Keep `hm` commands, options, saved settings and stored logins compatible. A
   change that breaks one is a breaking release.
+- Never change the path `/opt/hm/launch` or the arguments in `acpx`'s agent entries: acpx
+  finds a saved conversation by the exact command.
+- acpx is pinned, because small versions change its command line. Update it only when
+  `acpx-test.sh` and `acpx-image-test.sh` pass with the new version.
+- A worker may change files only if the caller passes `--approve-all`. Never make that
+  the default, and never let a worker start workers.
 - Do not restart containers automatically: that cuts off running agents.
 
 When you add something:
@@ -91,6 +104,7 @@ for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do ba
 shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/git-login-test.sh   # needs jq and python3
+packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3
 packaging/build-deb.sh
 ```
 
@@ -110,9 +124,9 @@ tested.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `package`, `init` and `upgrade`. A `v*` tag
+Pushes to `main` and pull requests run the CI jobs `package`, `init`, `acpx` and `upgrade`. A `v*` tag
 also runs `release`, which publishes the `.deb`. To release: list changes under
-`## Unreleased`, push, wait for all three jobs to pass, then run
+`## Unreleased`, push, wait for all four jobs to pass, then run
 `packaging/release.sh patch|minor|major`. Release only when the maintainer asks.
 Some agent sessions cannot push tags; then the
 maintainer pushes the tag, or publishes the release on the GitHub website.

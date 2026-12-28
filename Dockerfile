@@ -25,6 +25,10 @@ RUN mkdir -p /opt/hm/bin /opt/hm/node/bin /opt/hm/libexec \
       printf '#!/bin/sh\nexec /opt/hm/node/bin/node /opt/hm/node/bin/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
     done
 
+# For agents that give each other work. Pinned: small versions change its command line.
+ARG ACPX_VERSION=0.27.4
+RUN npm install -g --prefix /opt/hm/node --ignore-scripts acpx@${ACPX_VERSION}
+
 # GitHub CLI from GitHub's apt repo, Gitea CLI (gt, the successor to tea) from
 # Gitea's installer, which verifies the download. Forgejo CLI (fj) from Codeberg.
 RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/gh.gpg \
@@ -56,7 +60,12 @@ RUN echo "agy refresh: ${AGY_REFRESH}" \
 COPY --from=docker:29-cli /usr/local/bin/docker /opt/hm/bin/docker
 COPY --chmod=755 harness /opt/hm/bin/harness
 COPY --chmod=755 git-login /opt/hm/libexec/git-login
-RUN chmod 755 /opt/hm/bin/* /opt/hm/libexec/*
+COPY --chmod=755 acpx /opt/hm/bin/acpx
+COPY --chmod=644 acpx-completion.bash /opt/hm/acpx-completion.bash
+COPY skills /opt/hm/skills
+# acpx finds a saved conversation by the exact command, so this path must never change.
+RUN ln -s bin/harness /opt/hm/launch \
+ && chmod 755 /opt/hm/bin/* /opt/hm/libexec/* && chmod -R a+rX /opt/hm/skills
 
 
 FROM ${BASE_IMAGE}
@@ -83,8 +92,15 @@ RUN old="$(getent passwd "${UID}" | cut -d: -f1)"; [ -z "$old" ] || userdel "$ol
  && useradd -o -u "${UID}" -g dev -m -d /home/dev -s /bin/bash dev \
  && install -d -o dev -g dev /home/dev/.accounts /home/dev/.config /home/dev/.config/git \
  && printf '%s\n' '[ -z "${HM_PROJECT:-}" ] || PS1="\[\e[1;36m\][$HM_PROJECT]\[\e[0m\] \w \$ "' >> /home/dev/.bashrc \
- && echo 'agy() { harness agy "$@"; }' >> /home/dev/.bashrc \
+ && printf '%s\n' 'agy() { harness agy "$@"; }' '. /opt/hm/acpx-completion.bash' >> /home/dev/.bashrc \
  && chown dev:dev /home/dev/.bashrc
+
+# The skill that tells agents how to use acpx, where Claude Code and Qwen Code look.
+# harness does the same for Antigravity.
+RUN mkdir -p /etc/claude-code/.claude/skills \
+ && install -d -o dev -g dev /home/dev/.agents /home/dev/.agents/skills \
+ && ln -s /opt/hm/skills/hm-agents /etc/claude-code/.claude/skills/hm-agents \
+ && ln -s /opt/hm/skills/hm-agents /home/dev/.agents/skills/hm-agents
 
 # GH_PATH makes git call the gh wrapper, so GitHub logins work from every harness.
 # The account folders make plain "claude" or "qwen" in a shell use the default

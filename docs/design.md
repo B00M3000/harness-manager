@@ -101,6 +101,44 @@ account is `default`. Each tool is pointed at that folder in its own way:
 - Known gap: `hm enter PROJECT -- agy` skips the shell function that does this for
   `agy`, so that login stays in the container. Use `hm run PROJECT agy`.
 
+## Agents that work together
+
+`acpx` in the image is a wrapper around the real [acpx](https://github.com/openclaw/acpx), a command line
+client for ACP. A coordinator calls it like any other command, and acpx keeps one
+background process per conversation until 5 minutes after its last job.
+
+- **Why not `claude -p` and the like:** they forget the conversation, and each works differently.
+- **Why a wrapper:** acpx finds its settings and conversations through `HOME`, and Antigravity
+  has another one. The wrapper sets `HOME`, writes hm's tools and accounts into acpx's
+  settings on every call, and becomes the real acpx. New accounts work at once; entries
+  somebody else wrote stay. **Rejected:** a fixed settings file in the image, which knows no
+  accounts, and `.acpxrc.json` in the project, which dirties the repository.
+- **Names:** `claude@work` and `claude-work`, because Qwen takes `@work` in a prompt for a
+  file. A bare name is always the account `default`. **Rejected:** the caller's account, since it
+  would be unclear who pays. An unknown account is refused, or acpx would send its name as a
+  prompt to the default agent.
+- **Keys:** Claude and Qwen pass on what their account's `settings.json` or `.env` sets. The
+  wrapper removes those variables, or a worker would use the caller's key.
+- **Fixed command:** the entries call `/opt/hm/launch`, a link to `harness`. acpx finds a saved
+  conversation by the exact command, so this path has to stay.
+- **Conversations** are in `/home/dev/.config/acpx`, in the project's `git-auth` volume. In
+  `hm-accounts`, projects would see each other's.
+- **Restarts:** acpx leaves locks behind when a container stops, and cannot tell that their
+  process is gone. The wrapper deletes those from another boot or process namespace, or older than
+  the container's first process. The namespace number alone can repeat.
+- **Sandboxes:** a tool's terminal sandbox can block the network, workers would end with the
+  sandbox, and the locks of live workers look old. The first process of a project's
+  container is `docker-init`; if it is not, the wrapper refuses.
+- **Permissions:** hm sets no default. The coordinator passes `--approve-all` or
+  `--approve-reads`, so it shows in the command. `--approve-reads` is not a guarantee: Claude in
+  auto mode decides some steps without asking.
+- **Workers cannot start workers.** That avoids endless chains and surprise costs. It is a
+  guard, not a security barrier.
+- **The skill `hm-agents`** tells the tools all this. It is linked where each one looks:
+  `/etc/claude-code/.claude/skills`, `/home/dev/.agents/skills`, and `.agents/skills` in each
+  Antigravity account. **Rejected:** lines in `CLAUDE.md` or `AGENTS.md`, which cost tokens in every
+  turn and belong to the user.
+
 ## Git logins
 
 `/home/dev/.config` is a volume per project (`git-auth`). It holds the commit

@@ -17,6 +17,9 @@ mkdir -p "$dir"; chmod 700 "$dir"
 case "$tool" in
   claude) export CLAUDE_CONFIG_DIR="$dir"; cmd=(claude); [ -z "$acp" ] || cmd=(claude-agent-acp) ;;
   qwen)   export QWEN_HOME="$dir";         cmd=(qwen);   [ -z "$acp" ] || cmd=(qwen --acp) ;;
-  agy)    export HOME="$dir";              cmd=(agy);    [ -z "$acp" ] || cmd=(agy acp) ;;
+  agy)    export HOME="$dir";              cmd=(agy);    [ -z "$acp" ] || cmd=(agy acp)
+    # It looks for skills in its own HOME.
+    [ -e "$dir/.agents/skills/hm-agents" ] \
+      || { mkdir -p "$dir/.agents/skills" && ln -sfn /opt/hm/skills/hm-agents "$dir/.agents/skills/hm-agents"; } || true ;;
 esac
 exec "${cmd[@]}" "$@"

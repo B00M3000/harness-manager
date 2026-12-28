@@ -5,6 +5,14 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Agents work together: Claude Code, Qwen Code and Antigravity can each give work to any of
+  the three, under any account. Say "ask qwen to review this". They use the new `acpx` command
+  inside the project, keep the conversation for follow-up questions, and conversations
+  survive `hm down` and `hm up`. Each worker uses its own account. A worker may change files only
+  if the agent passes `--approve-all`, and it cannot start workers of its own. See the
+  [cheat sheet](docs/cheatsheet.md) for the commands.
+  **Existing projects** get this with `hm build`, then `hm up PROJECT`, which ends agents
+  that are running there. The image grows by about 50 MB.
 - Git logins just work. After `hm init`, `hm auth`, or a login with `fj`, `gt` or `gh`
   itself inside the project, plain `git` can clone, fetch and push. Before, a login made
   with `fj auth add-token` was only known to `fj`.

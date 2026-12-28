@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed for 0.2.3. Check the releases page and the
+Written on 2026-12-28, last changed for 0.2.5. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -41,8 +41,25 @@ Added in 0.2.3:
 - With a stand-in server: an `fj` login for https is never sent over http, a server cannot
   claim another's SSH addresses, and removed address settings stay removed
 
+Added in 0.2.5, with the real tools and a made-up model instead of logins:
+
+- Claude Code, Qwen Code and Antigravity each give work to all three through `acpx`, in nine
+  directions. Claude and Qwen workers use their own account's key and address. In this
+  test Antigravity's accounts share one key, so it cannot show that for them
+- Qwen cannot write a file without `--approve-all`, and can with it
+- Conversations go on after `docker restart` and after `hm down` and `hm up`, also when a worker
+  was busy. A problem with Antigravity is only a warning, because it is not pinned: read the
+  log of the `acpx` job
+- Without Docker: names of accounts, your own acpx settings, a worker that tries to start
+  a worker, a call from a sandbox
+
 ## Not verified
 
+- `acpx` with real logins and real models: whether they use the skill by themselves, and
+  what Claude's auto mode says to a call with `--approve-all`
+- Antigravity's terminal sandbox inside a project. Outside a container, `acpx` refused in it
+  and worked once Antigravity ran the command outside it
+- A worker's job of more than 10 minutes
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
@@ -65,6 +82,10 @@ a server under a path, such as `https://example.com/git`, or for an `http://` se
 login was made before 0.2.3. With any login, an SSH address with a port works only if the
 login could see a repository when it was made, and only if its host is the website's host or
 below it.
+
+Limits of `acpx`: prompts that wait in the queue are lost when the container stops; a
+cancelled job also ends with exit code 0; if a tool cannot load an old conversation, acpx starts
+a new one without saying so; Antigravity cannot ask the coordinator multiple-choice questions.
 
 ## Known security limits
 

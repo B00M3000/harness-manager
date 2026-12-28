@@ -34,6 +34,12 @@ hm accounts smoke | grep -qx 'claude@two'
 
 [ "$(in_c sh -c 'echo $CLAUDE_CONFIG_DIR')" = /home/dev/.accounts/claude/default ]
 
+echo "== acpx"
+[ "$(in_c acpx --version)" = "$(sed -n 's/^ARG ACPX_VERSION=//p' "$(dirname "$0")/../Dockerfile")" ]
+for d in /etc/claude-code/.claude /home/dev/.agents /home/dev/.accounts/agy/default/.agents; do
+  in_c grep -q '^name: hm-agents$' "$d/skills/hm-agents/SKILL.md" || { echo "no skill in $d"; exit 1; }
+done
+
 echo "== ACP"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 for h in claude@one qwen agy; do
