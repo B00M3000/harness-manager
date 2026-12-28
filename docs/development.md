@@ -156,7 +156,8 @@ new tools with `hm update`, then running `hm build` and `hm up PROJECT`.
 - **Ubuntu 24.04** blocks rootless Docker without the AppArmor profile.
 - **`postinst` cannot install Docker**: apt is locked while it runs.
 - **`x | head -1` under `pipefail`** can fail with exit code 141, because `head` closes
-  the pipe early. This caused a false CI failure. Use `sed -n 1p`.
+  the pipe early. This caused a false CI failure. Use `sed -n 1p`. `x | grep -q` does the
+  same. Use `grep -q TEXT <<<"$(x)"`.
 - **Do not make a release on the GitHub website, or push a `v*` tag.** Nothing adds the
   files, so "latest" would point to a release that `install.sh` and `hm update` cannot
   download. A tag without a release makes `release` stop, unless it is at the commit

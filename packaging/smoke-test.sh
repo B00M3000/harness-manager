@@ -30,7 +30,7 @@ in_c harness claude@two --version
 in_c harness qwen --version
 in_c harness agy --version
 in_c gh --version | sed -n 1p; in_c gt --version; in_c fj version || echo "::warning::built without fj"
-hm accounts smoke | grep -qx 'claude@two'
+grep -qx 'claude@two' <<<"$(hm accounts smoke)"   # in a pipe, grep -q can end before hm does: exit code 141
 
 [ "$(in_c sh -c 'echo $CLAUDE_CONFIG_DIR')" = /home/dev/.accounts/claude/default ]
 
