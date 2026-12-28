@@ -94,9 +94,13 @@ jobs:
       - run: sudo apt-get install -y ./dist/*.deb
       - run: packaging/acpx-image-test.sh
 
-  # A running project made by the first release keeps everything.
+  # A running project made by an older release keeps everything. 0.2.2 is the first with hm update.
   upgrade:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [0.1.0, 0.2.2, 0.2.4]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -106,7 +110,7 @@ jobs:
         with:
           name: deb
           path: dist
-      - run: packaging/upgrade-test.sh 0.1.0
+      - run: packaging/upgrade-test.sh ${{ matrix.from }}
 
   # Only for a new number on main, and only if every job above passed. It checks for
   # main itself, in case someone adds a branch to the list at the top.

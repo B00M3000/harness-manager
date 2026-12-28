@@ -28,8 +28,16 @@ check() {   # WHEN
   [[ "$(hm accounts old)" = *claude@work* ]] || fail "the account is not listed $1"
   inside 'harness claude@work --version' || fail "Claude does not start $1"
 }
-HM_DOWNLOAD_URL="file://$PWD/dist/latest" bash install.sh
-[ "$(hm version)" = "$(cat VERSION)" ] || fail "the local build is not installed"
+new="$(cat VERSION)" latest="$PWD/dist/latest"
+if [ "$new" = "$from" ]; then   # between releases, the local build still has the last number, so give it a newer one
+  new=99.0.0 latest="$(mktemp -d)"; dpkg-deb -R dist/latest/harness-manager.deb "$latest/pkg"
+  sed -i "s/^Version: .*/Version: $new/" "$latest/pkg/DEBIAN/control"; echo "$new" > "$latest/pkg/usr/share/harness-manager/VERSION"
+  dpkg-deb --root-owner-group -b "$latest/pkg" "$latest/harness-manager.deb" >/dev/null
+  (cd "$latest" && sha256sum harness-manager.deb > SHA256SUMS)
+fi
+if [ -e "$old/update.sh" ]; then HM_DOWNLOAD_URL="file://$latest" HM_LATEST="$new" hm update --yes
+else HM_DOWNLOAD_URL="file://$latest" bash install.sh; fi
+[ "$(hm version)" = "$new" ] || fail "the local build is not installed"
 [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)" = "$running" ] || fail "the upgrade touched a running project"
 check "after the upgrade"
 # hm auth also works in a container that the new version did not build.
@@ -39,6 +47,7 @@ hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"
 [[ "$(inside 'acpx config show')" = *'"claude-work"'* ]] || fail "acpx does not know the account that was already there"
+inside 'test -x /opt/hm/libexec/qwen-models' || fail "Qwen would not get new models"
 hm down old; hm up old
 check "after hm down and hm up"
 echo "upgrade test passed: $from to $(hm version)"
