@@ -62,10 +62,10 @@ high version number where they need one, so they also work before the number is 
 
 **Break-out tests**, `packaging/break-out.sh`, are an optional extra that no release waits for. They act
 as a hostile agent with `sudo` in a throwaway project and try to reach the machine, another project and
-the shared tools, also from privileged containers inside. They only try what `docs/design.md` says is held
+the shared tools, also from containers inside that have all rights. They only try what `docs/design.md` says is held
 back, and look for no holes in the kernel. Start them on the Actions page, workflow `break-out`, or with
 `gh workflow run break-out.yml` (once that file is on `main`). A red one means that something got out or
-that a check proved nothing: read which, and tell the maintainer.
+that a check proved nothing: read which, and tell the maintainer. `NOT TESTED` in the table is no pass.
 
 ## CI
 

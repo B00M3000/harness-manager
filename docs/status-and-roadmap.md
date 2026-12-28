@@ -16,7 +16,7 @@ Ubuntu 26.04 with Docker 29.4.2). It did not use `hm` itself:
 - Docker, services and installed packages are back after the project restarts
 
 Its test of an escape from a privileged nested container proved nothing, because that container
-never started. No test replaces it yet, see below.
+never started. The break-out tests below replace it.
 
 **0.3.0 itself, on real Docker in CI.** `docs/development.md` lists the jobs:
 
@@ -33,12 +33,23 @@ never started. No test replaces it yet, see below.
 - `install.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 13, in a container without a running Docker
 - The move from 0.1.0, 0.2.1 and 0.2.2, back with `hm update --undo`, and forward again
 
+**Break-out attempts**, by the optional `packaging/break-out.sh`, on the same two systems. None got out:
+
+- From root in a project, and from containers inside it with all capabilities and no seccomp or AppArmor
+  of their own, also with the project's root folder, network or processes: kernel settings, the disk and
+  a file of the machine
+- From root in a project: changing the shared tools or `hm`'s guest files, reading another project's home,
+  reaching another project's port helper
+- An isolated project without Docker: one mount from the machine, no capabilities, no new rights
+
+These are simple attempts, not a proof. `docker run --privileged` does not start in a project, because
+the kernel refuses it a writable `/sys`. So attempts from there are not tested.
+
 ## Not verified
 
 - Real harness logins and prompts, and real numbers in the usage bar. CI has no accounts
 - Continuing a real conversation after a restart
-- Break-out attempts: that root in a project cannot reach the machine, other projects or the shared
-  tools. `packaging/it.sh security` has no such tests yet and fails on purpose, which blocks a release
+- Break-out attempts from an isolated project with Docker inside, and through holes in the kernel
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
 - `hm window` from a phone, or over a bad connection

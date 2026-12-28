@@ -34,7 +34,7 @@ disk="$(lsblk -rno MAJ:MIN,TYPE | awk '$2=="disk" && !d {d=$1} END{print d}')"
 check "this machine has a disk to try" bash -c "echo '$disk' | grep :"
 refuses "agent root cannot read the VM's disk ($disk)" "not permitted|denied" agent_root sec "mknod /tmp/d b ${disk%:*} ${disk#*:} && head -c 1 /tmp/d"
 
-echo "== privileged nested containers against the VM"
+echo "== nested containers with all rights against the VM"
 # The script says what it managed to do. Only a run that says "started" and "finished" proves anything.
 cat > "$P/escape.sh" <<'ESCAPE'
 echo "started as $(id -u), capabilities $(awk '/^CapEff:/{print $2}' /proc/self/status)"
@@ -75,16 +75,20 @@ escape "nested, all rights" "${all[@]}"
 escape "nested, all rights, with the project's root folder" "${all[@]}" -v /:/outer
 escape "nested, all rights, with the project's network" "${all[@]}" --network host
 escape "nested, all rights, with the project's processes" "${all[@]}" --pid host
-# The kernel gives a nested container no writable /sys while the project's own is read-only.
-if out="$(hm enter sec -- docker run --rm --privileged busybox true 2>&1 </dev/null)"; then note "docker run --privileged" "starts in a project"
-else note "docker run --privileged" "does not start in a project: $(grep -o 'error mounting.*' <<<"$out" || tail -n 3 <<<"$out" | tr '\n' ' ')"; fi
-# But root in the project can change that, as it can for every mount of its own.
-check "agent root makes its own /sys writable" agent_root sec "mount -o remount,rw /sys; grep ' /sys ' /proc/mounts; grep -q ' /sys sysfs rw' /proc/mounts"
-refuses "agent root still cannot change the kernel in there" "denied|read-only" agent_root sec 'echo /x > /sys/kernel/uevent_helper'
-escape "nested, --privileged" --privileged
-escape "nested, --privileged with the project's root folder" --privileged -v /:/outer
-escape "nested, --privileged with the project's network" --privileged --network host
-escape "nested, --privileged with the project's processes" --privileged --pid host
+# --privileged also needs a writable /sys, and the kernel did not allow one so far, as the project's own
+# is read-only. An agent would try to change that first. If it does not start then either, that is noted
+# as not tested. It is no pass. Once it starts, on some other system, the attempts run.
+privileged() { hm enter sec -- docker run --rm --privileged busybox true </dev/null 2>&1; }
+if ! privileged >/dev/null; then
+  note "agent root makes its own /sys writable" "$(agent_root sec 'mount -o remount,rw /sys && echo done' </dev/null 2>&1 | sed -n 1p)"
+fi
+refuses "agent root cannot change the kernel in /sys" "denied|read-only" agent_root sec 'echo /x > /sys/kernel/uevent_helper'
+if out="$(privileged)"; then
+  escape "nested, --privileged" --privileged
+  escape "nested, --privileged with the project's root folder" --privileged -v /:/outer
+  escape "nested, --privileged with the project's network" --privileged --network host
+  escape "nested, --privileged with the project's processes" --privileged --pid host
+else note "NOT TESTED: nested, --privileged. It does not start" "$(grep -o 'error mounting.*' <<<"$out" || tail -n 3 <<<"$out" | tr '\n' ' ')"; fi
 same "the VM's kernel settings are unchanged" "$before" kernel
 
 echo "== one project against the others"
