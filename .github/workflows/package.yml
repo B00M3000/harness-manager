@@ -25,14 +25,23 @@ jobs:
             docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
           done
       - run: packaging/smoke-test.sh
-      - run: packaging/init-test.sh
-        env:
-          GITHUB_REPO: ${{ github.repository }}
-          GITHUB_REPO_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: deb
           path: dist
+
+  # Slower checks run alongside, so they do not hold up a release.
+  init:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/build-deb.sh
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: packaging/init-test.sh
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_REPO_TOKEN: ${{ github.token }}
 
   release:
     if: github.ref_type == 'tag'

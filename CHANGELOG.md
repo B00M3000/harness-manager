@@ -5,9 +5,11 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-28
+
 - `hm enter` opens a shell in a project from its folder, starting it if needed.
   `hm shell` still works.
-- Image builds retry downloads, so a short outage no longer fails them.
+- Image builds retry downloads, and skip `fj` when Codeberg is down.
 
 ## 0.1.0 - 2026-12-28
 
