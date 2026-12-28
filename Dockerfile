@@ -1,52 +1,83 @@
-FROM node:24-bookworm
+# BASE_IMAGE is what your project needs: any Debian or Ubuntu based image.
+# The harnesses come from the "tools" stage, with their own Node, so they do not
+# replace whatever Node or Python the base image has.
+ARG BASE_IMAGE=node:24-bookworm
 
-ARG UID=1000
-ARG GID=1000
+FROM node:24-bookworm AS tools
 ARG CLAUDE_VERSION=2.1.358
 ARG CLAUDE_ACP_VERSION=0.120.1
 ARG QWEN_VERSION=0.33.1
+ARG GT_VERSION=2.3.0
+ARG FJ_VERSION=0.7.0
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      git openssh-client ripgrep fd-find jq less tmux \
-      build-essential python3 python3-venv python3-pip \
- && rm -rf /var/lib/apt/lists/*
-
-# Docker client only. The daemon runs in a separate container.
-COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
-
-RUN npm install -g \
+RUN mkdir -p /opt/hm/bin /opt/hm/node/bin /opt/hm/libexec \
+ && cp /usr/local/bin/node /opt/hm/node/bin/ \
+ && npm install -g --prefix /opt/hm/node \
       @anthropic-ai/claude-code@${CLAUDE_VERSION} \
       @agentclientprotocol/claude-agent-acp@${CLAUDE_ACP_VERSION} \
       @qwen-code/qwen-code@${QWEN_VERSION} \
- && npm cache clean --force
+ && ln -s ../node/bin/claude /opt/hm/bin/claude \
+ && for t in claude-agent-acp qwen; do \
+      printf '#!/bin/sh\nexec /opt/hm/node/bin/node /opt/hm/node/bin/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
+    done
 
-# Match the VM user so files in the mounted repo keep the right owner.
-RUN groupmod -o -g ${GID} node \
- && usermod -o -u ${UID} -g ${GID} node \
- && install -d -o node -g node /home/node/.accounts \
- && chown -R node:node /home/node
+# GitHub CLI from GitHub's apt repo, Gitea CLI (gt, the successor to tea) from
+# Gitea's installer, which verifies the download. Forgejo CLI (fj) from Codeberg.
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/gh.gpg \
+ && echo "deb [signed-by=/usr/share/keyrings/gh.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/gh.list \
+ && apt-get update && apt-get install -y gh && cp /usr/bin/gh /opt/hm/libexec/gh \
+ && curl -fsSL https://gitea.com/gitea/cli/raw/branch/main/scripts/install.sh -o /tmp/gt.sh \
+ && GITEA_CLI_VERSION=${GT_VERSION} GITEA_CLI_INSTALL_DIR=/opt/hm/libexec sh /tmp/gt.sh \
+ && mkdir /tmp/fj && curl -fsSL "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-$(uname -m)-linux.tar.gz" | tar xz -C /tmp/fj \
+ && install -m 755 "$(find /tmp/fj -type f -name fj | head -1)" /opt/hm/libexec/fj \
+ && for t in gh gt fj; do \
+      printf '#!/bin/sh\n# Same login whichever harness account is running.\nHOME=/home/dev XDG_DATA_HOME=/home/dev/.config/data exec /opt/hm/libexec/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
+    done
 
-# Update by rebuilding, not from inside a container.
-ENV DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true
-
-# Antigravity CLI. Google ships an install script, not an npm package, so this
-# takes the latest version. AGY_REFRESH re-runs it at most once a day.
+# Antigravity CLI. Google ships an install script, not a package, so this takes
+# the latest version. AGY_REFRESH re-runs it at most once a day.
 ARG AGY_REFRESH=none
 RUN echo "agy refresh: ${AGY_REFRESH}" \
- && export HOME=/tmp/agy && mkdir -p "$HOME" \
- && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
- && bash /tmp/agy-install.sh --dir "$HOME/bin" \
- && install -m 755 "$HOME/bin/agy" /usr/local/bin/agy \
- && rm -rf /tmp/agy /tmp/agy-install.sh \
- && agy --version
+ && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy.sh \
+ && HOME=/tmp/agy bash /tmp/agy.sh --dir /tmp/agy/bin \
+ && install -m 755 /tmp/agy/bin/agy /opt/hm/bin/agy
 
-COPY --chmod=755 harness /usr/local/bin/harness
+COPY --from=docker:29-cli /usr/local/bin/docker /opt/hm/bin/docker
+COPY --chmod=755 harness /opt/hm/bin/harness
+RUN chmod 755 /opt/hm/bin/* /opt/hm/libexec/*
+
+
+FROM ${BASE_IMAGE}
+USER root
+ARG UID=1000
+ARG GID=1000
+ARG EXTRA_PACKAGES=
+
+RUN command -v apt-get >/dev/null || { echo "The base image must be based on Debian or Ubuntu." >&2; exit 1; }
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl git openssh-client ripgrep fd-find jq less procps \
+      build-essential python3 python3-venv ${EXTRA_PACKAGES} \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+COPY --from=tools /opt/hm /opt/hm
+
+# "dev" gets the VM user's IDs, so files in the mounted project keep their owner.
+RUN old="$(getent passwd "${UID}" | cut -d: -f1)"; [ -z "$old" ] || userdel "$old"; \
+    groupadd -o -g "${GID}" dev \
+ && useradd -o -u "${UID}" -g dev -m -d /home/dev -s /bin/bash dev \
+ && install -d -o dev -g dev /home/dev/.accounts /home/dev/.config /home/dev/.config/git
+
+# The bundled Node goes last, so a project's own Node wins.
+ENV PATH=/opt/hm/bin:$PATH:/opt/hm/node/bin \
+    GIT_CONFIG_GLOBAL=/home/dev/.config/git/config \
+    DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true
 
 # hm up compares this with its own version after an upgrade.
 ARG HM_VERSION=dev
 LABEL harness-manager.version=${HM_VERSION}
 
-USER node
+USER dev
+ENTRYPOINT []
 CMD ["sleep", "infinity"]

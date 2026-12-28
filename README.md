@@ -12,8 +12,7 @@ Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.
 gh release download --repo B00M3000/harness-manager --pattern '*.deb' --dir /tmp --clobber
 sudo apt install /tmp/harness-manager_*_all.deb
 hm setup       # first install only; then log out and back in
-hm build
-hm up ~/code/myproject
+hm init        # asks a few questions, then builds and starts the project
 ```
 
 `hm setup` runs the script from get.docker.com if Docker is missing, and adds you
@@ -25,9 +24,35 @@ On other distros, clone the repo and link the script instead:
 ### Upgrade
 
 Delete older downloads (`rm -f /tmp/harness-manager_*.deb`), repeat the first two
-commands, then run `hm build` and `hm up` for each project. Logins, code and
+commands, then run `hm build`, and `hm up PROJECT` for each project. Logins, code and
 Docker images inside projects are kept. `hm up` tells you if the image is out of
 date.
+
+## Set up a project
+
+`hm init` asks for a repository to clone, a folder, a base image, extra packages,
+a Git login, commit name and email, Docker access, a memory cap and ports. It
+shows a summary before changing anything. Every question is also an option:
+
+```bash
+HM_GIT_TOKEN=... hm init ~/code/app --yes \
+  --repo https://git.example.com/me/app --git-host forgejo \
+  --image python --packages "ffmpeg" --ports 8000
+```
+
+- **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, or any
+  Debian or Ubuntu based image. The harnesses bring their own Node, so they do
+  not replace the one in your image. Projects with the same choices share an image.
+- **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. Logins
+  are stored per project, and `git push` works from every harness. Add or change
+  one later with `hm auth PROJECT github`, or `hm auth PROJECT forgejo URL`.
+- **Tokens:** agents can use whatever login you give the project, so prefer a
+  token limited to that repository.
+- **Settings** are in `~/.config/harness-manager/PROJECT.env`, outside the project
+  so agents cannot edit them. Change them there, then `hm build PROJECT` and
+  `hm up PROJECT`.
+
+`hm up DIR` still works without `init` and uses the defaults.
 
 ## Use
 
@@ -68,7 +93,7 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 ## Limits
 
 - All projects share the `hm-accounts` volume, so code in one container can
-  read every saved login. Do not use this for code you do not trust.
+  read every saved harness login. Do not use this for code you do not trust.
 - The Docker sidecar needs `privileged: true`, although its daemon is not root.
 - The sidecar runs as UID 1000. With another UID, inner containers may not be
   able to write to the project folder.

@@ -1,27 +1,142 @@
 #!/usr/bin/env bash
 # hm setup                       install Docker if missing, let you use it without sudo
-# hm build                       build or update the image
-# hm up DIR [--no-docker]        start a project, with its own Docker daemon
-# hm run NAME HARNESS [args]     open a harness in the terminal
-# hm acp NAME HARNESS            speak ACP on stdio, for editors
-# hm shell NAME                  open a plain shell
-# hm accounts NAME               list the accounts you have used
-# hm down NAME                   remove its containers; code, logins, images stay
+# hm init [DIR] [options]        set up a project step by step (hm init --help)
+# hm build [PROJECT]             build or update images (default: every project's)
+# hm up PROJECT|DIR [--no-docker]
+#                                start a project, with its own Docker daemon
+# hm run PROJECT HARNESS [args]  open a harness in the terminal
+# hm acp PROJECT HARNESS         speak ACP on stdio, for editors
+# hm auth PROJECT github         log this project in to GitHub
+# hm auth PROJECT gitea URL      log this project in to Gitea (gt)
+# hm auth PROJECT forgejo URL    log this project in to Forgejo (fj)
+# hm shell PROJECT               open a plain shell
+# hm accounts PROJECT            list the harness accounts you have used
+# hm config PROJECT              show its settings and where they are saved
+# hm down PROJECT                remove its containers; code, logins, images stay
 # hm ls                          list containers
 # hm version                     show the installed version
 #
 # HARNESS is claude, qwen or agy, plus an optional account: claude@work
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-usage() { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/harness-manager"
 version="$(cat "$here/VERSION")"
-image=harness-manager:latest
-not_root() {
-  [ "$(id -u)" -ne 0 ] || { echo "Run hm as your normal user, not with sudo." >&2; exit 1; }
-}
+default_base=node:24-bookworm
+usage() { sed -n '2,20s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
+die() { echo "$*" >&2; exit 1; }
+not_root() { [ "$(id -u)" -ne 0 ] || die "Run hm as your normal user, not with sudo."; }
 need_docker() {
-  command -v docker >/dev/null || { echo "Docker is not installed. Run: hm setup" >&2; exit 1; }
-  docker info >/dev/null 2>&1 || { echo "Cannot reach Docker. Run hm setup, then log out and back in." >&2; exit 1; }
+  command -v docker >/dev/null || die "Docker is not installed. Run: hm setup"
+  docker info >/dev/null 2>&1 || die "Cannot reach Docker. Run hm setup, then log out and back in."
+}
+slug() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-' | sed 's/^[-_]*//'; }
+
+settings=(PROJECT_DIR HM_BASE_IMAGE HM_PACKAGES HM_MEM DOCKER_MEM HM_DOCKER HM_PORTS)
+save_config() {   # NAME
+  mkdir -p "$conf_dir"
+  local k; for k in "${settings[@]}"; do printf '%s=%s\n' "$k" "${!k-}"; done > "$conf_dir/$1.env"
+}
+read_config() {   # FILE. Read as data, never executed. The environment wins for memory.
+  local k v
+  while IFS='=' read -r k v; do
+    case " ${settings[*]} " in *" $k "*) ;; *) continue ;; esac
+    case "$k" in HM_MEM|DOCKER_MEM) [ -z "${!k:-}" ] || continue ;; esac
+    printf -v "$k" '%s' "$v"
+  done < "$1"
+}
+load_project() {  # PROJECT or DIR: sets PROJECT_NAME and settings
+  local f dir
+  if [ -f "$conf_dir/$1.env" ]; then PROJECT_NAME="$1"; read_config "$conf_dir/$1.env"
+  elif [ -d "$1" ]; then
+    dir="$(realpath "$1")"; PROJECT_DIR=
+    for f in "$conf_dir"/*.env; do
+      [ -f "$f" ] && grep -qxF "PROJECT_DIR=$dir" "$f" || continue
+      PROJECT_NAME="$(basename "$f" .env)"; read_config "$f"; break
+    done
+    if [ -z "$PROJECT_DIR" ]; then PROJECT_DIR="$dir"; PROJECT_NAME="$(slug "$dir")"; fi
+  else die "No project or folder called '$1'. Create one with: hm init"; fi
+  finish_settings
+}
+finish_settings() {
+  HM_BASE_IMAGE="${HM_BASE_IMAGE:-$default_base}"; HM_PACKAGES="${HM_PACKAGES:-}"
+  HM_DOCKER="${HM_DOCKER:-1}"; HM_PORTS="${HM_PORTS:-}"
+  HM_MEM="${HM_MEM:-8g}"; DOCKER_MEM="${DOCKER_MEM:-8g}"
+  # Projects with the same base and packages share one image.
+  local tag=latest
+  [ "$HM_BASE_IMAGE|$HM_PACKAGES" = "$default_base|" ] \
+    || tag="$(printf '%s' "$HM_BASE_IMAGE|$HM_PACKAGES" | sha256sum | cut -c1-12)"
+  HM_IMAGE="harness-manager:$tag"
+  export PROJECT_DIR PROJECT_NAME HM_BASE_IMAGE HM_PACKAGES HM_IMAGE HM_MEM DOCKER_MEM
+}
+build_image() {
+  echo "Building $HM_IMAGE from $HM_BASE_IMAGE${HM_PACKAGES:+ plus $HM_PACKAGES}"
+  AGY_REFRESH="$(date +%F)" docker compose -f "$here/compose.yaml" build --pull
+}
+image_version() { docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$HM_IMAGE" 2>/dev/null; }
+start_project() {
+  local old built files p
+  [ -d "$PROJECT_DIR" ] || die "$PROJECT_DIR does not exist"
+  old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
+  [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "hm-$PROJECT_NAME already belongs to $old"
+  built="$(image_version)" || die "No image yet. Run: hm build${1:+ $1}"
+  [ "$built" = "$version" ] \
+    || echo "Note: the image is from version ${built:-unknown}, hm is $version. Run: hm build" >&2
+  files=(-f "$here/compose.yaml")
+  if [ "$HM_DOCKER" = 1 ]; then
+    files+=(-f "$here/compose.docker.yaml")
+    if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+      [ -f /etc/apparmor.d/harness-manager ] \
+        || die "This system needs the AppArmor profile from the .deb. Install that, or use --no-docker."
+      files+=(-f "$here/compose.apparmor.yaml")
+    fi
+  fi
+  if [ -n "$HM_PORTS" ]; then
+    mkdir -p "$conf_dir"
+    { printf 'services:\n  agent:\n    ports:\n'
+      for p in $HM_PORTS; do printf '      - "%s"\n' "$p"; done; } > "$conf_dir/$PROJECT_NAME.ports.yaml"
+    files+=(-f "$conf_dir/$PROJECT_NAME.ports.yaml")
+  fi
+  docker volume create hm-accounts >/dev/null
+  docker compose "${files[@]}" up -d --no-build --remove-orphans
+}
+in_project() { docker exec -i "hm-$PROJECT_NAME" "$@"; }
+auth_github() {   # token from HM_GIT_TOKEN, otherwise sign in with a browser code
+  if [ -n "${HM_GIT_TOKEN:-}" ]; then
+    printf '%s\n' "$HM_GIT_TOKEN" | in_project gh auth login --hostname github.com --git-protocol https --with-token
+  else
+    [ -t 0 ] || die "Set HM_GIT_TOKEN to log in to GitHub without a terminal."
+    docker exec -it "hm-$PROJECT_NAME" gh auth login --hostname github.com --git-protocol https --web
+  fi
+  in_project gh auth setup-git --hostname github.com
+}
+auth_server() {   # gitea|forgejo URL; token from HM_GIT_TOKEN, otherwise asked for
+  local kind="$1" url="${2%/}" token="${HM_GIT_TOKEN:-}"
+  [[ "$url" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]+)?$ ]] || die "Give the server address, such as https://git.example.com"
+  if [ -z "$token" ]; then
+    [ -t 0 ] || die "Set HM_GIT_TOKEN to log in without a terminal."
+    echo "Create a token at $url/user/settings/applications with read:user and write:repository."
+    read -rsp "Token (hidden): " token; echo
+  fi
+  [[ "$token" =~ ^[A-Za-z0-9_.-]+$ ]] || die "That does not look like a token."
+  # The token travels on stdin, so it never shows in a process list.
+  printf '%s\n' "$token" | in_project bash -c '
+    set -euo pipefail
+    kind="$1" url="$2"; read -r token
+    user="$(printf "header = \"Authorization: token %s\"\n" "$token" | curl -fsS -K - "$url/api/v1/user" | jq -er .login)" \
+      || { echo "$url did not accept that token." >&2; exit 1; }
+    git config --global "credential.$url.helper" "store --file=/home/dev/.config/git/credentials"
+    rest="${url#*://}"
+    printf "protocol=%s\nhost=%s\nusername=%s\npassword=%s\n\n" "${url%%://*}" "${rest%%/*}" "$user" "$token" | git credential approve
+    echo "Logged in to $url as $user"
+    # Git access above does not depend on either CLI.
+    if [ "$kind" = gitea ]; then
+      out="$(printf "%s\n" "$token" | gt auth login --host "$url" --with-token --credential-store file 2>&1)" \
+        || printf "Note: git works, but gt could not log in (it needs Gitea 28 or newer):\n%s\n" "$out"
+    else
+      out="$(printf "%s\n" "$token" | fj --host "$url" auth add-token 2>&1)" \
+        || printf "Note: git works, but fj could not log in:\n%s\n" "$out"
+    fi
+  ' _ "$kind" "$url"
 }
 export HM_VERSION="$version" HM_UID="$(id -u)" HM_GID="$(id -g)"
 
@@ -35,48 +150,37 @@ case "${1:-}" in
       sudo sh "$script"
     fi
     docker compose version >/dev/null 2>&1 \
-      || { echo "Docker is installed without its Compose plugin. Install docker-compose-plugin (or docker-compose-v2 with docker.io)." >&2; exit 1; }
+      || die "Docker is installed without its Compose plugin. Install docker-compose-plugin (or docker-compose-v2 with docker.io)."
     if [ -d /run/systemd/system ]; then sudo systemctl enable --now docker; fi
     if id -nG "$(id -un)" | tr ' ' '\n' | grep -qx docker; then
-      echo "Docker is ready. Next: hm build"
+      echo "Docker is ready. Next: hm init"
     else
       sudo groupadd -f docker
       sudo usermod -aG docker "$(id -un)"
       echo "Added $(id -un) to the docker group, which is equivalent to root access."
-      echo "Log out and back in (or run: newgrp docker), then: hm build"
+      echo "Log out and back in (or run: newgrp docker), then: hm init"
     fi ;;
+  init)
+    shift; . "$here/init.sh"; hm_init "$@" ;;
   build)
     not_root; need_docker
-    AGY_REFRESH="$(date +%F)" PROJECT_NAME=build PROJECT_DIR=/tmp \
-      docker compose -f "$here/compose.yaml" build --pull ;;
+    if [ $# -ge 2 ]; then load_project "$2"; build_image; exit; fi
+    # Every distinct image the configured projects use, or the default.
+    done_images=" "
+    for f in "$conf_dir"/*.env; do
+      [ -f "$f" ] || continue
+      load_project "$(basename "$f" .env)"
+      case "$done_images" in *" $HM_IMAGE "*) continue ;; esac
+      build_image; done_images+="$HM_IMAGE "
+    done
+    if [ "$done_images" = " " ]; then
+      PROJECT_NAME=build PROJECT_DIR=/tmp; finish_settings; build_image
+    fi ;;
   up)
-    [ -d "${2:-}" ] || usage
-    not_root; need_docker
-    built="$(docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$image" 2>/dev/null)" \
-      || { echo "No image yet. Run: hm build" >&2; exit 1; }
-    [ "$built" = "$version" ] \
-      || echo "Note: the image is from version ${built:-unknown}, hm is $version. Run: hm build" >&2
-    PROJECT_DIR="$(realpath "$2")"
-    PROJECT_NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-')"
-    old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
-    if [ -n "$old" ] && [ "$old" != "$PROJECT_DIR" ]; then
-      echo "hm-$PROJECT_NAME already belongs to $old" >&2; exit 1
-    fi
-    export PROJECT_DIR PROJECT_NAME
-    files=(-f "$here/compose.yaml")
-    case "${3:-}" in
-      "")
-        files+=(-f "$here/compose.docker.yaml")
-        if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
-          [ -f /etc/apparmor.d/harness-manager ] \
-            || { echo "This system needs the AppArmor profile from the .deb. Install that, or use --no-docker." >&2; exit 1; }
-          files+=(-f "$here/compose.apparmor.yaml")
-        fi ;;
-      --no-docker) ;;
-      *) usage ;;
-    esac
-    docker volume create hm-accounts >/dev/null
-    docker compose "${files[@]}" up -d --no-build --remove-orphans
+    [ $# -ge 2 ] || usage
+    not_root; need_docker; load_project "$2"
+    case "${3:-}" in "") ;; --no-docker) HM_DOCKER=0 ;; *) usage ;; esac
+    start_project "$2"
     echo "Ready: hm run $PROJECT_NAME claude" ;;
   run)
     [ $# -ge 3 ] || usage
@@ -85,12 +189,24 @@ case "${1:-}" in
   acp)
     [ $# -eq 3 ] || usage
     exec docker exec -i "hm-$2" harness --acp "$3" ;;   # no -t: a TTY corrupts the JSON
+  auth)
+    [ $# -ge 3 ] || usage
+    PROJECT_NAME="$2"
+    case "$3" in
+      github) auth_github ;;
+      gitea|forgejo) [ $# -eq 4 ] || usage; auth_server "$3" "$4" ;;
+      *) usage ;;
+    esac ;;
   shell)
     [ $# -eq 2 ] || usage
     exec docker exec -it "hm-$2" bash ;;
   accounts)
     [ $# -eq 2 ] || usage
     docker exec "hm-$2" bash -c 'cd ~/.accounts && for d in */*/; do [ -d "$d" ] || continue; d="${d%/}"; echo "${d/\//@}"; done' ;;
+  config)
+    [ $# -eq 2 ] || usage
+    [ -f "$conf_dir/$2.env" ] || die "$2 has no saved settings, so it uses the defaults."
+    echo "# $conf_dir/$2.env"; cat "$conf_dir/$2.env" ;;
   down)
     [ $# -eq 2 ] || usage
     docker compose -p "hm-$2" down ;;

@@ -3,10 +3,12 @@ name: hm-${PROJECT_NAME:?run this through ./hm}
 
 services:
   agent:
-    image: harness-manager:latest
+    image: ${HM_IMAGE:-harness-manager:latest}
     build:
       context: .
       args:
+        BASE_IMAGE: ${HM_BASE_IMAGE:-node:24-bookworm}
+        EXTRA_PACKAGES: ${HM_PACKAGES:-}
         UID: ${HM_UID:-1000}
         GID: ${HM_GID:-1000}
         AGY_REFRESH: ${AGY_REFRESH:-none}
@@ -28,7 +30,10 @@ services:
         bind:
           selinux: z
       # Every login, kept as harness/account. Shared by all project containers.
-      - accounts:/home/node/.accounts
+      - accounts:/home/dev/.accounts
+      # Git identity and gh/gt logins, for this project only.
+      - git-auth:/home/dev/.config
 
 volumes:
+  git-auth:
   accounts: { name: hm-accounts, external: true }

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Tests hm init against real Git servers, and builds every preset base image.
+set -euo pipefail
+t="$(mktemp -d)"; chmod 755 "$t"
+ip="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+cleanup() { for p in gh1 gitea1 forgejo1 tty1; do hm down $p >/dev/null 2>&1 || true; done; docker rm -f srv-gitea srv-forgejo >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+fail() { echo "FAILED: $*"; exit 1; }
+
+echo "== refusals"
+hm init "$t/x" --yes --image 'bad;image' 2>/dev/null && fail "bad image accepted"
+hm init "$t/x" --yes --git-host gitea --git-url https://g.example 2>/dev/null && fail "missing token accepted"
+hm init "$HOME" --yes 2>/dev/null && fail "home folder accepted"
+hm init "$t/x" --yes --repo https://u:p@h/r 2>/dev/null && fail "login in address accepted"
+[ ! -e "$t/x" ] || fail "a refused init left files"
+
+echo "== interactive, without a repository"
+printf '\n%s\n\n\n\nTest Person\ntest@example.com\nn\n2g\n3456\ny\n' "$t/tty1" > "$t/answers"
+script -qec "hm init" /dev/null < "$t/answers" | tail -25
+[ "$(docker exec hm-tty1 git config --global user.email)" = test@example.com ] || fail "commit email"
+docker port hm-tty1 | grep -q '127.0.0.1:3456' || fail "port"
+[ -z "$(docker ps -q --filter name=hm-tty1-docker)" ] || fail "Docker daemon started"
+
+if [ -n "${GITHUB_REPO:-}" ]; then
+  echo "== GitHub, private clone"
+  HM_GIT_TOKEN="$GITHUB_REPO_TOKEN" hm init "$t/gh1" --yes --no-docker --git-host github \
+    --repo "git@github.com:$GITHUB_REPO.git" --git-name T --git-email t@example.com | tail -5
+  [ -f "$t/gh1/README.md" ] || fail "GitHub clone"
+fi
+
+server() {   # KIND IMAGE BINARY PORT
+  local kind=$1 url="http://$ip:$4" tok
+  echo "== $kind ($2)"
+  docker run -d --name "srv-$kind" -p "$4:3000" -e GITEA__security__INSTALL_LOCK=true -e GITEA__server__ROOT_URL="$url/" "$2" >/dev/null
+  for _ in $(seq 60); do curl -fs "$url/api/v1/version" && break; sleep 2; done; echo
+  docker exec -u git "srv-$kind" "$3" admin user create --admin --username tester --password 'Passw0rd!x' --email t@example.com --must-change-password=false >/dev/null
+  tok="$(docker exec -u git "srv-$kind" "$3" admin user generate-access-token --username tester --token-name t --scopes write:repository,write:user --raw | tail -1)"
+  curl -fsS -H "Authorization: token $tok" -H 'Content-Type: application/json' -d '{"name":"demo","private":true,"auto_init":true}' "$url/api/v1/user/repos" >/dev/null
+  HM_GIT_TOKEN="$tok" hm init "$t/${kind}1" --yes --no-docker --image python --packages "file" \
+    --git-host "$kind" --git-url "$url" --repo "$url/tester/demo.git" --git-name T --git-email t@example.com | tee "$t/log" | tail -8
+  if grep -q '^Note: git works' "$t/log"; then docker exec "hm-${kind}1" sh -c 'gt auth login --help; fj auth add-token --help' || true; fail "$kind CLI login"; fi
+  docker exec "hm-${kind}1" bash -ec 'date > new.txt; git add .; git commit -qm test; git push -q; python3 --version; command -v file'
+  # The login must also reach Antigravity, which runs with a different HOME.
+  docker exec -e HOME=/tmp "hm-${kind}1" git ls-remote -q | head -1
+}
+server gitea gitea/gitea:latest gitea 3101
+server forgejo codeberg.org/forgejo/forgejo:10 forgejo 3102
+docker exec hm-gitea1 gt auth status
+docker exec hm-forgejo1 fj --host "http://$ip:3102" whoami
+
+echo "== logins stay in their project, and survive down/up"
+docker exec hm-tty1 test ! -e /home/dev/.config/git/credentials || fail "login leaked"
+hm down forgejo1 >/dev/null 2>&1; hm up forgejo1 >/dev/null 2>&1
+docker exec hm-forgejo1 git ls-remote -q >/dev/null || fail "login lost"
+
+echo "== other base images"
+for b in go:'go version' rust:'cargo --version' java:'java -version' ubuntu:'cat /etc/os-release'; do
+  n="base-${b%%:*}"
+  hm init "$t/$n" --yes --no-docker --image "${b%%:*}" >"$t/log" 2>&1 || { tail -30 "$t/log"; fail "$n"; }
+  docker exec "hm-$n" sh -c "${b#*:}" 2>&1 | head -1
+  for h in claude qwen agy; do docker exec "hm-$n" harness $h --version >/dev/null || fail "$h on $n"; done
+  hm down "$n" >/dev/null 2>&1; docker rmi "$(sed -n 's/^HM_BASE_IMAGE=//p' ~/.config/harness-manager/$n.env)" >/dev/null 2>&1 || true
+  rm ~/.config/harness-manager/"$n".env
+done
+echo "all init tests passed"

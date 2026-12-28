@@ -11,7 +11,7 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Check that the tag matches VERSION
@@ -28,6 +28,14 @@ jobs:
             docker compose version
             id -nG dev | grep -w docker'
       - run: packaging/smoke-test.sh
+      - run: packaging/init-test.sh
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_REPO_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
       - name: Publish release
         if: github.ref_type == 'tag'
         env:

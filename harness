@@ -12,7 +12,7 @@ case "$spec" in *@*) account="${spec#*@}" ;; esac
   || { echo "bad account name '$account': use letters, digits, - and _" >&2; exit 1; }
 case "$tool" in claude|qwen|agy) ;; *) echo "unknown harness '$tool'" >&2; exit 1 ;; esac
 
-dir="/home/node/.accounts/$tool/$account"
+dir="/home/dev/.accounts/$tool/$account"
 mkdir -p "$dir"; chmod 700 "$dir"
 case "$tool" in
   claude) export CLAUDE_CONFIG_DIR="$dir"; cmd=(claude); [ -z "$acp" ] || cmd=(claude-agent-acp) ;;
