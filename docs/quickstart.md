@@ -1,0 +1,52 @@
+# Quick start
+
+From nothing to a working agent in about ten minutes. Most of that is one download. You need
+Ubuntu 24.04 or newer, or Debian 13, and a user that can use `sudo`.
+
+**1. Install.** It ends with `hm setup`, which shows what it changes on this machine and asks
+first.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
+```
+
+Docker hides the containers and images you had before this. `hm setup --undo` brings them back.
+
+**2. Make a project.** It asks a few questions; Enter takes the default.
+
+```bash
+hm init
+```
+
+**3. Open its workspace** and pick Claude, Qwen, Antigravity or a shell. The first time, a tool
+asks you to log in.
+
+```bash
+hm window myproject
+```
+
+`Ctrl-\` and then `c` opens another window. `Ctrl-\` and then `d` leaves, and everything keeps
+running, also when your connection drops. `hm window myproject` brings you back.
+
+**4. Add a second account** next to the first one. The name after `@` is up to you.
+
+```bash
+hm run --new myproject claude@work
+```
+
+**5. Set up Git**, if you did not do it in step 2. It asks for the server, your name and the
+repository.
+
+```bash
+hm auth myproject
+```
+
+`git clone`, `git fetch` and `git push` then work in the project.
+
+That is all you need. Two habits help:
+
+- Push your work to Git often.
+- Upgrade with `hm update`, never by hand.
+
+Next: the [cheat sheet](cheatsheet.md) has every command. The [README](../README.md) explains the
+choices, and its Limits section says what `hm` does not protect you from.

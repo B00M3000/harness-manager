@@ -1,0 +1,594 @@
+#!/usr/bin/env bash
+# Tests the packaged hm on real Docker. Use a throwaway machine: it changes Docker's
+# settings, and makes and removes projects. Build the package first.
+#   packaging/it.sh core|isolated|git|security
+#   packaging/it.sh window [BASE] | bases BASE... | upgrade [VERSION]
+# Every check is recorded and none stops the others. One failure fails the run.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+repo="$PWD" section="${1:-}"; shift || true
+[ -n "${CI:-}${HM_THROWAWAY:-}" ] || { echo "This changes Docker's settings and removes projects. On a machine you can throw away: HM_THROWAWAY=1 $0 $section" >&2; exit 1; }
+t="$(mktemp -d)"; chmod 755 "$t"
+results=() finished=
+init_msg='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
+
+# --- recording
+record() {   # PASS|FAIL NAME LAST-LINE
+  results+=("$1 | $2 | $(tail -n 1 <<<"$3" | tr '|' '/' | cut -c1-150)"); echo "$1 $2"
+  if [ "$1" = FAIL ]; then tail -n 40 <<<"$3" | sed 's/^/    /'; fi
+}
+check() {   # NAME COMMAND...: must exit 0
+  local name="$1" out; shift
+  if out="$("$@" 2>&1 </dev/null)"; then record PASS "$name" "$out"; else record FAIL "$name" "exit code $?
+$out"; fi
+}
+same() {    # NAME WANTED COMMAND...: must print exactly this and exit 0
+  local name="$1" want="$2" out rc=0; shift 2
+  out="$("$@" 2>"$t/err" </dev/null)" || rc=$?
+  if [ $rc = 0 ] && [ "$out" = "$want" ]; then record PASS "$name" "$out"
+  else record FAIL "$name" "$(cat "$t/err")
+exit code $rc, wanted: $want
+got: $out"; fi
+}
+refuses() {   # NAME TEXT COMMAND...: must fail AND say TEXT, so that a typo here cannot pass
+  local name="$1" text="$2" out rc=0; shift 2
+  out="$("$@" 2>&1 </dev/null)" || rc=$?
+  if [ $rc != 0 ] && grep -qiE -- "$text" <<<"$out"; then record PASS "$name" "$out"
+  else record FAIL "$name" "exit code $rc, and the output should say: $text
+$out"; fi
+}
+note() { results+=("INFO | $1 | $2"); echo "INFO $1: $2"; }
+finish() {
+  local rc=$?
+  [ -n "$finished" ] || record FAIL "the script reached its end" "it stopped early with exit code $rc"
+  echo; printf '%s\n' "${results[@]}"
+  { echo "### $section $* on $(. /etc/os-release; echo "$PRETTY_NAME")"; echo; echo "| Result | Check | Last line |"; echo "|---|---|---|"
+    printf '%s\n' "${results[@]}" | sed 's/^/| /; s/$/ |/'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  sudo dmesg 2>/dev/null | grep -i 'apparmor="DENIED"' | tail -n 15
+  if printf '%s\n' "${results[@]}" | grep '^FAIL' >/dev/null; then echo "FAILED"; exit 1; fi
+  echo "all checks passed"; exit 0
+}
+trap 'finish "$@"' EXIT
+
+# --- helpers
+retry() { local i; for i in $(seq "$1"); do "${@:2}" >/dev/null 2>&1 && return; sleep 1; done; "${@:2}"; }   # SECONDS COMMAND...
+web() { curl -fsS --max-time 5 --retry 15 --retry-all-errors --retry-delay 1 "$@"; }
+facts() { docker inspect -f "$2" "hm-$1"; }        # PROJECT FORMAT
+root_in() { docker exec -u 0 -w / "hm-$1" "${@:2}"; }   # what an agent with sudo can do
+docker_ready() { retry 90 hm enter "$1" -- docker version; }
+restart_docker() {   # systemd refuses after three starts in a minute, unless its count is reset
+  sudo systemctl reset-failed docker.service 2>/dev/null; sudo systemctl restart docker; retry 60 docker version
+}
+mounts() { facts "$1" '{{range .Mounts}}{{println .Type .RW .Destination}}{{end}}' | grep . | sort; }
+acp() {     # PROJECT TOOL: only JSON may come out
+  local out; out="$( (echo "$init_msg"; sleep 25) | timeout 90 hm acp "$1" "$2" 2>"$t/acp-$2.err")"
+  if grep '"protocolVersion":1' <<<"$out" >/dev/null && ! grep -v '^{' <<<"$out"; then echo "answered"; return; fi
+  echo "stdout: $out"; echo "stderr: $(tail -n 20 "$t/acp-$2.err")"; return 1
+}
+bridge_ip() { ip="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"; }
+install_hm() {
+  check "install the package" sudo apt-get install -y -qq ./dist/harness-manager_*.deb
+  check "hm setup" hm setup --yes
+  # Here once with all of its output, and not hidden in the first hm init. Codeberg, where fj comes from, has outages.
+  hm tools update > "$t/log" 2>&1 || { cat "$t/log"; echo "::warning::not every shared tool could be installed, see above"; }
+  check "the shared tools are installed" bash -c "hm tools > '$t/log' && cat '$t/log' && grep '^claude .*[0-9]' '$t/log' && ! grep -v '^fj ' '$t/log' | grep 'not installed'"
+  note docker "$(docker version -f '{{.Server.Version}}'), $(docker info -f '{{.Driver}} {{.SecurityOptions}}'), kernel $(uname -r)"
+  check "Docker runs containers in a user namespace" bash -c "docker info -f '{{.SecurityOptions}}' | grep name=userns"
+}
+
+core() {
+  local P="$HOME/priv/ws/proj" b n; mkdir -p "$P"; chmod 750 "$HOME/priv"
+  sudo sysctl -q fs.inotify.max_user_instances=128
+  install_hm
+  same "file watcher limit was raised" 1024 cat /proc/sys/fs/inotify/max_user_instances
+  check "hm setup again changes nothing" hm setup --yes
+
+  echo "== init"
+  refuses "bad image name" image hm init "$t/x" --yes --image 'bad;image'
+  refuses "bad package name" package hm init "$t/x" --yes --packages 'a;id'
+  refuses "home folder" folder hm init "$HOME" --yes
+  refuses "login in a repository address" address hm init "$t/x" --yes --repo https://u:p@h.example/r
+  refuses "missing token" token hm init "$t/x" --yes --git-host gitea --git-url https://g.example
+  check "refused init left nothing behind" test ! -e "$t/x"
+  check "hm init" hm init "$P" --yes --name proj --packages redis-server --ports 3456 --git-name T --git-email t@example.com
+  refuses "same name again" proj hm init "$t/y" --yes --name proj
+  refuses "a project in another one" "inside the project" hm init "$P/sub" --yes --name sub
+  refuses "a folder of the machine" "belongs to this machine" hm init /tmp --yes --name tmp
+  check "Docker inside is ready" docker_ready proj
+  same "commit identity" t@example.com hm enter proj -- git config --global user.email
+  same "1 GB of shared memory" 1048576 hm enter proj -- sh -c "df -k /dev/shm | awk 'NR==2{print \$2}'"
+  check "hm ls" bash -c "hm ls | grep proj"
+  check "hm tools" bash -c "hm tools | grep claude"
+  check "hm doctor" hm doctor
+
+  echo "== Docker inside"
+  check "storage driver" hm enter proj -- docker info -f '{{.Driver}} cgroup={{.CgroupVersion}}'
+  printf 'FROM alpine:3\nRUN apk add --no-cache curl && curl --version\n' > "$P/Dockerfile"
+  check "build with network" hm enter proj -- docker build -q -t t .
+  cat > "$P/compose.yaml" <<'C'
+services:
+  web:
+    image: busybox
+    command: sh -c "mkdir -p /www && echo hello > /www/index.html && httpd -f -p 80 -h /www"
+    ports: ["8080:80", "127.0.0.1:8081:80"]
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: x }
+    ports: ["5432:5432"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 30 }
+C
+  inner_web() { hm enter proj -- curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "$1"; }
+  check "compose up with a healthcheck" hm enter proj -- docker compose up -d --wait
+  same "service on localhost" hello inner_web localhost:8080
+  same "service bound to 127.0.0.1 only" hello inner_web 127.0.0.1:8081
+  same "Postgres on localhost:5432" connected hm enter proj -- bash -c 'exec 3<>/dev/tcp/localhost/5432 && echo connected'
+  same "containers can use service names" hello hm enter proj -- docker compose exec -T db wget -qO- http://web/
+  # With Docker's usual addresses, the Docker inside would take the one that the machine has.
+  bridge_ip; mkdir "$t/www"; echo "from the machine" > "$t/www/index.html"
+  (cd "$t/www" && exec python3 -m http.server 3999 --bind "$ip") >/dev/null 2>&1 & n=$!
+  same "a server of the machine, at $ip" "from the machine" hm enter proj -- curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "http://$ip:3999/"
+  kill "$n"
+  same "nested memory limit" 67108864 hm enter proj -- docker run --rm --memory 64m busybox cat /sys/fs/cgroup/memory.max
+  same "nested container writes to the project" n hm enter proj -- sh -c 'docker run --rm -v "$PWD:/app" busybox sh -c "echo n > /app/nested.txt" && cat nested.txt'
+
+  echo "== sudo, files, folders"
+  check "sudo apt install" hm enter proj -- sh -c 'sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server'
+  check "write as dev" hm enter proj -- sh -c 'echo d > dev.txt; mkdir -p a/b; echo keep > ~/marker'
+  same "files made by an agent are yours" "$(id -u):$(id -g)" stat -c %u:%g "$P/dev.txt"
+  same "hm enter keeps the subfolder" "$P/a/b" bash -c "cd '$P/a/b' && hm enter -- pwd"
+  refuses "hm enter outside a project" project bash -c "cd / && hm enter -- true"
+  same "hm enter returns the exit code" 7 bash -c "hm enter proj -- sh -c 'exit 7'; echo \$?"
+  check "bytes pass through unchanged" bash -c "head -c 20000000 /dev/urandom > '$t/r'; [ \"\$(hm enter proj -- cat < '$t/r' | sha256sum)\" = \"\$(sha256sum < '$t/r')\" ]"
+
+  echo "== tools and accounts"
+  for b in claude qwen agy; do check "hm run $b without a terminal" bash -c "hm run --new proj $b --version | grep '[0-9]'"; done
+  refuses "hm run returns the tool's exit code" option hm run proj claude --no-such-option
+  refuses "a mistyped account is not created" new hm run proj claude@typo --version
+  for b in one two; do check "new account claude@$b" hm run --new proj claude@$b --version; done
+  # All at the same time. Both Claude accounts have to be running together.
+  for b in claude@one claude@two qwen agy; do (acp proj "$b" > "$t/out-$b"; echo $? > "$t/rc-$b") & done
+  sleep 15
+  check "two accounts run at once" root_in proj sh -c '
+    n=0; for a in one two; do grep -lzx "CLAUDE_CONFIG_DIR=/home/dev/.accounts/claude/$a" /proc/[0-9]*/environ 2>/dev/null | grep . && n=$((n+1)); done; [ $n = 2 ]'
+  # It runs with another HOME, where Git would not find its settings.
+  check "Antigravity finds the Git logins" root_in proj sh -c '
+    for p in $(grep -lzx "HOME=/home/dev/.accounts/agy/default" /proc/[0-9]*/environ 2>/dev/null); do grep -zx "GIT_CONFIG_GLOBAL=/home/dev/.config/git/config" $p && exit; done; exit 1'
+  wait
+  for b in claude@one claude@two qwen agy; do check "ACP initialize: $b" bash -c "cat '$t/out-$b'; exit \$(cat '$t/rc-$b')"; done
+  same "account folders are private" 700 stat -c %a "$HOME/.local/share/harness-manager/accounts/claude/one"
+  check "hm account ls" bash -c "hm account ls | grep claude@two"
+  echo '{"claudeAiOauth":{"accessToken":"stand-in"}}' > "$HOME/.local/share/harness-manager/accounts/claude/one/.credentials.json"
+
+  echo "== ports, memory: nothing restarts"
+  n="$(facts proj '{{.State.StartedAt}}')"
+  echo hi > "$P/index.html"
+  serve() { docker exec -d -u dev -w "$P" hm-proj python3 -m http.server "$1" --bind 127.0.0.1; }
+  serve 3000; serve 3456
+  check "hm port" hm port proj add 3000
+  same "a server that listens only on 127.0.0.1" hi web 127.0.0.1:3000/index.html
+  same "port given to hm init" hi web 127.0.0.1:3456/index.html
+  check "open only on this machine" bash -c "docker port hm-proj-port-3000 | grep '127.0.0.1:3000\$'"
+  refuses "a port of this machine that is taken" "allocated|in use" hm port proj add 3000:5000
+  check "hm port rm" hm port proj rm 3456
+  refuses "a removed port is closed" "connect|refused" curl -sS --max-time 5 127.0.0.1:3456
+  cap() { root_in proj cat /sys/fs/cgroup/memory.max; }
+  refuses "less memory than it uses asks first" "nothing was changed" hm memory proj 8m
+  check "hm memory 3g" hm memory proj 3g
+  same "memory cap" 3221225472 cap
+  check "hm memory none" hm memory proj none
+  check "no cap below the machine's memory" bash -c "m=\$(docker exec hm-proj cat /sys/fs/cgroup/memory.max); echo \$m; [ \$m = max ] || [ \$m -ge \$((\$(docker info -f '{{.MemTotal}}') - 4096)) ]"
+  check "hm tools update" hm tools update gh
+  same "nothing restarted" "$n" facts proj '{{.State.StartedAt}}'
+
+  echo "== stop, restart, Docker restarts"
+  refuses "hm stop asks, and no terminal means no" "nothing was changed" hm stop proj
+  same "still running" true facts proj '{{.State.Running}}'
+  docker exec -d -u dev hm-proj sh -c 'while :; do date +%s > /tmp/tick; sleep 1; done'
+  restart_docker; sleep 3
+  check "agents survive a Docker restart" bash -c "[ \$((\$(date +%s) - \$(docker exec hm-proj cat /tmp/tick))) -lt 4 ]"
+  check "Docker inside survives a Docker restart" hm enter proj -- docker compose exec -T db pg_isready
+  check "hm restart" hm restart proj --yes
+  check "Docker inside is back" docker_ready proj
+  check "compose works after a restart" hm enter proj -- docker compose up -d --wait
+  same "service on localhost after a restart" hello inner_web localhost:8080
+  check "installed packages are still there" hm enter proj -- sh -c 'command -v redis-server && test -x /usr/sbin/sshd'
+  serve 3000
+  same "port works after a restart" hi web 127.0.0.1:3000/index.html
+
+  echo "== the container is removed by hand"
+  docker rm -f hm-proj >/dev/null
+  check "hm start makes it again" hm start proj
+  check "Docker inside is back again" docker_ready proj
+  check "packages from hm init" hm enter proj -- sh -c 'command -v redis-server'
+  check "packages from sudo apt install" hm enter proj -- test -x /usr/sbin/sshd
+  same "home folder" keep hm enter proj -- sh -c 'cat ~/marker'
+  check "harness login" hm enter proj -- grep stand-in /home/dev/.accounts/claude/one/.credentials.json
+  same "commit identity is still there" t@example.com hm enter proj -- git config --global user.email
+  check "images inside Docker" hm enter proj -- docker image inspect t
+  serve 3000
+  same "port works again" hi web 127.0.0.1:3000/index.html
+
+  echo "== stop, start, rm"
+  check "hm stop" hm stop proj --yes
+  same "stopped" false facts proj '{{.State.Running}}'
+  same "hm enter starts it" up hm enter proj -- echo up
+  refuses "hm rm asks" "nothing was changed" hm rm proj
+  check "hm rm" hm rm proj --yes
+  check "hm rm keeps your folder" test -f "$P/dev.txt"
+  check "hm rm keeps shared accounts" test -f "$HOME/.local/share/harness-manager/accounts/claude/one/.credentials.json"
+  same "hm rm removes the rest" "" sh -c "docker ps -aq --filter label=hm.project=proj; docker volume ls -q --filter label=hm.project=proj; docker network ls -q --filter label=hm.project=proj"
+}
+
+isolated() {
+  install_hm
+  local shared="$HOME/.local/share/harness-manager/accounts/claude/shared"
+  mkdir -p "$shared"; echo stand-in > "$shared/.credentials.json"
+  refuses "a folder does not go with --isolated" folder hm init "$t/x" --yes --isolated --name x
+  check "hm init --isolated" hm init --isolated --yes --name iso --repo https://github.com/octocat/Hello-World --git-name T --git-email t@example.com
+  only_guest() { [ "$(mounts "$1" | grep -v '^volume ')" = "bind false /opt/hm" ] || { mounts "$1"; return 1; }; }
+  check "the only host mount is hm's guest folder" only_guest iso
+  check "code is in a volume" bash -c "docker inspect -f '{{range .Mounts}}{{println .Name .Destination}}{{end}}' hm-iso | grep -x 'hm-iso-code /isolated/iso'"
+  check "no host folder was made" test ! -e /isolated
+  check "the repository was cloned" hm enter iso -- test -f README
+  same "dev is not your user on the VM" 1001 hm enter iso -- id -u
+  check "shared accounts are not visible" hm enter iso -- sh -c '! ls -A ~/.accounts/claude | grep shared'
+  check "work in it" hm enter iso -- sh -c 'echo unpushed > work.txt; git add .; git commit -qm iso; echo keep > ~/marker'
+  check "an account of its own" hm run --new iso claude@own --version
+  check "its login stays there" test ! -e "$HOME/.local/share/harness-manager/accounts/claude/own"
+  check "ACP" acp iso claude@own
+  check "hm ls --isolated" bash -c "hm ls --isolated | grep iso"
+  refuses "no sudo without Docker inside" "." hm enter iso -- sudo -n true
+  check "no-new-privileges" bash -c "docker inspect -f '{{.HostConfig.SecurityOpt}}' hm-iso | grep no-new-privileges"
+  same "no added capabilities" "[]" facts iso '{{.HostConfig.CapAdd}}'
+  sudo mkdir -p /isolated/iso; sudo chown "$(id -u)" /isolated/iso
+  refuses "a host folder with the same path is not the project" project bash -c "cd /isolated/iso && hm enter -- true"
+
+  check "hm restart" hm restart iso --yes
+  same "code survives a restart" unpushed hm enter iso -- cat work.txt
+  same "home survives a restart" keep hm enter iso -- sh -c 'cat ~/marker'
+  check "its accounts survive a restart" hm enter iso -- sh -c 'ls ~/.accounts/claude | grep own'
+  docker rm -f hm-iso >/dev/null
+  same "code survives losing the container" unpushed hm enter iso -- cat work.txt
+  check "still no host mounts" only_guest iso
+
+  check "hm init --isolated --docker" hm init --isolated --docker --yes --name isod
+  check "Docker inside is ready" docker_ready isod
+  check "still only the guest folder" only_guest isod
+  same "nested containers see and change the code" "one two" hm enter isod -- sh -c 'echo one > f; docker run --rm -v "$PWD:/app" busybox sh -c "echo two >> /app/f"; echo $(cat f)'
+  check "hm ls keeps them apart" bash -c "hm ls --isolated | grep isod"
+  refuses "hm rm asks, as the code is only there" "nothing was changed" hm rm iso
+  check "hm rm" hm rm iso --yes
+  same "hm rm removes the code volume" "" docker volume ls -q --filter label=hm.project=iso
+}
+
+server() {   # KIND IMAGE BINARY PORT: a real Git server with a private repository; sets $url, $ssh and $tok
+  url="http://$ip:$4" ssh="ssh://git@$ip:$(($4 + 1000))"
+  docker run -d --name "srv-$1" -p "$4:3000" -e GITEA__server__SSH_DOMAIN="$ip" -e GITEA__server__SSH_PORT="$(($4 + 1000))" -e GITEA__security__INSTALL_LOCK=true -e GITEA__server__ROOT_URL="$url/" "${@:5}" "$2" >/dev/null
+  retry 120 curl -fs "$url/api/v1/version"; echo
+  docker exec -u git "srv-$1" "$3" admin user create --admin --username tester --password 'Passw0rd!x' --email t@example.com --must-change-password=false >/dev/null
+  tok="$(docker exec -u git "srv-$1" "$3" admin user generate-access-token --username tester --token-name t --scopes write:repository,write:user --raw | tail -n 1)"
+  curl -fsS -H "Authorization: token $tok" -H 'Content-Type: application/json' -d '{"name":"demo","private":true,"auto_init":true}' "$url/api/v1/user/repos" >/dev/null
+}
+every_address() {   # KIND PROJECT: git works with all the addresses the server has
+  local a
+  for a in "$url/tester/demo.git" "git@$ip:tester/demo.git" "ssh://git@$ip/tester/demo.git" "$ssh/tester/demo.git"; do
+    check "$1: git reaches ${a/$ip/SERVER} in $2" hm enter "$2" -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "$a"
+  done
+}
+
+git_logins() {
+  local kind image bin port cli saved="$HOME/.local/share/harness-manager/git"
+  install_hm; bridge_ip
+  if [ -n "${GITHUB_REPO:-}" ]; then
+    echo "== GitHub"
+    check "GitHub: clone from an SSH address" env HM_GIT_TOKEN="$GITHUB_REPO_TOKEN" hm init "$t/gh" --yes --no-docker --git-host github \
+      --repo "git@github.com:$GITHUB_REPO.git" --git-name T --git-email t@example.com
+    check "GitHub: repository is there" test -f "$t/gh/README.md"
+    check "GitHub: gh is logged in" hm enter gh -- gh auth status
+    check "GitHub: login works with Antigravity's settings" hm enter gh -- env HOME=/tmp GIT_CONFIG_GLOBAL=/home/dev/.config/git/config git ls-remote -q
+  fi
+  while read -r kind image bin port cli; do
+    echo "== $kind"
+    server "$kind" "$image" "$bin" "$port"
+    check "$kind: init and private clone" env HM_GIT_TOKEN="$tok" hm init "$t/$kind" --yes --no-docker --git-host "$kind" --git-url "$url" \
+      --repo "$url/tester/demo.git" --git-name T --git-email t@example.com
+    same "$kind: your files" "$(id -u)" stat -c %u "$t/$kind/README.md"
+    check "$kind: commit and push" hm enter "$kind" -- sh -ec 'date > new.txt; git add .; git commit -qm test; git push -q'
+    every_address "$kind" "$kind"
+    check "$kind: log in again and save it" env HM_GIT_TOKEN="$tok" hm auth "$kind" "$kind" "$url" --save "$kind-login"
+    same "$kind: no doubled Git settings" "" hm enter "$kind" -- sh -c 'git config --global --list | sort | uniq -d'
+    every_address "$kind" "$kind"   # after logging in twice
+    refuses "$kind: a wrong token" "did not accept that token" env HM_GIT_TOKEN=wrong hm auth "$kind" "$kind" "$url"
+    check "$kind: restart" hm restart "$kind" --yes
+    check "$kind: login survives a restart" hm enter "$kind" -- git ls-remote -q
+    check "$kind: a saved login in another project" hm init "$t/$kind-2" --yes --no-docker --use "$kind-login" --repo "$url/tester/demo.git"
+    check "$kind: it can push" hm enter "$kind-2" -- sh -ec 'git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m two; git push -q'
+    same "$kind: saved login is private" 600 stat -c %a "$saved/$kind-login.json"
+    check "$kind: token is not in the container's settings" bash -c "docker inspect hm-$kind | grep hm.project && ! docker inspect hm-$kind | grep -F '$tok'"
+    if root_in "$kind" test -x "/opt/hm-tools/$cli/current/$cli"; then
+      if [ "$cli" = gt ]; then check "$kind: gt is logged in" hm enter "$kind" -- gt auth status
+      else check "$kind: fj is logged in" hm enter "$kind" -- fj --host "$url" whoami; fi
+      echo "== $kind, logged in with $cli's own command only"
+      check "$kind: a project without Git" hm init "$t/$kind-own" --yes --no-docker
+      if [ "$cli" = gt ]; then check "$kind: gt auth login" bash -c "echo '$tok' | hm enter $kind-own -- gt auth login --host '$url' --with-token --yes"
+      else check "$kind: fj auth add-token" bash -c "echo '$tok' | hm enter $kind-own -- fj --host '$url' auth add-token"; fi
+      every_address "$kind" "$kind-own"
+    elif [ "$cli" = fj ]; then echo "::warning::fj was not tested, as Codeberg was down when the tools were installed"
+    else check "$kind: $cli is installed" false; fi
+
+    echo "== $kind, set up after the project was made"
+    check "$kind: a project with files and no Git" hm init "$t/$kind-late" --yes --no-docker
+    echo mine > "$t/$kind-late/notes.txt"
+    refuses "$kind: git init needs a yes" "nothing was changed" hm auth "$kind-late" --repo "$url/tester/demo.git"
+    check "$kind: nothing was made without it" test ! -e "$t/$kind-late/.git"
+    check "$kind: hm auth sets up all of it" env HM_GIT_TOKEN="$tok" hm auth "$kind-late" "$kind" "$url" --repo "$ssh/tester/demo.git" --git-name L --git-email l@example.com --yes
+    same "$kind: origin has the web port" "$url/tester/demo.git" hm enter "$kind-late" -- git config remote.origin.url
+    same "$kind: your file is still there, and not committed" "?? notes.txt" hm enter "$kind-late" -- git status --porcelain
+    check "$kind: fetch from origin" hm enter "$kind-late" -- git fetch -q
+    refuses "$kind: another origin needs a yes" "nothing was changed" hm auth "$kind-late" --repo "$url/tester/other.git"
+    check "$kind: clone into an isolated project" bash -c "hm init --isolated --yes --name $kind-iso && HM_GIT_TOKEN='$tok' hm auth $kind-iso $kind '$url' --repo '$url/tester/demo.git' && hm enter $kind-iso -- test -f README.md"
+  done <<L
+gitea gitea/gitea:latest gitea 3101 gt
+forgejo codeberg.org/forgejo/forgejo:10 forgejo 3102 fj
+L
+  check "a project without a login" hm init "$t/plain" --yes --no-docker
+  refuses "logins stay in their project" "." hm enter plain -- env GIT_TERMINAL_PROMPT=0 git ls-remote -q "$url/tester/demo.git"
+  check "saved logins are not mounted" bash -c "docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' hm-plain | grep . && ! docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' hm-plain | grep -F '$saved'"
+}
+
+survives_a_copy() {   # PROJECT: a program in a window copies with OSC 52. Some versions of tmux crash on it
+  hm enter "$1" -- sh -ec 'tmux -L copy -f /opt/hm/tmux.conf new-session -d -x 80 -y 24 "printf \"\\033]52;c;aGVsbG8=\\007\"; sleep 60"
+    sleep 2; tmux -L copy list-windows; [ "$(tmux -L copy show-buffer)" = hello ]; tmux -L copy kill-server'
+}
+
+bases() {   # BASE...
+  local b n cmd; install_hm
+  for b in "$@"; do
+    n="base-$(tr -c 'a-z0-9\n' - <<<"$b")"
+    case "$b" in node) cmd='node --version' ;; python) cmd='python3 --version' ;; go) cmd='go version' ;; rust) cmd='cargo --version' ;;
+      java) cmd='java -version' ;; *) cmd='cat /etc/os-release' ;; esac
+    check "$b: hm init" hm init "$t/$n" --yes --image "$b" --packages file --git-name T --git-email t@example.com
+    check "$b: $cmd" hm enter "$n" -- sh -c "$cmd"
+    for cmd in claude qwen agy; do check "$b: $cmd" hm run --new "$n" $cmd --version; done
+    check "$b: gh, gt, npm, npx, tmux" hm enter "$n" -- sh -ec 'gh --version; gt --version; npm --version; npx --version; tmux -V'
+    if [ "$b" = debian:12 ]; then check "$b: no fj, as its glibc is too old for it" hm enter "$n" -- sh -c '! command -v fj'
+    elif root_in "$n" test -x /opt/hm-tools/fj/current/fj; then check "$b: fj" hm enter "$n" -- fj version
+    else echo "::warning::fj was not tested, as Codeberg was down when the tools were installed"; fi
+    check "$b: extra package, compiler, venv" hm enter "$n" -- sh -ec 'command -v file; command -v gcc; command -v make; python3 -m venv /tmp/venv'
+    check "$b: sudo" hm enter "$n" -- sh -c '[ "$(sudo id -u)" = 0 ] && [ "$(id -u)" = 1000 ]'
+    check "$b: HTTPS from Git and curl" hm enter "$n" -- sh -ec 'git ls-remote -q https://github.com/git/git HEAD; curl -fsSo /dev/null https://github.com'
+    check "$b: commit" hm enter "$n" -- sh -ec 'git init -q .; date > new.txt; git add .; git commit -qm test'
+    same "$b: your files" "$(id -u):$(id -g)" stat -c %u:%g "$t/$n/new.txt"
+    check "$b: Docker inside is ready" docker_ready "$n"
+    same "$b: service on localhost" hello hm enter "$n" -- sh -c 'docker run -d -p 8080:80 busybox sh -c "echo hello > /index.html; httpd -f -h /" >/dev/null
+      curl -fsS --retry 15 --retry-all-errors --retry-delay 1 localhost:8080'
+    check "$b: tmux survives a copy" survives_a_copy "$n"
+    check "$b: restart" hm restart "$n" --yes
+    check "$b: Docker inside is back" docker_ready "$n"
+  done
+  refuses "a base without apt or dnf" "neither apt-get nor dnf" hm init "$t/base-other" --yes --no-docker --image bash:5
+  refuses "a base without Bash" "not ready|not finished" hm init "$t/base-alpine" --yes --no-docker --image alpine:3
+}
+
+security() {   # fails on purpose, so that nothing can be released without these tests
+  check "the break-out tests are part of this script" false
+}
+
+window() {   # [BASE]
+  local id now a b rc=0
+  install_hm
+  cat > "$t/term.py" <<'TERM'
+"""term.py COLUMNSxROWS COMMAND STEP...: uses a program on a terminal, then hangs up like a lost connection.
+Steps: wait=REGEX   send=TEXT, with escapes such as \r and \x1c   until=FILE, which goes on when the file exists"""
+import fcntl, os, pty, re, select, struct, sys, termios, time
+columns, rows = map(int, sys.argv[1].split("x"))
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ["TERM"] = "xterm-256color"
+    os.execvp("sh", ["sh", "-c", "sleep 0.5; exec " + sys.argv[2]])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+raw, start, alive = b"", 0, True
+
+def text():
+    codes = r"\x1b(\[[0-9;:?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()].|.)"
+    return re.sub(codes, " ", raw[start:].decode("utf-8", "replace"))
+
+def pump(done, what):
+    global raw, alive
+    end = time.time() + 90
+    while not done():
+        if not alive or time.time() > end:
+            sys.exit(f"{'timeout' if alive else 'it ended'} at {what}\n" + re.sub(r"\s+", " ", text())[-1500:])
+        if select.select([fd], [], [], 0.2)[0]:
+            try:
+                raw += os.read(fd, 65536)
+            except OSError:
+                alive = False
+
+for step in sys.argv[3:]:
+    kind, _, value = step.partition("=")
+    if kind == "wait":
+        pump(lambda: re.search(value, text()), step)
+    elif kind == "until":
+        pump(lambda: os.path.exists(value), step)
+    else:
+        quiet = time.time() + 0.5
+        pump(lambda: time.time() > quiet, step)
+        start = len(raw)
+        os.write(fd, value.encode().decode("unicode_escape").encode("latin-1"))
+print("ok")
+TERM
+  term() { timeout 300 python3 "$t/term.py" "$@"; }
+  tm() { docker exec -u dev hm-win tmux -L hm "$@"; }
+  windows() { tm list-windows -t =main: -F x | wc -l; }
+  widths() { local w; w="$(tm list-clients -F '#{client_width}')"; echo $w; grep -x 120 <<<"$w" >/dev/null && grep -x 60 <<<"$w" >/dev/null; }
+
+  check "hm init" hm init "$t/win" --yes --name win --image "${1:-node}"
+  hm enter win -- tmux -V
+  refuses "hm window needs a terminal" terminal hm window win
+  check "tmux survives a copy" survives_a_copy win
+  check "the chooser, a shell, and a second window" term 100x30 "hm window win" 'wait=c Claude' send=s 'wait=\$' 'send=echo in-$((40+2))\r' wait=in-42 'send=\x1cc' 'wait=Open windows'
+  same "both windows are there after the connection is lost" 2 windows
+  check "a split shows the chooser" term 100x30 "hm window win" wait=shell 'send=\x1c|' 'wait=c Claude'
+  check "the chooser as a popup on a small screen" term 40x20 "hm window win" 'wait=.' 'send=\x1cm' 'wait=c Claude' send=x
+  # The chooser is the active part now, so the list at the bottom says "choose".
+  term 120x40 "hm window win" wait=choose "until=$t/go" > "$t/a" 2>&1 & a=$!
+  term 60x20 "hm window win" wait=choose "until=$t/go" > "$t/b" 2>&1 & b=$!
+  check "two devices at once" retry 60 widths
+  touch "$t/go"; wait "$a" || rc=1; wait "$b" || rc=1
+  check "both of them showed the windows" sh -c "cat '$t/a' '$t/b'; exit $rc"
+
+  echo "== a tool in a window"
+  check "hm window with a tool and a name" term 100x30 "hm window win claude -n agent" wait=agent
+  has_record() { docker exec -u dev hm-win sh -c 'cat ~/.hm/windows/*.json' | grep '"claude"'; }
+  check "it is noted, to continue it later" retry 60 has_record
+  # Only tools have HM_WINDOW, so this finds them.
+  check "it cannot see tmux" retry 60 root_in win sh -c '
+    found=$(grep -lz "^HM_WINDOW=" /proc/[0-9]*/environ 2>/dev/null); [ -n "$found" ] && ! grep -lz "^TMUX" $found'
+  id="$(docker exec -u dev hm-win sh -c 'basename ~/.hm/windows/*.json .json')" now="$(date +%s)"
+  usage() {   # what Claude Code hands to its status line, with a name that tries to run a command
+    printf '{"model":{"display_name":"M #(touch /tmp/pwned)"},"context_window":{"used_percentage":42},"rate_limits":{"five_hour":{"used_percentage":23,"resets_at":%s},"seven_day":{"used_percentage":81,"resets_at":%s}}}' $((now + 7200)) $((now + 200000)) \
+      | docker exec -i -u dev -e HM_WINDOW="$id" -e CLAUDE_CONFIG_DIR=/home/dev/.accounts/claude/default hm-win /opt/hm/usage.py claude
+  }
+  check "Claude's numbers are saved" usage
+  check "the usage bar shows them" term 120x40 "hm window win -n agent" 'wait=ctx 42%' 'wait=5h 23%'
+  check "text in them runs nothing" docker exec hm-win test ! -e /tmp/pwned
+
+  echo "== after a restart"
+  check "hm restart" hm restart win --yes
+  check "the cut-off conversation is offered" term 100x30 "hm window win" 'wait=Cut off by a restart' 'wait=claude'
+  same "and not started by itself" "" root_in win sh -c 'grep -lz "^HM_WINDOW=" /proc/[0-9]*/environ 2>/dev/null; true'
+}
+
+old_package() {   # VERSION: the released .deb, or one built from its tag when the release has no files (0.1.0)
+  local base="https://github.com/B00M3000/harness-manager/releases/download/v$1" d="$t/old"
+  mkdir -p "$d/latest"
+  if curl -fsSL --retry 5 -o "$d/latest/harness-manager.deb" "$base/harness-manager.deb" -o "$d/latest/SHA256SUMS" "$base/SHA256SUMS"; then echo "released package"
+  else mkdir "$d/src"; git archive "v$1" | tar -x -C "$d/src" && "$d/src/packaging/build-deb.sh" && cp "$d/src/dist/latest/"* "$d/latest/"; fi
+  (cd "$d/latest" && sha256sum --check SHA256SUMS)
+}
+
+upgrade() {   # [VERSION]: from a release of 0.1 or 0.2, with projects and logins in it
+  local old="${1:-0.2.1}" url tok ip tool A="$HOME/.local/share/harness-manager/accounts"
+  check "get v$old" old_package "$old"
+  check "install v$old" sudo apt-get install -y -qq "$t/old/latest/harness-manager.deb"
+  same "it is v$old" "$old" hm version
+  check "its hm setup" hm setup
+
+  echo "== projects and logins made with v$old"
+  # The server keeps its data in a folder, to start it again after Docker has changed.
+  bridge_ip; mkdir "$t/gitea"; server gitea gitea/gitea:latest gitea 3101 -v "$t/gitea:/data"
+  check "a project" env HM_GIT_TOKEN="$tok" hm init "$HOME/it/app" --yes --name app --packages file --memory 1g --ports 3456 \
+    --git-host gitea --git-url "$url" --repo "$url/tester/demo.git" --git-name T --git-email t@example.com
+  check "a second one, without Docker" hm init "$HOME/it/plain" --yes --name plain --no-docker --git-name P --git-email p@example.com
+  check "stand-in logins" docker exec hm-app bash -ec '
+    cd ~/.accounts
+    for a in claude/default claude/work qwen/default agy/home; do mkdir -p $a; chmod 700 $a; echo "stand-in for $a" > $a/login; chmod 600 $a/login; done
+    mkdir -p claude/work/projects/x; echo history > claude/work/projects/x/s.jsonl; ln -s login claude/work/link'
+  echo work > "$HOME/it/app/uncommitted.txt"
+  sums() { find . -type f -exec sha256sum {} + | LC_ALL=C sort -k 2; }
+  docker exec -w /home/dev/.accounts hm-app bash -c "$(declare -f sums); sums" > "$t/accounts.before"
+  docker exec -w /home/dev/.config hm-app bash -c "$(declare -f sums); sums" > "$t/config.before"
+  check "the lists for comparing are complete" bash -c "grep claude/work/login '$t/accounts.before' && grep git/credentials '$t/config.before'"
+  docker rm -f srv-gitea >/dev/null
+  start_tool() {   # keeps running until its stdin is closed
+    rm -f "$t/in"; mkfifo "$t/in"; docker exec -i hm-app harness --acp claude@work < "$t/in" > "$t/acp" 2>&1 & tool=$!
+    exec 9> "$t/in"; echo "$init_msg" >&9; retry 60 grep protocolVersion "$t/acp"
+  }
+  start_tool; check "a tool is running" grep protocolVersion "$t/acp"
+
+  echo "== install the new version"
+  # Built with a high number, so this also works before the number is raised.
+  cp -r "$repo" "$t/new"; echo 99.0.0 > "$t/new/VERSION"
+  check "build the package" "$t/new/packaging/build-deb.sh"
+  sed 's/^## Unreleased$/## 99.0.0 - 2030-01-01/' "$repo/CHANGELOG.md" > "$t/new/dist/latest/CHANGELOG.md"
+  export HM_DOWNLOAD_URL="file://$t/new/dist/latest" HM_LATEST=99.0.0
+  if [ -f /usr/share/harness-manager/update.sh ]; then
+    refuses "hm update stops while a tool runs" "running" hm update --yes
+    same "and installs nothing" "$old" hm version
+    exec 9>&-; wait "$tool" 2>/dev/null
+    hm update --yes </dev/null 2>&1 | tail -n 40   # installs; then the new version has questions, and no terminal
+    same "hm update installs the new version" 99.0.0 hm version
+    start_tool
+  else
+    install_new() { bash "$repo/install.sh" > "$t/log" 2>&1; cat "$t/log"; grep 'hm update' "$t/log"; }
+    check "install.sh installs it and says to run hm update" install_new
+  fi
+  same "containers were left alone" "true true" bash -c "echo \$(docker inspect -f '{{.State.Running}}' hm-app hm-plain)"
+  refuses "other commands say to run hm update" "hm update" hm run app claude --version
+
+  echo "== the move"
+  check "hm update --dry-run shows what happens" bash -c "hm update --dry-run | tee /dev/stderr | grep app"
+  refuses "hm update asks first" "nothing was changed" hm update --stop-running
+  refuses "hm update --yes does not cut off a running tool" "running" hm update --yes
+  check "its container still runs" bash -c "docker inspect -f '{{.State.Running}}' hm-app | grep true"
+  same "and Docker is as before" 0 bash -c "docker info -f '{{.SecurityOptions}}' | grep -c name=userns; true"
+  check "hm update --yes --stop-running" hm update --yes --stop-running
+  exec 9>&-; wait "$tool" 2>/dev/null
+  check "Docker runs containers in a user namespace" bash -c "docker info -f '{{.SecurityOptions}}' | grep name=userns"
+  new_sums() { (cd "$1" && sums); }
+  new_sums "$A" > "$t/accounts.after"   # with more files than before: the tool that ran made some
+  same "every login and its history came along" "" bash -c "grep -vxFf '$t/accounts.after' '$t/accounts.before' | sed 's/^/missing or changed: /'"
+  same "logins are private" "600 700" bash -c "echo \$(stat -c %a '$A/claude/work/login' '$A/claude/work')"
+  same "links came along" login readlink "$A/claude/work/link"
+  check "hm update again changes nothing" hm update --yes
+  check "hm setup changes nothing" hm setup --yes
+  # --userns=host: only so that this test server finds its files under the same user as before.
+  docker run -d --name srv-gitea --userns=host -p 3101:3000 -v "$t/gitea:/data" gitea/gitea:latest >/dev/null
+  retry 120 curl -fs "$url/api/v1/version" || { echo "The Git server of this test did not start again:"; docker logs --tail 50 srv-gitea; }
+  moved_projects
+
+  echo "== back to 0.2, and forward again"
+  docker rm -f srv-gitea >/dev/null
+  refuses "hm update --undo asks" "nothing was changed" hm update --undo
+  # What the owner changed since then stays.
+  sudo python3 -c 'import json; p="/etc/docker/daemon.json"; d=json.load(open(p)); d["max-concurrent-downloads"]=5; json.dump(d, open(p, "w"))'
+  check "hm update --undo" hm update --undo --yes --stop-running
+  same "your own Docker setting stayed" 5 sudo python3 -c 'import json; d=json.load(open("/etc/docker/daemon.json")); assert "userns-remap" not in d; print(d["max-concurrent-downloads"])'
+  check "the old volumes and containers are back" bash -c "docker volume inspect hm-accounts hm-app_git-auth && docker inspect hm-app-docker"
+  check "the old settings are back" test -f "$HOME/.config/harness-manager/app.env"
+  refuses "other commands say to run hm update again" "hm update" hm run app claude --version
+  in_volume() { docker run --rm -v "$1:/v" busybox sh -c "$2"; }
+  check "a newer login in 0.2" in_volume hm-accounts 'echo newer > /v/claude/work/login'
+  check "a newer commit name in 0.2" in_volume hm-app_git-auth 'printf "[user]\n\tname = Later\n" >> /v/git/config'
+  sed -i 's/^HM_PORTS=.*/HM_PORTS=3456 3457/' "$HOME/.config/harness-manager/app.env"
+  check "hm update after an undo" hm update --yes --stop-running
+  same "the newer login came along" newer cat "$A/claude/work/login"
+  sed -i '/claude.work.login$/d' "$t/accounts.before"
+  check "the project starts again" hm up app
+  same "the newer commit name came along" Later hm enter app -- git config --global user.name
+  same "the newer port came along" "127.0.0.1:3457 -> 3457" bash -c "hm port app | grep 3457"
+  same "work in the project folder is still there" work hm enter app -- cat uncommitted.txt
+  same "every login is still there" "" bash -c "cd '$A' && sha256sum --quiet --check '$t/accounts.before'"
+  check "Git logins are still there" hm enter app -- test -s /home/dev/.config/git/credentials
+}
+
+moved_projects() {
+  echo "== the moved projects"
+  check "hm ls" bash -c "hm ls | grep app && hm ls | grep plain"
+  check "hm up, the old way to start" hm up app
+  check "Docker inside is ready" docker_ready app
+  same "work in the project folder" work hm enter app -- cat uncommitted.txt
+  same "commit identity" t@example.com hm enter app -- git config --global user.email
+  same "commit identity of the second project" p@example.com hm enter plain -- git config --global user.email
+  root_in app bash -c "cd /home/dev/.config; $(declare -f sums); sums" > "$t/config.after"
+  same "Git logins came along unchanged" "" bash -c "grep -vE ' ./git/config\$' '$t/config.before' | grep -vxFf '$t/config.after' | sed 's/^/missing or changed: /'"
+  check "the Git login works" hm enter app -- git ls-remote -q
+  check "saved package" hm enter app -- sh -c 'command -v file'
+  same "both memory caps add up" 2147483648 facts app '{{.HostConfig.Memory}}'
+  echo hi > "$HOME/it/app/index.html"; docker exec -d -u dev -w "$HOME/it/app" hm-app python3 -m http.server 3456 --bind 127.0.0.1
+  same "saved port" hi web 127.0.0.1:3456/index.html
+  same "no Docker where there was none" "" docker volume ls -q --filter name=hm-plain-docker
+  check "hm run with a moved account" hm run app claude@work --version
+  check "ACP with a moved account" acp app claude@work
+  check "hm accounts, the old way to list" bash -c "hm accounts plain | grep claude@work"
+  check "hm config, the old way to show settings" hm config app
+  check "hm down, the old way to stop" hm down app --yes
+}
+
+case "$section" in
+  core|isolated|window|security|upgrade|bases) "$section" "$@" ;;
+  git) git_logins ;;
+  *) trap - EXIT; sed -n '4,5s/^# *//p' "$0" >&2; exit 1 ;;
+esac
+finished=1

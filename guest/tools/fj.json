@@ -1,0 +1,11 @@
+{
+  "bin": "/opt/hm-tools/fj/current/fj",
+  "env": {},
+  "cmd": ["/opt/hm/git-login", "run", "fj"],
+  "acp": null,
+  "login_files": [],
+  "account_env": null,
+  "new_session": null,
+  "resume": null,
+  "status": null
+}

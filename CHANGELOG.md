@@ -5,6 +5,82 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+Every project is now one container that is made once and kept. Tools, ports and memory change
+without a restart, agents get `sudo` and Docker inside, and nothing they install is lost.
+
+### Upgrade notes
+
+Your projects are moved once. This takes a few minutes for each project, and about 5 GB of disk.
+
+- **Save databases first.** Data in a project's private Docker (databases, volumes, images,
+  containers) is not carried over. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
+- Carried over: your code, which stays where it is; project settings; the logins, settings and
+  history of Claude, Qwen and Antigravity; Git logins and commit identity.
+- Everything that runs in your projects stops. Finish your agents first.
+- Docker on this machine gets new settings and restarts. It then hides all earlier containers and
+  images, also those that are not from `hm`. They are not deleted.
+- Going back: `hm update --undo`, then install the old version again.
+- From 0.1.0, 0.2.0 or 0.2.1: run the install command once more, then `hm update`.
+- Needs Python 3.12: Ubuntu 24.04, Debian 13, or newer.
+
+What works differently:
+
+- Services of `docker compose` are on `localhost`, not `docker:PORT`.
+- `hm down` asks first and keeps the container. Scripts need `--yes`.
+- `hm build` updates the shared tools, like `hm tools update`. There are no images to build.
+- A new account needs `hm run --new`, so a typing mistake does not make one.
+- `hm init` makes no project in the folder of another one, or in a system folder such as `/tmp` itself.
+  Projects inside one another are carried over, with a warning. One in a system folder is not.
+- The memory caps of a project and its Docker become one, with both added up.
+
+### New
+
+- `hm window`: a terminal workspace in the project that keeps running when the connection drops.
+  Several windows, two devices at once, and conversations that a restart cut off can go on.
+- A usage bar in it: account, model, how full the context is, and the limits with their reset
+  times, as far as the tool reports them.
+- `hm init --isolated` for code you do not trust: no folder of this machine is mounted, and it has
+  its own accounts.
+- `hm account`: list accounts, keep an API key or endpoint for one, and export and import all of
+  them in an encrypted file.
+- `hm auth PROJECT` sets up Git at any time: the login, your commit name and the repository.
+  `--save` keeps a login on this machine, and `--use` gives it to another project.
+- Git logins just work. After `hm init`, `hm auth`, or a login with `gh`, `gt` or `fj` inside the
+  project, plain `git` can clone, fetch and push, also with SSH addresses such as
+  `ssh://git@HOST:2222/me/app.git`.
+- `hm port` and `hm memory` change a project while it runs. A port also reaches servers that listen
+  only on `localhost`.
+- `hm tools` shows and updates the harnesses and Git CLIs for all projects at once. What runs keeps
+  its version.
+- `hm stop`, `hm start`, `hm restart`, `hm rm` and `hm doctor`. What stops or removes something asks
+  first.
+- `hm update` can also move stored data to a new version, and take that back with `--undo`.
+- `hm run` and `hm enter` work in scripts and return the exit code. Inside a project folder, the
+  project's name can be left out.
+- Projects keep running when Docker on the machine restarts.
+
+### Security
+
+- Root in a container is no longer root on the machine: Docker runs containers in a user
+  namespace. Only together with that, a project's container has all capabilities, which it
+  needs for its own Docker. `hm` makes no project without it.
+- The privileged Docker sidecar is gone.
+
+### For contributors
+
+- The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
+
+## 0.2.2 - 2026-12-28
+
+- `hm update` upgrades `hm` itself. It shows what is new, checks the download, lets the
+  new version say what it would change in your projects, and asks before installing.
+  Use it for every upgrade from now on. `hm update --check` only looks.
+- Coming from 0.1.0, 0.2.0 or 0.2.1, run the install command once more to get it.
+  Projects, code and logins need no changes. A GitHub login made in 0.1.0 or 0.2.0
+  needs `hm auth PROJECT github` once.
+- The installer says so when an older `hm`, linked by hand, would run instead.
+- A [quick start](docs/quickstart.md) and a [cheat sheet](docs/cheatsheet.md).
+
 ## 0.2.1 - 2026-12-28
 
 - `hm` works right after the install. No `newgrp docker` or logging out. Where

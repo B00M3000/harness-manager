@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Publishes a release, numbered with semantic versioning (https://semver.org):
+# Starts a release, numbered with semantic versioning (https://semver.org):
 #   packaging/release.sh patch     bug fixes only            0.1.0 -> 0.1.1
 #   packaging/release.sh minor     new, compatible features  0.1.0 -> 0.2.0
 #   packaging/release.sh major     breaking changes          0.1.0 -> 1.0.0
 #   packaging/release.sh current   the number already in VERSION, if unreleased
 # Before 1.0.0, breaking changes go in a minor release.
-# It updates VERSION and CHANGELOG.md, commits, tags and pushes. GitHub Actions
-# then tests the tag and publishes the .deb.
+# It updates VERSION and CHANGELOG.md, commits, and pushes main with any commits you
+# have not pushed yet. GitHub Actions tests that commit. If everything passes, it
+# publishes the .deb it tested and makes the tag. Do not make the tag yourself.
+# Only the newest commit on main is published, so a later push starts the tests over.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "$*" >&2; exit 1; }
@@ -16,22 +18,46 @@ case "${1:-}" in
   minor) minor=$((minor + 1)) patch=0 ;;
   patch) patch=$((patch + 1)) ;;
   current) ;;
-  *) sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
 esac
-new="$major.$minor.$patch"
+old="$(cat VERSION)" new="$major.$minor.$patch"
+actions=https://github.com/B00M3000/harness-manager/actions
 
 [ "$(git branch --show-current)" = main ] || die "Switch to main first."
 [ -z "$(git status --porcelain)" ] || die "Commit or stash your changes first."
 git fetch -q --tags origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main differs from GitHub. Pull or push first."
-! git rev-parse -q --verify "refs/tags/v$new" >/dev/null || die "v$new is already released."
-notes="$(sed -n '/^## Unreleased/,/^## [0-9]/p' CHANGELOG.md | sed '/^## /d')"
-grep -q '[^[:space:]]' <<<"$notes" || die "Describe the changes under '## Unreleased' in CHANGELOG.md first."
+git merge-base --is-ancestor origin/main HEAD || die "GitHub has commits that your main does not. Pull first."
+released() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
+! released "$new" || die "v$new is already released. Use patch, minor or major for a new number."
 
+# After failed tests, the number has its heading already. Take that out, so that its
+# notes and any new ones end up under one heading.
+log="$(mktemp)"; trap 'rm -f "$log"' EXIT
+awk -v v="$new" '$1=="##" && $2==v {skip=1; next} skip && !NF {skip=0; next} {skip=0} 1' CHANGELOG.md > "$log"
+notes="$(sed -n '/^## Unreleased/,/^## [0-9]/p' "$log" | sed '/^## /d')"
+grep -q '[^[:space:]]' <<<"$notes" || die "Describe the changes under '## Unreleased' in CHANGELOG.md first."
+sed -i "s/^## Unreleased\$/## Unreleased\n\n## $new - $(date +%F)/" "$log"
+
+before="$(git rev-parse HEAD)"
+if [ "$old" = "$new" ] && cmp -s "$log" CHANGELOG.md && [ "$before" = "$(git rev-parse origin/main)" ]; then
+  die "v$new is on GitHub already, but not released: its tests are running, or one failed. See $actions. Run the failed jobs again there, or push a fix."
+fi
 echo "Release v$new:"; echo "$notes"
-if [ -z "${YES:-}" ]; then read -rp "Publish it? [y/N]: " reply; [[ "$reply" = [Yy]* ]] || die "Nothing was changed."; fi
+if [ "$before" != "$(git rev-parse origin/main)" ]; then echo "Commits that go out with it:"; git --no-pager log --oneline origin/main..HEAD; echo; fi
+[ "$old" = "$new" ] || released "$old" || echo "Careful: v$old is not released. Its tests are running, or one failed. If you go on, it never will be, and its notes are not in those of v$new. To finish that one instead, use: current"
+if [ -z "${YES:-}" ]; then read -rp "Push it, and publish it if the tests pass? [y/N]: " reply; [[ "$reply" = [Yy]* ]] || die "Nothing was changed."; fi
+# While the question waited, an earlier commit with this number can have been published.
+git fetch -q --tags origin main
+! released "$new" || die "v$new was released just now, from an earlier commit. Nothing was changed. Use patch, minor or major for a new number."
 echo "$new" > VERSION
-sed -i "s/^## Unreleased\$/## Unreleased\n\n## $new - $(date +%F)/" CHANGELOG.md
-git commit -qam "Release v$new"
-git tag -a "v$new" -m "v$new"
-git push --atomic origin main "v$new"
+cat "$log" > CHANGELOG.md
+git diff --quiet || git commit -qam "Release v$new"
+git push --no-follow-tags origin main || die "The push failed, so nothing will be published. To take the release commit back: git reset --keep $before"
+cat <<END
+
+v$new is not released yet. GitHub now tests commit $(git rev-parse --short HEAD), and publishes it by itself if every test passes.
+Follow it at $actions, or with: gh run list --commit $(git rev-parse HEAD)
+If a test fails, nothing is published and there is no tag. Push a fix to main; the number stays the same.
+Until it is out, any other push to main starts the tests over: only the newest commit is published.
+To stop it, put the last released number back in VERSION and push main before the tests are done.
+END

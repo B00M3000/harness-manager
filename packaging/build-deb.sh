@@ -8,39 +8,67 @@ root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 share="$root/usr/share/harness-manager"
 
-install -d "$root/DEBIAN" "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
-install -m 755 hm harness "$share/"
-install -m 644 VERSION init.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
-install -m 644 README.md "$root/usr/share/doc/harness-manager/"
+install -d "$root/DEBIAN" "$root/usr/bin" "$share"
+install -m 755 hm "$share/hm"
+install -m 644 VERSION "$share/VERSION"
+# Whole folders, so a new file cannot be forgotten. Python's caches stay out.
+find hmlib guest -type f ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 | while IFS= read -r -d '' f; do
+  mode=644; if [ -x "$f" ]; then mode=755; fi
+  install -D -m "$mode" "$f" "$share/$f"
+done
+install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migrate prints it
+install -D -m 644 README.md "$root/usr/share/doc/harness-manager/README.md"
+install -m 644 zed-settings.json "$root/usr/share/doc/harness-manager/"
 install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"
 echo /etc/apparmor.d/harness-manager > "$root/DEBIAN/conffiles"
 ln -s ../share/harness-manager/hm "$root/usr/bin/hm"
 
-cat > "$root/DEBIAN/control" <<EOF
+# A low number, so a file from you or another package wins over it.
+install -d "$root/usr/lib/sysctl.d"
+cat > "$root/usr/lib/sysctl.d/10-harness-manager.conf" <<'EOT'
+# File watchers for harnesses and dev servers. All projects count as one user,
+# and the kernel's default of 128 instances runs out with a few of them.
+fs.inotify.max_user_instances = 1024
+fs.inotify.max_user_watches = 1048576
+EOT
+
+cat > "$root/DEBIAN/control" <<EOT
 Package: harness-manager
 Version: $version
 Architecture: all
 Maintainer: B00M3000 <B00M3000@users.noreply.github.com>
 Section: devel
 Priority: optional
-Depends: bash, curl, ca-certificates
-Suggests: docker-ce, docker-compose-plugin
+Depends: python3 (>= 3.12), curl, ca-certificates, gpg
+Suggests: docker-ce
 Homepage: https://github.com/B00M3000/harness-manager
 Description: Run coding harnesses in one container per project
- Claude Code, Qwen Code and Antigravity CLI in a per-project container, with
- several accounts per tool, a private rootless Docker daemon and ACP support.
-EOF
-cat > "$root/DEBIAN/postinst" <<'EOF'
+ Claude Code, Qwen Code and Antigravity CLI in one permanent container per
+ project, with several accounts per tool, Docker inside, windows that survive a
+ dropped connection, and ACP support for editors.
+EOT
+cat > "$root/DEBIAN/postinst" <<'EOT'
 #!/bin/sh
 set -e
+raise() {   # FILE VALUE: only ever upwards, and a failure does not matter
+  now="$(cat "$1" 2>/dev/null)" || return 0
+  if [ "$now" -lt "$2" ] 2>/dev/null; then (echo "$2" > "$1") 2>/dev/null || true; fi
+}
 if [ "$1" = configure ]; then
-  if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v apparmor_parser >/dev/null; then
+  # Not inside a container, where these belong to the machine outside.
+  if [ -e /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null; then
     apparmor_parser -r -T -W /etc/apparmor.d/harness-manager \
-      || echo "harness-manager: could not load the AppArmor profile; Docker inside projects may not start." >&2
+      || echo "harness-manager: could not load the AppArmor profile, so Docker inside projects may not start." >&2
   fi
-  echo "harness-manager: as your normal user, run 'hm setup' (first install only), then 'hm init'. After an upgrade: 'hm build', then 'hm up PROJECT'."
+  raise /proc/sys/fs/inotify/max_user_instances 1024
+  raise /proc/sys/fs/inotify/max_user_watches 1048576
+  if [ -z "$2" ]; then
+    echo "harness-manager: as your normal user, run 'hm setup', then 'hm init'."
+  elif dpkg --compare-versions "$2" lt 0.3.0; then
+    echo "harness-manager: your projects and logins are from an older version. Nothing is lost. As your normal user, run: hm update"
+  fi
 fi
-EOF
+EOT
 chmod 755 "$root/DEBIAN/postinst"
 
 mkdir -p dist

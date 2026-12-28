@@ -1,0 +1,11 @@
+{
+  "bin": "/opt/hm-tools/gh/current/gh",
+  "env": {"GH_PATH": "/usr/local/bin/gh", "GH_NO_UPDATE_NOTIFIER": "1"},
+  "cmd": ["/opt/hm/git-login", "run", "gh"],
+  "acp": null,
+  "login_files": [],
+  "account_env": null,
+  "new_session": null,
+  "resume": null,
+  "status": null
+}

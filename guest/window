@@ -1,0 +1,44 @@
+#!/bin/sh
+# Opens the project's windows on this device: window [-d DEVICE] [-x OLD-DEVICE]... [-c DIR] [-n NAME] [TOOL[@ACCOUNT]]
+# hm window runs it in the container, in the project folder. With a tool or a name it opens a
+# new window for that, or goes to the window that already has the name.
+#        window --leave DEVICE   takes away what a device left behind when its connection broke; -x does so for older ones
+set -eu
+HM_GUEST=$(dirname "$(readlink -f "$0")")
+export HM_GUEST
+unset TMUX TMUX_PANE
+command -v tmux >/dev/null || { echo "tmux is not installed in this project. Run: sudo apt-get install tmux (Fedora: sudo dnf install tmux)" >&2; exit 1; }
+t() { tmux -u -L hm -f "$HM_GUEST/tmux.conf" "$@"; }
+
+leave() { t kill-session -t "=$1" 2>/dev/null || :; }
+if [ "${1:-}" = --leave ]; then leave "$2"; exit 0; fi
+
+dir=$PWD name= device=dev-$$
+while getopts c:n:d:x: option; do
+  case $option in x) leave "$OPTARG" ;; c) dir=$OPTARG ;; n) name=$OPTARG ;; d) device=$OPTARG ;; *) exit 2 ;; esac
+done
+shift $((OPTIND - 1))
+what=${1:-}
+
+# No device attaches to "main" itself, so it keeps the windows when every device is gone.
+fresh=
+if t has-session -t =main 2>/dev/null; then
+  t source-file "$HM_GUEST/tmux.conf"   # hm may have been updated since it started
+elif why=$(t new-session -d -s main -c "$PWD" "$HM_GUEST/manager.py" ${what:+"$what"} 2>&1); then
+  fresh=1
+  [ -z "$name" ] || t rename-window -t =main: "$name"
+else
+  # Another device can have been faster.
+  t has-session -t =main 2>/dev/null || { echo "Could not start tmux in this project: $why" >&2; exit 1; }
+fi
+
+target=
+if [ -z "$fresh" ] && [ -n "$name$what" ]; then
+  [ -z "$name" ] || target=$(t list-windows -t =main: -F '#{window_id} #{window_name}' | while read -r id has; do
+    if [ "$has" = "$name" ]; then echo "$id"; break; fi; done)
+  [ -n "$target" ] || target=$(t new-window -d -P -F '#{window_id}' -t =main: -c "$dir" ${name:+-n "$name"} "$HM_GUEST/manager.py" ${what:+"$what"})
+fi
+
+# destroy-unattached only for this device's own session: it goes when the device goes, the windows stay.
+exec tmux -u -L hm -f "$HM_GUEST/tmux.conf" new-session -t main -s "$device" \; set-option destroy-unattached on \; \
+  ${target:+select-window -t ":$target"}

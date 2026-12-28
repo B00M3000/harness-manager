@@ -1,106 +1,159 @@
 # harness-manager: guide for coding agents
 
-`hm` is a Bash CLI that runs coding harnesses (Claude Code, Qwen Code,
-Antigravity CLI) in one container per project. A tool can run under several named
-accounts. Each project can have its own rootless Docker daemon. Editors connect
-over ACP (Agent Client Protocol) through `docker exec`. It ships as a `.deb` for
-Debian and Ubuntu; the repo is public.
+`hm` runs coding harnesses (Claude Code, Qwen Code, Antigravity CLI) in one permanent
+Docker container per project. The host side is Python 3.12+ with only the standard library;
+the scripts inside the container are in `guest/`. Editors connect over ACP (Agent Client
+Protocol) through `docker exec`. It ships as a `.deb` for Debian and Ubuntu; the repo is
+public.
 
-Read `README.md` for the user's view, then this file. Read `docs/design.md` before
+Read `README.md` and `docs/cheatsheet.md` for the user's view, then this file. Read `docs/design.md` before
 changing how containers, logins or Docker work.
 
 ## File map
 
 | Path | What it is |
 |---|---|
-| `hm` | The CLI on the host. The comment block at the top is also the help text |
-| `init.sh` | `hm init`; sourced by `hm`, so it uses `hm`'s functions and variables |
-| `harness` | Runs inside the container: picks the account, starts the tool |
-| `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
-| `compose.yaml` | The project container |
-| `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
-| `compose.apparmor.yaml` | Adds the AppArmor profile to the sidecar, where the host needs it |
+| `hm` | Entry script; starts `hmlib/cli.py` |
+| `hmlib/cli.py` | Commands and options, also the ones kept from 0.2.1 |
+| `hmlib/config.py` | Settings files, and the checks for everything a user types |
+| `hmlib/docker.py`, `errors.py` | The only module that runs `docker`; `HmError`, a message for the user |
+| `hmlib/plan.py` | Pure functions that build Docker arguments. The security rules are here |
+| `hmlib/project.py` | Create, start, stop, remove, ports, memory |
+| `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup` |
+| `hmlib/update.py`, `migrations.py`, `move.py` | `hm update`; the steps that bring older data along; the step from 0.2 |
+| `hmlib/gitcmd.py`, `ask.py` | `hm auth`, and the Git questions that `hm init` shares with it; questions on the terminal |
+| `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
+| `hmlib/tools.py`, `window.py` | The shared tools volume; `hm window` |
+| `guest/` | Mounted read-only at `/opt/hm` in every project |
+| `guest/boot.sh`, `setup.sh` | Runs as long as the container does; prepares a new container |
+| `guest/launch`, `guest/tools/*.json` | Starts a tool under an account; one file per tool |
+| `guest/git-login` | Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth` |
+| `guest/window`, `manager.py`, `tmux.conf` | The workspace and its chooser |
+| `guest/usage.py`, `usage-bar` | Collects and shows usage |
+| `guest/portd.py`, `relay.js` | The two ends of an opened port |
+| `guest/seccomp.json` | Docker's default profile plus what a nested Docker needs |
+| `guest/update-tools.sh` | Fills the tools volume, in a short-lived container |
+| `tests/` | Unit tests with a fake Docker (`tests/fake.py`) |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` |
-| `zed-settings.json` | Example ACP entries for the Zed editor |
-| `VERSION`, `CHANGELOG.md` | Release number and notes; `packaging/release.sh` updates both |
 | `packaging/build-deb.sh` | Builds the `.deb` into `dist/` (ignored by git) |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
-| `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
-| `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
-| `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
-| `packaging/release.sh` | Bumps the version, commits, tags and pushes |
+| `packaging/it.sh` | Tests on real Docker, in sections |
+| `packaging/install-test.sh` | Tests `install.sh` and `hm update` inside a clean container |
+| `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
+| `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
+| `packaging/release.sh` | Sets the version, commits and pushes. CI does the rest |
+| `packaging/publish.sh` | Only for CI: publishes the tested `.deb` and makes the tag |
+| `packaging/release-test.sh` | Tests both with a stand-in for GitHub; needs only git |
 | `.github/workflows/package.yml` | CI and release publishing |
+| `docs/migrating.md` | The guide for moving from an older version; `hm help migrate` prints it |
 
-On a user's machine: settings are in `~/.config/harness-manager/PROJECT.env`,
-containers are `hm-PROJECT` and `hm-PROJECT-docker`, harness logins are in the
-`hm-accounts` volume, and Git logins are in the project's `git-auth` volume.
+On a user's machine: settings are in `~/.config/harness-manager/projects/NAME.json`,
+accounts and saved Git logins in `~/.local/share/harness-manager`. Containers are
+`hm-NAME` and `hm-NAME-port-PORT`; volumes are `hm-NAME-home`, `hm-NAME-docker`, and
+`hm-NAME-code` and `hm-NAME-accounts` for isolated projects. `hm-tools` is shared.
 
 ## Rules for changes
 
 Security, do not weaken these without the maintainer's agreement:
 
-- Never mount the host's Docker socket into a container.
-- Keep `cap_drop: [ALL]` and `no-new-privileges` on the project container.
-- Read saved settings as data. Never `source` or `eval` them.
-- Never accept a token as a command option or put one in a process argument. Use
-  `HM_GIT_TOKEN` or a hidden prompt, and pass it on stdin.
-- Validate anything a user types before it reaches a file, Compose or a shell.
+- Never `--privileged`, `--userns=host`, `--network host`, `--pid host`, or the host's
+  Docker socket in a project.
+- The owner agreed that a normal project container runs with `--cap-add ALL` instead of
+  `cap_drop ALL` and `no-new-privileges`, ONLY together with userns-remap: create refuses to
+  start a project when `docker info` does not list `name=userns`. Root inside is never root
+  on the VM.
+- No secret in any argument or in a printed line. Secrets travel on stdin; files are 0600,
+  folders 0700.
+- Settings are data (JSON), never executed. Validate everything a user types before it is
+  used.
+- An isolated project has no host mount except `hm`'s read-only guest folder. It never sees
+  shared accounts.
+- `hm rm` never deletes a host project folder. Anything that stops or removes asks first,
+  default No; `--yes` answers yes. No terminal and no `--yes` means refuse, and say that
+  nothing was changed.
+- Root in a project can undo a read-only mount. Anything shared between projects must also
+  belong to a user that no project has.
+- Text from files, tools or agents is reduced to safe characters before it reaches a tmux
+  format or the terminal. On the host, check what a container answers (`project.clean`): root in a
+  project can replace every program in it.
+- Never write or unpack in the accounts folder by path: agents can put links there. Open folders with
+  `O_NOFOLLOW`, and prepare new files outside of it.
+- Never let a normal project be inside the folder of another one, or in a system folder.
 - Do not put personal details, private hostnames or addresses in this repo.
+
+Compatibility. From 0.3.0 on, every release must keep existing projects, code, settings and
+logins working:
+
+- Updating `hm` never restarts or remakes a project.
+- The guest folder of a newer `hm` must work with containers made by an older one. `boot.sh`,
+  `setup.sh` and `launch` may not assume new mounts or variables.
+- Settings files have `"schema": 1`. Keep unknown keys when saving.
+- Keep commands, options, names of volumes and containers, and file locations. New ones may
+  be added. A change that breaks one is a breaking release.
+- When stored data has to change, raise the layout number: add a step to
+  `hmlib/migrations.py` and a section to `docs/migrating.md`. A step backs up first, checks its
+  result, can run again after a crash, and deletes nothing. Never edit a step that was released.
+- An older `hm` runs `hm update --plan OLD` from the unpacked new package, and `--finish OLD`
+  after the install. Keep both, `/usr/share/harness-manager/hm`, the release files
+  `harness-manager.deb` and `SHA256SUMS`, and `## X.Y.Z` headings in `CHANGELOG.md`.
 
 Behaviour:
 
 - Mount the project at the same path inside and outside.
-- No TTY (`-t`) for `hm acp`, and print nothing extra on its stdout.
-- Keep `hm` commands, options, saved settings and stored logins compatible. A
-  change that breaks one is a breaking release.
-- Do not restart containers automatically: that cuts off running agents.
+- No TTY (`-t`) for `hm acp`. Only the tool writes to its stdout; `hm` uses stderr.
+- Error messages say what to do next.
 
 When you add something:
 
-- **A command:** add it to the `case` in `hm` and to the comment block at the top.
-  `usage` prints lines 2-21, so change that range if the block grows.
-- **A setting:** add it to the `settings` array and `finish_settings` in `hm`,
-  export it if Compose needs it, then add the option, question, summary line and
-  help in `init.sh`. Values are single lines.
-- **A file needed at run time:** add it to the `install` lines in
-  `packaging/build-deb.sh`, or the `.deb` will not contain it.
-- **User-visible changes:** update `README.md` and `## Unreleased` in
-  `CHANGELOG.md`, and add a check to a test script.
+- **A command:** add it in `hmlib/cli.py` with help text, to `docs/cheatsheet.md`, and a test in
+  `tests/`. A story through several modules goes into `tests/test_flow.py`.
+- **A setting:** add it to `Project` in `hmlib/config.py` with a default and a check, so old
+  settings files still load. Then add the option, question and summary line in `initcmd.py`.
+- **A tool:** add `guest/tools/TOOL.json`, its download in `guest/update-tools.sh`, and its
+  name to `TOOLS` in `hmlib/config.py`.
+- **A file:** put it in `hmlib/` or `guest/`. The `.deb` takes both folders whole. Scripts
+  need their executable bit.
+- **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and `## Unreleased` in
+  `CHANGELOG.md`, and `docs/quickstart.md` if the first steps change. Add a check to
+  `packaging/it.sh`. `packaging/docs-test.sh` must pass. Put what a user has to know before upgrading under
+  `### Upgrade notes` of that version: `hm update` shows it before it asks.
 
-Keep the code plain Bash with short comments that say why.
+Keep the code plain, with short comments that say why. Shell files are ASCII only.
 
 ## Check your work
 
-Without Docker, from the repo root:
+Without Docker, from the repo root. CI runs the same in its `unit` job:
 
 ```bash
-for f in hm init.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh harness install.sh packaging/*.sh
-packaging/build-deb.sh
+python3 -m unittest discover -s tests -t .
+scripts="$(awk 'FNR==1 && /^#!.*sh/ {print FILENAME} {nextfile}' $(git ls-files -co --exclude-standard))"
+for f in $scripts; do bash -n "$f"; done
+shellcheck -S error $scripts
+packaging/docs-test.sh
+packaging/git-login-test.sh    # needs jq
+packaging/release-test.sh
+packaging/build-deb.sh     # needs dpkg-deb
 ```
 
-With Docker, run the checkout directly:
+The tests on real Docker change Docker's settings, so only run them on a throwaway machine,
+or let CI do it:
 
 ```bash
-./hm build
-mkdir -p /tmp/hm-try && ./hm up /tmp/hm-try --no-docker
-./hm enter hm-try -- harness claude --version
-./hm down hm-try
+packaging/build-deb.sh && HM_THROWAWAY=1 packaging/it.sh core
 ```
 
-The full tests need `hm` installed from the `.deb`, and they create and remove
-containers. Use a throwaway machine or let CI run them. See
-`docs/development.md`. If you had no Docker, say so instead of calling a change
-tested.
+`./hm` from a checkout is only for such a machine too: its `guest/` belongs to you, so root in a
+project can change it.
+
+If you had no Docker, say so instead of calling a change tested. See `docs/development.md`.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `package` and `init`. A `v*` tag
-also runs `release`, which publishes the `.deb`. To release: list changes under
-`## Unreleased`, push, wait for both jobs to pass, then run
-`packaging/release.sh patch|minor|major`. Release only when the maintainer asks.
-Some agent sessions cannot push tags; then the
-maintainer pushes the tag, or publishes the release on the GitHub website.
+Pushes to `main` and pull requests run all CI jobs. To release: list changes under
+`## Unreleased`, then run `packaging/release.sh patch|minor|major`. It pushes a commit with the
+new number in `VERSION`, and CI publishes that commit and makes the tag if every job passes,
+the break-out tests in `security` included. Never make a `v*` tag by hand. So a new number in
+`VERSION` on `main` **is** a release: do that only when the maintainer asks.
 
 ## Read more
 

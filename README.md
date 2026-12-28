@@ -1,128 +1,235 @@
 # harness-manager
 
-One container per project with Claude Code, Qwen Code and Antigravity CLI
-installed. Run the same tool twice on different accounts, build Docker images
-inside, and connect editors over ACP.
+`hm` gives every project its own Linux container with Claude Code, Qwen Code and
+Antigravity CLI in it. Agents get `sudo` and their own Docker inside, and stay away
+from the rest of your machine. The container is made once and kept: tools, ports and
+memory change without a restart.
 
-## Setup
+[Quick start](docs/quickstart.md) | [Cheat sheet](docs/cheatsheet.md) |
+[Moving from 0.2](docs/migrating.md)
 
-Needs Debian or Ubuntu. Run `hm` as your normal user, not with sudo.
+## Install
+
+Needs Ubuntu 24.04 or newer, or Debian 13. Run `hm` as your normal user, not with sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
-hm init        # asks a few questions, then builds and starts the project
+hm setup       # the installer already starts this when it can ask questions
+hm init        # asks a few questions, then makes your first project
 ```
 
-The installer checks the download, installs the `.deb` and runs `hm setup`. To do
-it by hand, download the `.deb` from the releases page and `sudo apt install` it.
+`hm setup` shows every change and asks first. It:
 
-`hm setup` runs the script from get.docker.com if Docker is missing, and adds you
-to the `docker` group. That group is equivalent to root access on the machine.
+- installs Docker with the script from get.docker.com, if it is missing
+- adds you to the `docker` group, which is equivalent to root on this machine
+- makes Docker run containers in a user namespace, so root in a container is an unused
+  user here. This applies to **all** containers on the machine, and Docker then hides the
+  containers and images you had. They are not deleted. `hm setup --undo` brings them back
+- lets containers keep running when Docker itself restarts
 
-On other distros, clone the repo and link the script instead:
-`sudo ln -sf "$PWD/hm" /usr/local/bin/hm`
+Use a machine or VM that is mainly for this, with one `hm` user.
 
-### Upgrade
-
-Run the install command again, then `hm build`, and `hm up PROJECT` for each
-project. Logins, code and Docker images inside projects are kept. `hm up` tells
-you if the image is out of date.
-
-## Set up a project
-
-`hm init` asks for a repository to clone, a folder, a base image, extra packages,
-a Git login, commit name and email, Docker access, a memory cap and ports. It
-shows a summary before changing anything. Clones go to `~/ws/REPO` unless you pick
-another folder. Every question is also an option:
+### Update
 
 ```bash
-HM_GIT_TOKEN=... hm init ~/ws/app --yes \
-  --repo https://git.example.com/me/app --git-host forgejo \
-  --image python --packages "ffmpeg" --ports 8000
+hm update          # hm itself
+hm tools update    # Claude Code, Qwen Code, Antigravity and the Git CLIs
 ```
 
-- **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, or any
-  Debian or Ubuntu based image. The harnesses bring their own Node, so they do
-  not replace the one in your image. Projects with the same choices share an image.
-- **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. A build skips `fj`
-  if Codeberg is down. Logins
-  are stored per project, and `git push` works from every harness. `fj` needs
-  Debian 13, Ubuntu 24.04 or newer in your own base image. Add or change
-  one later with `hm auth PROJECT github`, or `hm auth PROJECT forgejo URL`.
-- **Tokens:** agents can use whatever login you give the project, so prefer a
-  token limited to that repository.
-- **Settings** are in `~/.config/harness-manager/PROJECT.env`, outside the project
-  so agents cannot edit them. Change them there, then `hm build PROJECT` and
-  `hm up PROJECT`.
-- **Memory:** no cap unless you set one, so one project can use all of the machine's
-  memory. `--memory 8g` caps the project and its Docker daemon at 8g each. Projects
-  made before 0.2.1 keep their saved `8g`: set `HM_MEM=none` and `DOCKER_MEM=none` in
-  `PROJECT.env`, then run `hm up PROJECT`.
+`hm update` shows what is new and what it would change in your projects, and asks first.
+`hm update --check` only looks. From 0.3 on, neither restarts a project. If a version ever
+has to, `hm update` says so before you agree.
 
-`hm up DIR` still works without `init` and uses the defaults.
+**Coming from 0.2?** See [Moving from 0.2](#moving-from-02).
 
-## Use
+## Make a project
 
 ```bash
-hm run myproject claude@personal
-hm run myproject claude@work
-hm run myproject qwen
-hm run myproject agy
-hm accounts myproject     # accounts used so far
-hm enter myproject        # a shell inside, like distrobox enter
-hm down myproject         # remove containers; code, logins and images stay
+hm init                       # step by step
+hm init ~/ws/app --yes --repo https://github.com/me/app --image python --ports 8000
 ```
 
-Inside a project folder, plain `hm enter` finds the project, starts it if needed
-and keeps you in the same subfolder. Run one command with
-`hm enter -- npm test`. Unlike distrobox, your home folder is not shared: only the
-project folder is.
+Every question is also an option; `hm init --help` lists them. Clones go to `~/ws/REPO`
+unless you name a folder. The folder has the same path inside the container. It cannot be in
+the folder of another project, or a system folder such as `/tmp` itself.
 
-The name after `@` is up to you. Each account keeps its own login, settings and
-history, and asks you to log in the first time.
+- **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, `fedora`, or any image
+  based on Debian, Ubuntu or Fedora. The harnesses bring their own Node.
+- **Tokens** are never options, as those end up in your shell history. `hm` asks for them,
+  or reads `HM_GIT_TOKEN`.
 
-Give agents that work at the same time separate git worktrees, or they will
-overwrite each other's edits.
+## Work in it
 
-## Docker inside
+```bash
+hm window app                 # terminal workspace that survives a lost connection
+hm run app claude@work        # one tool in this terminal
+hm enter app                  # a shell; or: hm enter app -- npm test
+hm ls                         # all projects
+```
 
-`hm up` also starts a private rootless Docker daemon for the project. The
-VM's own Docker socket is never mounted. Ports published by an agent are
-reachable from the project container at `docker:PORT`. Skip the daemon with
-`hm up DIR --no-docker`.
+Inside a project folder you can leave out the name. `hm run` and `hm enter` start the
+project if needed, keep your subfolder, return the exit code, and work in scripts.
+
+### hm window
+
+`hm window` opens a workspace inside the project, built on tmux. Every new window asks what
+to start: Claude, Qwen, Antigravity or a shell. If your SSH connection drops, everything
+keeps running; run `hm window` again to return. Two devices can be connected at once.
+The windows are as small as the smaller screen, but a device you have not touched for five
+minutes stops counting while you use the other.
+
+Press `Ctrl-\`, let go, then:
+
+| Key | Does |
+|---|---|
+| `c` | new window |
+| <code>&#124;</code> or `-` | split side by side, or one above the other |
+| `m` | the chooser, on top of what you see |
+| `d` | leave; everything keeps running |
+| `x` | disconnect your other devices |
+
+The mouse works too, also on the window list at the bottom: click, scroll, drag a border, and drag
+over text to copy it. Hold `Shift` (`Option` in iTerm2) for your terminal's own selection. If you
+start `hm window` inside your own tmux, copied text only reaches your clipboard with
+`set -s set-clipboard on` in that machine's `~/.tmux.conf`; `hm` does not edit it.
+
+After a restart of the project
+or the machine, the chooser lists the conversations that were cut off. Enter continues one.
+Nothing starts by itself.
+
+**Usage bar:** the bottom line shows the account, the model, how full the context is, and
+the 5-hour and weekly limits with their reset times. After that come the other accounts of
+this project, with the age of their numbers. It shows only what a tool reports: most
+for Claude, less for Qwen and Antigravity. Accounts that pay per use show the estimated cost.
+
+### Accounts
+
+The name after `@` is up to you: `claude@personal`, `claude@work`. Each account has its own
+login, settings and history, and several can run at once. Without `@` it is `default`.
+
+```bash
+hm run --new app claude@work            # makes the account; log in once
+hm account ls
+hm account set claude@router ANTHROPIC_API_KEY    # asks for the value
+hm account export accounts.gpg          # encrypted copy of all logins, for another machine
+hm account import accounts.gpg
+```
+
+Accounts are kept in `~/.local/share/harness-manager/accounts` and shared by all projects
+except isolated ones. Give agents that work at the same time separate git worktrees, or
+they will overwrite each other's edits.
+
+### Git logins
+
+```bash
+hm auth app                   # asks for the server, your commit name and the repository
+hm auth app github            # only log in
+hm auth app forgejo https://git.example.com --save work    # gitea works the same way
+hm auth other --use work
+hm auth app --repo https://github.com/me/app               # only the repository
+```
+
+This works at any time, not only in `hm init`. A repository is cloned into an empty project. If
+there are files already, `hm` offers to run `git init` and set `origin`. It asks before it changes an
+`origin`, and never commits or pushes by itself.
+
+A login belongs to one project. `--save` also keeps it on this machine for other projects,
+where agents cannot see it. SSH addresses of that server work too, over HTTPS. A
+login made inside with `gh`, `gt` or `fj` works for `git` as well. Agents can use every login you give their project, so prefer a token limited to what it needs.
+
+### Docker, ports, memory
+
+- **Docker inside:** `docker` and `docker compose` work as usual, and services are on
+  `localhost`. The project never gets your machine's Docker. Leave it out with
+  `hm init --no-docker`.
+- **Ports:** `hm port app add 3000` opens a port on this machine only. Use
+  `0.0.0.0:3000:3000` for the network. It also reaches servers that listen on `localhost`.
+- **Memory:** `hm memory app 8g` caps the project and its Docker together. `none`, the
+  default, lets it use everything. If the project uses more than the new cap, `hm` asks first,
+  because programs in it would be cut off.
+
+### Stop and remove
+
+`hm stop`, `hm restart` and `hm rm` ask first. In scripts, add `--yes`. `hm rm` removes the
+container, home folder, Git logins and Docker data, and never your project folder.
+
+If the container itself disappears, for example through `docker system prune`, the next
+command makes it again with your code, home folder, logins and packages. Other changes to
+its system, such as files in `/etc`, are lost.
+
+## Isolated projects
+
+For code you do not fully trust:
+
+```bash
+hm init --isolated --repo https://github.com/someone/something
+hm ls --isolated
+```
+
+The code is in a Docker volume, at `/isolated/NAME` in the container. No folder of this
+machine is mounted except `hm`'s own scripts, read-only. The project has its own accounts,
+so you log in again there. Get changes out with `git push`. **`hm rm` deletes the code**, as it
+is nowhere else.
+
+This lowers the risk; it does not remove it. The project shares the kernel, can reach the
+internet and your local network, and can use every login you give it.
 
 ## Editors
 
-`zed-settings.json` has example ACP entries for Zed. Replace `myproject`.
+`hm acp app claude@work` speaks ACP (Agent Client Protocol) on stdin and stdout.
+[`zed-settings.json`](zed-settings.json) has entries for the Zed editor; replace `myproject`.
+Create an account with `hm run --new` and log in before you use it in an editor.
 
-## Settings
+## Moving from 0.2
 
-| Variable | Default | Effect |
-|---|---|---|
-| `HM_MEM` | `none` | Memory cap for the agent container, such as `8g` |
-| `DOCKER_MEM` | `none` | Memory cap for the Docker daemon and its containers |
+0.3 works differently inside, so your projects are moved once. Read
+[docs/migrating.md](docs/migrating.md) first; `hm help migrate` prints it too.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
+hm update
+```
+
+From 0.2.2 on, `hm update` alone is enough. It lists what it found and asks before it changes
+anything. Until then, other commands only tell you to run it.
+
+| Carried over | Not carried over |
+|---|---|
+| Projects, with their folder, image, packages, ports and memory cap | **Databases, images and containers in a project's private Docker** |
+| Harness logins, settings and history | Running agents |
+| Git logins and commit identity | Files in a container outside the project folder, such as `~/.cache` |
+
+**Save databases first**; the guide shows how. Finish what is running, or add `--stop-running`.
+
+Nothing old is deleted. `hm update --undo` gives Docker its previous settings back, so you can
+install 0.2 again and find everything. Keep the old volumes until you are happy, as they use
+disk space.
+
+What is different:
+
+- Each project is one container, and the first start sets it up again. There are no images
+  to build: `hm build` now does the same as `hm tools update`.
+- `docker compose` services are on `localhost`, not `docker:PORT`.
+- The two memory caps are added up into one.
+- `hm down` asks before it stops a project, and keeps the container. Scripts need `--yes`.
+- New accounts need `--new`, so a typing mistake does not make one.
+
+`hm up`, `down`, `build`, `accounts` and `config` still work.
 
 ## Limits
 
-- All projects share the `hm-accounts` volume, so code in one container can
-  read every saved harness login. Do not use this for code you do not trust.
-- The Docker sidecar needs `privileged: true`, although its daemon is not root.
-- The sidecar runs as UID 1000. With another UID, inner containers may not be
-  able to write to the project folder.
-- An agent can edit the project's `.git/hooks` and `.git/config`. Running `git`
-  on the host afterwards could run what it put there, so use git from
-  `hm enter` on projects where agents work unattended.
+- **Do not put code you do not trust in a normal project.** Its agents can edit everything in
+  the project folder, and can read and change every shared account.
+- **Normal projects are not protected from each other.** They share the accounts, and an account has
+  settings that run commands, such as Claude's hooks. So an agent in one project can make its code run
+  in the others, with their code and Git logins. Only isolated projects are separate.
+- A container shares the kernel of the machine. A kernel bug can break the separation.
+- There is no outbound firewall: an agent can send what it can read to any server.
+- An agent can edit `.git/hooks` and `.git/config`. Running `git` on this machine afterwards
+  could run what it put there. For unattended agents, use git from `hm enter`.
+- `hm init` cannot use a base image without `apt` or `dnf`, such as Alpine.
+
+If something does not work, start with `hm doctor`. What has been tested, and what has not,
+is in [docs/status-and-roadmap.md](docs/status-and-roadmap.md).
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md).
-
-## Release
-
-Versions follow [semantic versioning](https://semver.org).
-
-1. Change the tool versions in `Dockerfile` if needed. Antigravity and `gh` have
-   no pinned version; each build takes the latest.
-2. List the changes under `## Unreleased` in `CHANGELOG.md`, commit and push.
-3. Run `packaging/release.sh patch`, `minor` or `major`.
-
-GitHub Actions builds the image, tests it, and publishes the `.deb`. To build the
-package locally, run `packaging/build-deb.sh`.

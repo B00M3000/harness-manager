@@ -1,0 +1,92 @@
+"""hm window: the project's tmux workspace, opened on this terminal."""
+import argparse
+import os
+import re
+import signal
+import sys
+
+from . import cli, config, docker, plan, project
+from .errors import HmError
+
+TOOLS = ("claude", "qwen", "agy")   # what guest/manager.py can run
+
+
+def parse(argv):
+    """(project or None for the current folder, tool or None, name or None)"""
+    parser = argparse.ArgumentParser(
+        prog="hm window", usage="hm window [PROJECT] [TOOL[@ACCOUNT]] [-n NAME]",
+        description="Opens the project's windows here. They keep running when you leave (Ctrl+\\ then d) or the connection breaks.")
+    parser.add_argument("words", nargs="*", metavar="PROJECT, TOOL[@ACCOUNT]", help="without PROJECT: the one of this folder; with TOOL: a new window for it")
+    parser.add_argument("-n", "--name", help="name of the new window, or of the open one to go to")
+    args = parser.parse_intermixed_args(argv)
+    words = args.words
+    if len(words) > 2:
+        parser.error("give at most a project and a tool")
+    # A project can be called "claude". Then the word means the project, as the tool can be started inside.
+    tool = words.pop() if words and (len(words) == 2 or (cli.is_tool(words[0]) and not cli.is_project(words[0]))) else None
+    if tool:
+        name, _ = config.check_account(tool)
+        if name not in TOOLS:
+            raise HmError(f"hm window starts {', '.join(TOOLS)}. For {name}, open a shell in it, or use: hm run")
+    if args.name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._@-]{0,29}", args.name):
+        raise HmError(f"Bad window name {args.name!r}: use letters, digits, spaces and . _ @ -, at most 30 characters.")
+    return (words[0] if words else None), tool, args.name and args.name.strip()
+
+
+def window(argv):
+    name, tool, title = parse(argv)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise HmError("hm window needs a terminal. Over ssh, add -t: ssh -t HOST hm window PROJECT")
+    p = cli.find(name)
+    folder = cli.workdir(p)
+    project.ensure_running(p)
+    note, dead = _views(p)
+    device = _device(note)
+    gone = [word for old in dead for word in ("-x", _device(old))]
+    cmd = ["/opt/hm/window", "-d", device, *gone, "-c", folder, *(["-n", title] if title else []), *([tool] if tool else [])]
+    # In the project's main folder: tmux opens every later window there too.
+    args = plan.exec_args(p, cmd, tty=True, cwd=p.code_dir, env=plan.terminal_env(os.environ))
+    # Docker does not tell a program inside that its terminal is gone (moby issue 9098). Without this
+    # a lost phone would stay connected, and keep the windows as small as its screen.
+    for s in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(s, _gone)
+    code, left = 1, True
+    try:
+        code = docker.call(args)
+    finally:
+        if code != 0:
+            leave = plan.exec_args(p, ["/opt/hm/window", "--leave", device], tty=False, cwd="/", interactive=False)
+            left = docker.try_run(leave)[0] == 0
+        for file in (*dead, *([note] if left else [])):
+            file.unlink(missing_ok=True)
+    return code
+
+
+def _started(pid):
+    """When a process started: another one can get the same number later. None if there is no such process."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            return f.read().rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def _views(p):
+    """(the note of this hm, the notes of those that ended without their clean-up). A note is an empty file
+    PROJECT.PID-START. They are kept here, so nothing that a container says decides what is taken away."""
+    folder = config.private_dir(config.paths().data_dir / "views")
+    dead = [f for f in sorted(folder.glob(f"{p.name}.*-*"))
+            if _started(_device(f).split("-")[1]) != _device(f).split("-")[2]]
+    note = folder / f"{p.name}.{os.getpid()}-{_started(os.getpid())}"
+    note.touch(mode=0o600)
+    return note, dead
+
+
+def _device(note):
+    return "dev-" + note.name.rpartition(".")[2]
+
+
+def _gone(number, frame):
+    for s in (signal.SIGHUP, signal.SIGTERM):   # nothing may stop the clean-up that follows
+        signal.signal(s, signal.SIG_IGN)
+    sys.exit(128 + number)

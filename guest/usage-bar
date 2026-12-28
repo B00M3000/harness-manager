@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -Es
+"""One line for the bottom of hm window: usage-bar WIDTH [WINDOW-ID]. tmux runs it every few seconds,
+so it also looks after the devices that nobody uses."""
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from usage import FOLDER as TOOLS, STATE, context, describe, duration, is_name, label, number, read_json, safe
+
+ACCOUNTS = Path(os.environ.get("HM_ACCOUNTS", "/home/dev/.accounts"))
+IDLE, ACTIVE = map(int, os.environ.get("HM_IDLE", "300 60").split())   # seconds since the last key press
+
+
+def account_usage(tool, account):
+    return read_json(ACCOUNTS / tool / account / ".hm-usage.json")
+
+
+def focused(window, now, width):
+    """(text, account) for the window you look at. Empty for a shell and for the chooser."""
+    file = STATE / "windows" / f"{window}.json"
+    record = read_json(file) if is_name(window) else {}
+    tool, account = record.get("tool"), record.get("account")
+    if tool not in TOOLS or not is_name(account):
+        return "", None
+    usage = read_json(file.with_suffix(".usage"))
+    # The limits belong to the account, everything else to this window.
+    usage["limits"] = account_usage(tool, account).get("limits")
+    text = ""
+    for resets, model in ((True, True), (False, True), (False, False)):   # until it fits
+        parts = [label(tool, account), safe(usage.get("model"), 24) if model else "",
+                 *context(usage), *describe(usage, now, resets)]
+        text = "  ".join(p for p in parts if p)
+        if len(text) <= width:
+            break
+    return text, (tool, account)
+
+
+def others(skip, now):
+    """The other accounts used in this project, the last used one first."""
+    try:
+        files = sorted((STATE / "used").iterdir(), key=lambda f: f.lstat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for file in files[:20]:
+        tool, _, account = file.name.partition("@")
+        if tool not in TOOLS or not is_name(account) or (tool, account) == skip:
+            continue
+        usage = account_usage(tool, account)
+        parts, seen = describe(usage, now, resets=False), number(usage.get("seen"))
+        if parts and seen:
+            yield " ".join([label(tool, account), *parts, f"({duration(now - seen)} ago)"])
+
+
+def sizes(clients, now):
+    """[(client, flag)] to change. Docker keeps a phone connected after its connection broke, and the smallest
+    device decides the size. So one without a key press for 5 minutes does not count while another is in use."""
+    ages = [(now - int(at), name, "ignore-size" in flags.split(",")) for at, name, flags in clients]
+    in_use = any(age < ACTIVE for age, _, _ in ages)
+    return [(name, "!ignore-size" if ignored else "ignore-size") for age, name, ignored in ages
+            if (ignored and age < IDLE) or (not ignored and age >= IDLE and in_use)]
+
+
+def tmux(*args):
+    return subprocess.run(["tmux", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5).stdout
+
+
+def main():
+    width, window = int(sys.argv[1]), "".join(sys.argv[2:3])
+    now = time.time()
+    line, account = focused(window, now, width)
+    for text in others(account, now):
+        longer = f"{line} | {text}" if line else text
+        if len(longer) > width:
+            break
+        line = longer
+    # Everything in the line went through safe() or is a number, so these are the only tmux codes.
+    line = re.sub(r"\d+%", lambda m: f"#[fg=yellow,bold]{m[0]}#[default]" if int(m[0][:-1]) >= 80 else m[0], line[:width])
+    print(line, flush=True)
+    if os.environ.get("TMUX"):
+        clients = [row.split() for row in tmux("list-clients", "-F", "#{client_activity} #{client_name} #{client_flags}").splitlines()]
+        for client, flag in sizes([c for c in clients if len(c) == 3], now):
+            tmux("refresh-client", "-t", client, "-f", flag)
+
+
+if __name__ == "__main__":
+    main()

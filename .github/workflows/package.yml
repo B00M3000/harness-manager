@@ -1,78 +1,142 @@
 name: package
+# A push to main with a new number in VERSION is a release: if every job passes, and no
+# newer commit is on main by then, the last job publishes it and makes the tag. Tags are
+# not in this list. But GitHub reads the list from the tagged commit, so a tag on an old
+# commit that still has them there starts the old release job.
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [main, redesign]   # redesign: until 0.3.0 is on main
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  # Fast checks, and the one .deb that the other jobs test and that gets published.
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      releases: ${{ steps.releases.outputs.list }}
+      new: ${{ steps.version.outputs.new }}
     steps:
-      - uses: actions/checkout@v5
-      - name: Check that the tag matches VERSION
-        if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
-      - run: packaging/build-deb.sh
-      - run: sudo apt-get install -y ./dist/*.deb
-      - name: Test install.sh on clean systems
-        if: matrix.os == 'ubuntu-24.04'   # these run in containers, so once is enough
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # for the tags
+      - name: Unit tests
         run: |
-          for image in ubuntu:24.04 ubuntu:26.04 debian:13; do
-            docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
-          done
-      - run: packaging/smoke-test.sh
-      - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-24.04'
+          command -v tmux >/dev/null || sudo apt-get install -y -qq tmux >/dev/null   # some tests need it
+          python3 -m unittest discover -s tests -t .
+      - name: Shell files
+        run: |
+          scripts="$(awk 'FNR==1 && /^#!.*sh/ {print FILENAME} {nextfile}' $(git ls-files))"
+          for f in $scripts; do bash -n "$f"; done
+          shellcheck -s bash -S error $scripts
+      - name: Documentation
+        run: packaging/docs-test.sh
+      - run: packaging/git-login-test.sh
+      - run: packaging/release-test.sh
+      - name: Check that VERSION has release notes, and whether it is new
+        id: version
+        run: packaging/publish.sh --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: packaging/build-deb.sh
+      - uses: actions/upload-artifact@v7
         with:
           name: deb
           path: dist
+          if-no-files-found: error
+          overwrite: true   # when the whole run is started again
+      - name: Choose the old versions to upgrade from
+        id: releases
+        run: |   # the first one, the last one without hm update, and the newest 0.2
+          newest="$(git tag --list 'v0.2.*' --sort=-v:refname | sed -n '1s/^v//p')"
+          echo "list=$(printf '%s\n' 0.1.0 0.2.1 "$newest" | sort -uV | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
 
-  # Slower checks run alongside, so they do not hold up a release.
-  init:
-    runs-on: ubuntu-24.04
+  test:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        section: [core, isolated, git, window, "window debian:12", security]
+        include:
+          - { os: ubuntu-26.04, section: core }
+    name: ${{ matrix.section }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - run: packaging/build-deb.sh
-      - run: sudo apt-get install -y ./dist/*.deb
-      - run: packaging/init-test.sh
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh ${{ matrix.section }}
         env:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_REPO_TOKEN: ${{ github.token }}
 
-  release:
-    if: github.ref_type == 'tag'
-    needs: package
+  bases:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        bases: [node python, go rust, java ubuntu, "fedora debian:12"]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh bases ${{ matrix.bases }}
+
+  # Projects and logins made with an old release keep working.
+  upgrade:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ${{ fromJSON(needs.unit.outputs.releases) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # 0.1.0 has no package, so it is built from its tag
+      - run: packaging/it.sh upgrade ${{ matrix.from }}
+
+  install:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/packaging/install-test.sh
+
+  # Only for a new number on main, and only if every job above passed. "security" is one of the
+  # sections of "test". It checks for main itself, because of the list at the top.
+  release:
+    needs: [unit, test, bases, upgrade, install]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.outputs.new == 'true' && !github.event.repository.fork
+    concurrency: release   # one at a time; the next one sees what this one published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: deb
-      - uses: actions/checkout@v5
-        with:
-          path: repo
-      - name: Publish with the changelog entry as notes
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$1=="##"{on=($2==v)} on && $1!="##"' repo/CHANGELOG.md > notes.md
-          # The release may already exist, if it was made on the website.
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" *.deb latest/* --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - id: publish
+        run: packaging/publish.sh dist
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Install from the published release
+        if: steps.publish.outputs.published != 'false'   # false: a newer commit is on main
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | bash
-          test "v$(hm version)" = "$GITHUB_REF_NAME"
+          tag="v$(cat VERSION)"
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/install.sh" | bash
+          test "v$(hm version)" = "$tag"

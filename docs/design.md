@@ -1,207 +1,268 @@
 # Design
 
-Goals: run several harnesses and accounts side by side, let agents build Docker
-images, and keep agents away from the rest of the machine. "Host" means the machine
-where `hm` runs, often a VM.
-
-"Inferred" marks a reason worked out from the code rather than recorded when the
-decision was made.
+Goals: run several harnesses and accounts side by side, let agents install packages and use
+Docker, never lose a project's container, and keep agents away from the rest of the
+machine. "Host" means the machine where `hm` runs, often a VM.
 
 ## Overview
 
 ```text
-host:  hm ── docker exec ──► hm-PROJECT          (dev user; harness, git, gh/gt/fj)
-                               │  tcp://docker:2376, TLS
-                               ▼
-                             hm-PROJECT-docker   (rootless dockerd; optional)
+host:  hm ── docker exec ──► hm-NAME        one permanent container per project
+                             │ boot.sh      root: starts what is below, waits
+                             │ dockerd      root: this project's own Docker
+                             │ portd.py     lets a port relay reach localhost
+                             └ dev          tmux, harnesses, git, your shell
 
-project folder            mounted in both, at its host path
-hm-accounts               harness logins, shared by all projects
-hm-PROJECT_git-auth       Git identity and logins, one project
-hm-PROJECT_docker-certs   TLS client certificates (read-only in the project container)
-hm-PROJECT_docker-data    images and containers built by agents
+hm-NAME-port-3000            opens one port, only while you want it
+
+project folder               same path inside          (not for isolated projects)
+accounts folder              /home/dev/.accounts       (not for isolated projects)
+/usr/share/.../guest         /opt/hm, read-only        hm's own scripts
+hm-tools                     /opt/hm-tools, read-only  harnesses, Git CLIs, Node, Docker
+hm-NAME-home                 /home/dev                 Git logins, history, caches
+hm-NAME-docker               /var/lib/docker           images and data of its Docker
+hm-NAME-code, -accounts      isolated projects only
 ```
 
-## One long-running container per project
+## One permanent container
 
-`compose.yaml` starts a container that runs `sleep infinity`. Every session is a
-`docker exec` into it, so several harnesses share one environment. It has all
-capabilities dropped, `no-new-privileges`, an optional memory cap and a limit of 2048
-processes.
+`hm init` creates a container from an ordinary base image, runs `guest/setup.sh` in it once,
+and keeps it. Nothing is built, and no `hm` command replaces it.
 
-- **Why:** an agent can edit only the project folder, not the home folder. The
-  process limit stops one project from exhausting the machine (inferred).
-- **No memory cap by default**, at the maintainer's request. A project can then use all
-  memory, so set `HM_MEM` and `DOCKER_MEM` where that matters. `none` is passed to
-  Compose as 0.
-- **Rejected as the default: Docker Sandboxes (`sbx`).** It needs nested
-  virtualization, which many VMs lack, and takes a lot of memory per sandbox.
-- **Cost:** a container shares the host kernel, so isolation is weaker than a VM.
+- **Why:** 0.2 built an image per project and replaced the container on every change. That
+  cut off agents and lost whatever was installed in it.
+- What would force a new container is kept outside it: tools and scripts are mounts, ports are
+  small separate containers, memory uses `docker update`, and logins and variables are read
+  when a tool starts.
+- **If the container is removed anyway** (`docker system prune` does that to stopped ones), the
+  next command makes it again. Code, home, accounts and Docker data are in folders and
+  volumes. `boot.sh` notes the installed packages in the home volume, so they can be installed
+  again. Only other changes to the system are lost.
+- **Rejected:** `docker commit` to keep changes across rebuilds. It worked in a draft, but needed
+  image tags, version labels and conversion code.
+- **Rejected:** Compose. It decides by itself when to replace a container.
+- **Rejected:** Incus system containers. They fit well, but need a third-party package
+  repository and a system-wide change to an Ubuntu protection.
 
-`hm init` refuses `/` and the home folder, because agents can edit everything in
-the project folder.
+## Root inside is not root outside
+
+`hm setup` turns on Docker's `userns-remap` for the whole machine, with this map:
+
+| In the container | On the host |
+|---|---|
+| 0 to 999, with root | unused IDs, 1000000 and up |
+| 1000, `dev` in a normal project | you |
+| 1001 and up, `dev` in an isolated project | unused IDs |
+
+It comes from three lines for the user `hm-remap` in `/etc/subuid` and `/etc/subgid`. Docker
+hands out container IDs in the order of those lines.
+
+- **Why:** agents get real `sudo`, files they write in your project belong to you, and a setuid
+  file they leave there does not run as root on the host.
+- **It also lets Docker run inside without `--privileged`.** The container gets all
+  capabilities, which count only inside its user namespace, and no longer has
+  `no-new-privileges`. The maintainer agreed to this only together with the remap, so `hm`
+  refuses to make a project when `docker info` does not list `name=userns`.
+- `guest/seccomp.json` is Docker's default profile plus `pivot_root`, `keyctl`, `add_key` and
+  `request_key`. The AppArmor profile replaces Docker's, which blocks the mounts that a Docker
+  daemon makes.
+- **Cost:** the setting is for the whole Docker daemon. It hides older containers and images,
+  works for one `hm` user per machine, and makes Docker use the older `overlay2` storage.
+- **Root inside can undo a read-only mount**, because it owns the mount namespace. So the shared
+  tools must also belong to a user that no project has.
+- **The Docker inside uses 10.213.0.0/16** for its networks. With Docker's usual range it would take
+  172.17.0.1 for itself, and the project could not reach a server on the host at that address.
+- A container still shares the kernel. This is weaker than a VM.
+- **Rejected: the host's Docker socket.** Whoever can use it can mount `/`, so it gives agents
+  root on the host.
+- **Rejected: a rootless Docker sidecar**, as in 0.2. It has to be privileged, services were on
+  `docker:PORT` instead of `localhost`, and in the experiment for 0.3.0 its daemon did not start
+  together with the remap.
+
+`hm setup` also sets `live-restore`, so containers keep running while Docker restarts. Docker
+supports that for patch releases, not for every larger upgrade. If Docker does not answer
+after the change, `hm setup` puts the old settings back.
 
 ## Same path inside and outside
 
-The project is mounted at its host path in both containers.
+The project is mounted at its host path.
 
-- **Why:** ACP messages contain absolute file paths, which must mean the same to
-  the editor and the harness. `docker run -v "$PWD:/app"` is resolved by the
-  sidecar, so the path must exist there too.
-- **Rejected:** a fixed path such as `/workspace`, which breaks both.
+- **Why:** ACP messages contain absolute file paths, which must mean the same to the editor and
+  the harness.
+- **Rejected:** a fixed path such as `/workspace`.
 
-The mounts use `selinux: z` so that both containers can use the folder on SELinux
-systems (inferred; not tested on Fedora).
+`hm init` refuses `/`, the home folder and `hm`'s own folders, because agents can edit everything
+in the project folder. It also refuses folders of the system, such as `/tmp` itself and `/run`: the
+sockets of tmux, the SSH agent and Docker are there.
 
-## Tools stage in `/opt/hm`
+**Rejected: a project inside the folder of another one.** An agent in the outer one could replace the
+inner folder with a link to `~/.ssh`, and Docker would follow it at the next start. `hm` checks for links
+before it starts a project, but Docker starts containers by itself when the machine starts. Projects
+like that from 0.2 are carried over with a warning, and only `hm` starts them. A link that is swapped
+in the moment between the check and the start would still work.
 
-The `Dockerfile` installs the harnesses, a Node binary and the Git CLIs in a
-`tools` stage, then copies `/opt/hm` onto the project's base image.
+## Isolated projects
 
-- **Why:** a project picks its own base without losing its Node or Python. The
-  bundled Node is last in `PATH`, so the project's Node wins. The wrappers for
-  `qwen` and `claude-agent-acp` call the bundled Node by full path.
-- The stage uses Debian 12, older than the bases on purpose: programs compiled
-  there also run on newer systems.
-- The base must have `apt-get`. The default is `node:24-trixie`, because `fj` needs
-  glibc 2.38 or newer and Debian 13 has it.
-- `fj` is optional, because Codeberg outages broke builds. Git works without it.
-- Harness self-updates are turned off, so versions change only on `hm build`.
+For code the owner does not fully trust. The code is in `hm-NAME-code` at `/isolated/NAME`, and
+the accounts are in `hm-NAME-accounts`.
 
-## The `dev` user
+- **Why a volume:** there is no folder in which the host's git, editor or shell could run
+  something an agent left behind.
+- **Why its own accounts:** untrusted code could read every shared login.
+- `dev` has UID 1001, so that code which escapes does not land as you.
+- Without Docker inside, it also has Docker's default limits, `no-new-privileges` and no `sudo`.
+- A host folder with the same path is never taken for the project.
+- **Not covered:** outbound network, the shared kernel, and what its logins can reach.
 
-The final image creates `dev` with the host user's UID and GID (`HM_UID`,
-`HM_GID`). Any existing user with that UID is removed first.
+## Shared tools
 
-- **Why:** files written in the project keep the right owner, and agents are not
-  root. There is no `sudo`; extra packages go in the `HM_PACKAGES` setting.
+`hm-tools` holds the harnesses, `gh`, `gt`, `fj`, Node and Docker, each as `TOOL/VERSION` with a
+link `current`. A short-lived container fills it; projects only read it. Its files belong to the
+host's `nobody`, a user that no project has. For that, this one container runs outside the user
+namespace, as `nobody` and without capabilities.
 
-## Named accounts
+- **Why:** an update reaches every project without a restart. What is running keeps its version,
+  and the previous version stays.
+- Tools are linked into `/usr/local/bin` only where the image has none of its own, so a project
+  keeps its Node.
+- `fj` is optional, because Codeberg has outages. Git works without it.
+- The tools do not update themselves.
 
-`harness claude@work` uses `/home/dev/.accounts/claude/work`. Without `@`, the
-account is `default`. Each tool is pointed at that folder in its own way:
+## Accounts
 
-| Tool | Variable | Command | ACP command |
-|---|---|---|---|
-| `claude` | `CLAUDE_CONFIG_DIR` | `claude` | `claude-agent-acp` |
-| `qwen` | `QWEN_HOME` | `qwen` | `qwen --acp` |
-| `agy` | `HOME` | `agy` | `agy acp` |
+`launch claude@work` points the tool at `/home/dev/.accounts/claude/work`:
 
-- **Why:** two accounts of the same tool can run at once, each with its own login,
-  settings and history. Antigravity gets a different `HOME` because no config
-  folder variable is used for it here.
-- Changing `HOME` would hide the Git config, so the image sets
-  `GIT_CONFIG_GLOBAL`, and wrappers for `gh`, `gt` and `fj` set `HOME` back to
-  `/home/dev`. `GH_PATH` makes Git call that `gh` wrapper too.
-- The `hm-accounts` volume is shared by all projects, so you log in once (inferred).
-  The cost is that every project can read every harness login. Per-project logins
-  are on the roadmap.
-- Accounts are chosen by `harness`. Plain `claude`, `qwen` or `agy` in an `hm enter`
-  shell uses the `default` account; for another one, use `harness claude@work`.
-- Known gap: `hm enter PROJECT -- agy` skips the shell function that does this for
-  `agy`, so that login stays in the container. Use `hm run PROJECT agy`.
+| Tool | Variable | ACP command |
+|---|---|---|
+| `claude` | `CLAUDE_CONFIG_DIR` | `claude-agent-acp` |
+| `qwen` | `QWEN_HOME` | `qwen --acp` |
+| `agy` | `HOME` | `agy acp` |
+
+- **Why:** two accounts of one tool can run at once, each with its own login and history.
+- API keys and endpoints of an account are in its `.hm-env.json`, and are read at every start.
+- The folder is on the host and shared by all normal projects, so you log in once. The cost is
+  that every normal project can read every shared login, and **can run code in all other normal
+  projects**: an account's settings can hold commands, such as Claude's hooks, and every project that
+  uses the account runs them. The maintainer chose this. Isolated projects are for the rest.
+- `launch` ignores names in `.hm-env.json` that make a tool load other code, such as `LD_PRELOAD` and
+  `NODE_OPTIONS`. That closes only `hm`'s own way; the settings of the tools stay.
+- `hm account import` unpacks outside of that folder and then renames, because an agent could swap a
+  folder for a link while `tar` writes. A cut-off import is put right by the next `hm account`.
+- An unknown account is refused unless you ask for a new one, because a typing mistake would
+  otherwise look like a lost login.
+- `agy` runs with another `HOME`, so the Git settings are named by `GIT_CONFIG_GLOBAL`.
 
 ## Git logins
 
-`/home/dev/.config` is a volume per project (`git-auth`). It holds the commit
-identity and all Git logins.
+They are in the project's home volume, below `/home/dev/.config`.
 
-- **Why per project:** an agent should reach only the repositories its project
-  needs.
-- GitHub uses `gh` as Git's credential helper. Gitea and Forgejo use Git's `store`
-  helper for that server, so pushes work even if `gt` or `fj` cannot log in.
-- Tokens come from `HM_GIT_TOKEN` or a hidden prompt and travel on stdin.
-  **Rejected:** token options, which end up in shell history and process lists.
-- `hm init` turns SSH repository addresses into HTTPS, because the container has no
-  SSH keys. A port in the SSH address is dropped.
-- Cloning happens inside the container, so it uses the project's login.
+- **Why per project:** an agent should reach only the repositories its project needs.
+- Saved logins (`--save`) are files on the host that no project mounts. `hm` copies one into a
+  project when you say so.
+- Tokens come from a hidden prompt or `HM_GIT_TOKEN`, and travel on stdin. **Rejected:** a token
+  option, which ends up in shell history and process lists.
+- `gh` keeps the login for GitHub. Gitea and Forgejo use Git's `store`, so pushes work even if `gt` or
+  `fj` cannot log in.
+- A login made with `gh`, `gt` or `fj` directly works for `git` too. `guest/git-login` is a
+  credential helper in the container's system Git config. It stays silent for a server that `hm auth`
+  logged in to, reads `fj`'s key file (`fj` has no helper), and passes the question on to `gt` or
+  `gh`, but only for servers they are logged in to. It answers for exactly one host and port.
+  - `fj` does not store whether a login is for http or https, so `git-login` notes it when the
+    login is made for `http://`. All others are used only over https. A token never falls back to
+    http.
+  - `gt auth login` gets `--credential-store file`, because there is no desktop keyring.
+- There are no SSH keys inside. Git's `url.*.insteadOf` sends SSH addresses over HTTPS, only for
+  servers the project is logged in to. The SSH port comes from the server's API. A server may only
+  name its own host or one below it, so it cannot claim the addresses of GitHub or of a stranger
+  under the same `co.uk`.
+  - `launch` starts `gh`, `gt` and `fj` through `git-login`, which does this after a login. Each
+    server is done once, so what a user removes stays removed until the next login there.
+    `~/.config/git/hm-servers` keeps these notes.
+- `hm auth` and `hm init` ask the same questions with the same code, `hmlib/gitcmd.py`. An existing
+  `origin` is changed only after asking, and `hm` never commits, fetches or pushes by itself.
 
-## Private Docker daemon
+## Ports
 
-`compose.docker.yaml` adds `docker:29-dind-rootless`. The project container reaches
-it at `tcp://docker:2376` and starts only once it is healthy. Turn it off with
-`--no-docker`.
+Docker cannot add a port to an existing container. So `hm port` starts a small container that
+listens on the host and forwards to `portd.py` in the project, which connects to
+`127.0.0.1:PORT`.
 
-- **Rejected: mounting the host's Docker socket.** Anyone who can use that socket
-  can start a container that mounts `/`, so it gives agents root on the host.
-- **Rejected: rootful Docker-in-Docker.** It is privileged and its daemon is root,
-  so it has the same problem.
-- **Rootless** still needs `privileged: true`, which lifts seccomp, AppArmor and
-  mount masks, but the daemon is an ordinary user (UID 1000).
-- **TLS** is on because an open TCP port would let anything on the network control
-  the daemon (inferred). The certificates are shared through a volume.
-- Ports published by an agent appear at `docker:PORT` in the project container, not
-  on the host. `HM_PORTS` publishes ports of the project container.
+- **Why through `portd.py`:** many dev servers listen only on `localhost`, which nothing outside
+  the container can reach.
+- `portd.py` can be reached from the host and from the project's own network, not from other
+  projects.
 
-## AppArmor profile
+## Memory
 
-Ubuntu 23.10 and later block user namespaces for ordinary processes, which stops
-rootless Docker. The `.deb` installs a profile named `harness-manager` that allows
-them. `hm up` adds `compose.apparmor.yaml` when the kernel setting
-`apparmor_restrict_unprivileged_userns` is 1, and stops with a message if the
-profile file is missing.
+No cap by default, at the maintainer's request. Docker cannot remove a cap from a running
+container, so `none` after a cap means all the memory and swap the machine has.
 
-- **Rejected:** turning the restriction off for the whole system. The profile
-  covers only the sidecar, and protection stays on for everything else.
+## hm window
+
+tmux runs inside the project, so it does not matter how you connect.
+
+- **Why:** when a connection drops, `docker exec` leaves the program running with no way back, and
+  it freezes once its output fills up.
+- One session holds the windows, and nobody attaches to it. Every device gets a session of its
+  own in the same group, which goes away when the device does.
+- New windows start `manager.py`, the chooser. It starts tools as its children, without `TMUX` in
+  their environment, so an agent's `tmux kill-server` does not end your workspace.
+- **Continuing after a restart:** the chooser keeps a small record of what runs in each window.
+  `boot.sh` writes a new ID at every container start; a record with another ID was cut off. It is
+  offered, never started by itself.
+- The prefix is `Ctrl-\`, because the harnesses use tmux's usual `Ctrl-b`.
+- **Safe text:** `#(...)` in a tmux format runs a command, so names, models and titles are
+  reduced to safe characters first.
+
+## Usage bar
+
+Claude Code hands its status line command the model, context and limits. `usage.py` is that
+command. It writes the numbers next to the account, and `usage-bar` prints them for the window
+you look at.
+
+- If you have a status line of your own, `usage.py` runs it and shows its output.
+- Nothing is asked from a server, and nothing is guessed. What a tool does not report is left
+  out. A limit whose reset time has passed is shown as unknown.
 
 ## ACP over `docker exec`
 
-`hm acp PROJECT HARNESS` runs `docker exec -i`, so the editor talks to the harness on
-stdin and stdout.
+`hm acp` runs `docker exec -i`, so the editor talks to the harness on stdin and stdout. There is
+no extra port, server or login. A TTY would change the bytes and break the JSON.
 
-- **Why:** no port, no extra server and no extra login (inferred).
-- **No `-t`:** a TTY changes the byte stream and corrupts the JSON.
+## Settings
 
-## Saved settings
+One JSON file per project, outside the project so agents cannot change it. It is checked on
+every load and never executed. Settings of a newer `hm` that this one does not know are kept.
 
-`hm init` writes `KEY=value` lines to `~/.config/harness-manager/PROJECT.env`.
+## Updates and stored data
 
-- **Outside the project** so agents cannot change their own limits or image.
-- **Parsed, never executed:** `read_config` accepts only the names in `settings`.
-  Sourcing the file would turn a bad value into code on the host.
-- `HM_MEM` and `DOCKER_MEM` in the environment override the file. For the other
-  settings the file wins.
-- `HM_PORTS` becomes `PROJECT.ports.yaml` beside it, because Compose cannot build a
-  list from one variable (inferred).
+`hm update` is the one way to a newer `hm`. A number in `state.json`, the layout, says how the data
+on this machine is stored: 2 for `hm` 0.2, 3 for 0.3. `hmlib/migrations.py` has one step for each
+change of layout and runs them in order, so versions can be skipped.
 
-`hm up DIR` works without saved settings and uses defaults.
-
-## Image tags
-
-The default base with no extra packages is `harness-manager:latest`. Other
-combinations are tagged with the first 12 digits of a SHA-256 of base plus packages.
-
-- **Why:** projects with the same choices share one image, and different choices
-  never overwrite each other.
-- The tag does not include the UID or version. The version is a label; `hm up` warns
-  if it differs from `hm`. Two host users with different UIDs who share a Docker
-  daemon would overwrite each other's image.
-
-## `hm enter`
-
-Opens a shell like `distrobox enter`. Without a name it picks the project whose
-folder contains the current one; the deepest match wins. It starts the project if
-needed, keeps the same subfolder, returns the command's exit code, and uses a TTY
-only when there is one.
-
-- **Different from distrobox:** the home folder is not shared, because that would
-  give agents the user's keys and files.
-- `hm run` and `hm acp` do not start a stopped project.
+- **The new version decides.** Only it knows what it needs. So the old `hm` unpacks the new package
+  and runs its `hm update --plan` before the install. If something is in the way, nothing is
+  installed. After the install the new `hm` runs the steps.
+- Every other command stops when the layout does not fit, and says to run `hm update`. So the rest
+  of the code knows only one layout.
+- A step copies what it changes to `~/.local/share/harness-manager/backup` first, counts only after
+  its own check passes, can run again after a crash, and deletes no old data.
+- **The step from 0.2** copies logins and Git settings out of the old volumes before it changes
+  Docker, because Docker hides those volumes afterwards. It compares every copy first.
+- **Rejected:** moving data in the package's `postinst`. It runs as root, cannot ask, and does not
+  know whose projects these are.
 
 ## Packaging
 
-A `.deb` puts everything in `/usr/share/harness-manager` and links `/usr/bin/hm`.
-Images are built on the user's machine because they depend on its UID, base image and
-packages. The `.deb` cannot install Docker from `postinst`, since apt holds its lock
-then, so `hm setup` does it. `install.sh` checks a SHA-256 file from the same release:
-that catches damaged downloads, not a compromised release.
+The `.deb` puts everything in `/usr/share/harness-manager`. It cannot install Docker from
+`postinst`, since apt holds its lock then, so `hm setup` does that. It raises the kernel's limit
+on file watchers, which all projects share, and never lowers it. `install.sh` checks a SHA-256
+file from the same release: that catches damaged downloads, not a compromised release.
 
 ## Docker group without a new login
 
-`hm setup` adds the user to the `docker` group, but a terminal that is already open
-does not get it. So `hm` restarts itself with the group, using `sg`, or `sudo` to the
-same user where `sg` is missing (Ubuntu 26.04) or drops the group again when the
-user's own group is put back (Debian 13). `sudo` clears the environment, so `join_docker_group`
-lists the names of the variables to keep; add new ones there. Never pass values that
-way, because the token would show in process lists. The plain `docker` command still
-needs a new login.
+A terminal opened before `hm setup` does not have the `docker` group. `hm` then restarts itself
+with it, using `sg`, or `sudo` to the same user where `sg` is missing (Ubuntu 26.04) or drops the
+group again (Debian 13). `sudo` clears the environment, so `docker.join_group` lists the names of
+the variables to keep; add new ones there. Never pass values that way, because a token would
+show in process lists.

@@ -2,58 +2,88 @@
 
 ## Local checks
 
-No Docker needed:
+No Docker needed. The `unit` job in CI runs the same:
 
 ```bash
-for f in hm init.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh harness install.sh packaging/*.sh
-packaging/build-deb.sh
-dpkg-deb -c dist/latest/harness-manager.deb
+python3 -m unittest discover -s tests -t .
+scripts="$(awk 'FNR==1 && /^#!.*sh/ {print FILENAME} {nextfile}' $(git ls-files -co --exclude-standard))"
+for f in $scripts; do bash -n "$f"; done
+shellcheck -S error $scripts
+packaging/docs-test.sh          # help, cheat sheet, links, file map
+packaging/git-login-test.sh     # needs jq
+packaging/release-test.sh       # releases, with a stand-in for GitHub
 ```
 
-`-s bash` is needed because `init.sh` has no `#!` line. Without `-S error`,
-shellcheck 0.9 reports known noise: SC1007 (`local x= y=`), SC2034 and SC2154
-(variables shared between `hm` and `init.sh`), SC2155, SC1091, SC2015, SC2016 and
-SC2086 (`$sudo` in `install.sh`). Look at any other code, or a new place for these.
-CI runs neither check, so run them yourself.
+On Debian or Ubuntu, `packaging/build-deb.sh` builds the package and
+`dpkg-deb -c dist/latest/harness-manager.deb` lists what is in it.
 
-With Docker, `./hm` runs from the checkout; it finds its files beside itself. On
-Ubuntu, the sidecar also needs the AppArmor profile from the `.deb`, or use
-`--no-docker`.
+The unit tests replace `docker.runner` with the fake in `tests/fake.py`. Tests that need tmux,
+git, jq or gpg are skipped where those are missing. `HM_TEST_TMUX=FILE` uses another tmux.
+`tests/test_flow.py` drives whole stories through the real command line. Look there first when
+something works in one module and not together with the next.
 
-To run the CI tests, use a throwaway machine with Docker:
+`TOOLS=FOLDER packaging/git-login-test.sh` uses the real `fj` and `gt` in that folder.
+
+`./hm` runs from the checkout, with `guest/` beside it. It uses the same settings, accounts and
+projects as an installed `hm`, so do not try things out on a machine where you use `hm`. The files in
+`guest/` then belong to you and not to root. So root in any project, also in an isolated one, can change
+these scripts, which run in all projects. `hm` warns about that when it makes a project.
+
+## Tests on real Docker
+
+`packaging/it.sh` installs the built package and uses it like a person would. It changes Docker's
+settings and makes and removes projects, so it only runs on CI, or with `HM_THROWAWAY=1` on a
+machine you can throw away:
 
 ```bash
 packaging/build-deb.sh
-sudo apt-get install -y ./dist/*.deb
-docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash /repo/packaging/install-test.sh
-packaging/smoke-test.sh
-packaging/init-test.sh
+HM_THROWAWAY=1 packaging/it.sh core
 ```
 
-`init-test.sh` starts Gitea and Forgejo on ports 3101 and 3102, and uses projects
-named `tty1`, `gh1`, `gitea1`, `forgejo1` and `base-*`. It removes containers but
-leaves volumes, `~/ws/demo` and some files in `~/.config/harness-manager`. The GitHub part runs only
-if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
+| Section | Covers |
+|---|---|
+| `core` | `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost` and a nested memory limit; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; stop and `hm rm` |
+| `isolated` | No host mount but the guest folder; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
+| `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm auth` in a project made without Git, saved logins, logins that stay in their project |
+| `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
+| `window` | The chooser, two devices, a lost connection, cut-off conversations, the usage bar |
+| `security` | How containers are made; root in a project against the VM, also from privileged nested containers that are shown to have started; one project against another; no project without user namespaces |
+| `upgrade [VERSION]` | Installs a released version, makes projects with stand-in logins and a real Git login, upgrades, moves, compares, undoes it, changes things in the old version, and moves again |
+
+Every check is recorded, none stops the others, and one failure fails the run. When you add one:
+
+- `check NAME COMMAND` must succeed, `same NAME TEXT COMMAND` must print exactly that.
+- `refuses NAME TEXT COMMAND` must fail **and** say TEXT. Without the text, a typing mistake in the
+  command would pass. The first escape test did: its container never started.
+
+`packaging/install-test.sh` runs as root in a clean container with the repo at `/repo`. It has no
+Docker daemon, so it covers the installer, the package, what `hm setup` installs, the `docker`
+group in an old session, and `hm update` with made-up releases. Both scripts give the package a
+high version number where they need one, so they also work before the number is raised.
 
 ## CI
 
-`.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. The token is read-only except in
-`release`.
+`.github/workflows/package.yml` runs on `main` and pull requests. Tags start nothing. The token is
+read-only except in `release`.
 
-| Job | Runs on | Covers |
-|---|---|---|
-| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run and `hm` without a new login; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
-| `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
-| `release` | `v*` tags, after `package` | Creates or fills in the GitHub release, then installs from it |
+| Job | What |
+|---|---|
+| `unit` | The local checks; says whether `VERSION` is new; builds the `.deb` that the other jobs test and `release` publishes |
+| `test` | One job per section of `it.sh`, on Ubuntu 24.04. `core` also on 26.04, and `window` also with Debian 12, which has an old tmux |
+| `bases` | Every base image, two per job |
+| `upgrade` | From 0.1.0, 0.2.1 and the newest 0.2, each with the steps that a user of it takes |
+| `install` | `install-test.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13 |
+| `release` | Only for a new `VERSION` on `main`, after all others: publishes, makes the tag, then installs from it |
 
-`release` does not wait for `init`, so that slow tests do not hold it up. Check that
-`init` passed on `main` before you tag.
+Each run's summary page has a table of all checks.
+
+`upgrade` in `it.sh` knows only versions before 0.3. After 0.3.0 is released, add a way that starts
+from it: nothing has to be moved then, so the same containers must still be running.
 
 ## Release
 
 Versions follow semantic versioning. Breaking means a change to `hm` commands and
-options, saved settings, or stored logins that existing users would have to fix.
+options, saved settings, stored logins, or existing projects that users would have to fix.
 
 | Kind | Use for |
 |---|---|
@@ -62,64 +92,82 @@ options, saved settings, or stored logins that existing users would have to fix.
 | `major` | Breaking changes |
 
 1. List the changes under `## Unreleased` in `CHANGELOG.md`; they become the release
-   notes. Commit and push to `main`.
-2. Wait for `package` and `init` to pass.
-3. On a clean `main` that matches GitHub, run `packaging/release.sh minor` (or
+   notes. Commit to `main`. You do not have to push first.
+2. On a clean `main` that is not behind GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
-   `CHANGELOG.md`, commits, tags, and pushes both together.
-4. Check that the `release` job passed and that the release has
-   `harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`.
+   `CHANGELOG.md`, commits, and pushes `main` with everything you had not pushed yet.
+3. CI tests that commit once. If every job passes, `security` with its break-out tests
+   included, `release` publishes it by itself.
+   Follow it on the Actions page, or with `gh run list --commit COMMIT`. Until it is out,
+   push nothing else to `main`.
 
-`release.sh current` releases the number already in `VERSION`, but still needs notes
-under `## Unreleased`. If a release commit is on `main` without its tag, tag that
-commit by hand instead.
+`release` runs `packaging/publish.sh`. It makes a draft, adds
+`harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`, and
+publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
+a tag always means that the tests passed, and "latest", which `install.sh` and
+`hm update` read, always has its files.
 
-**If you cannot push tags:** the push is atomic, so neither the commit nor the tag
-arrives. Run `git push origin main`, then ask the maintainer to run this, with the real
-version and commit:
+**If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 
-```bash
-git fetch origin
-git tag -a v1.2.3 -m v1.2.3 COMMIT
-git push origin v1.2.3
-```
+| What failed | Do this |
+|---|---|
+| A test, because of the change | Push a fix to `main`. The number is still new, so that push is published if it passes. To add notes for the fix, put them under `## Unreleased` and run `packaging/release.sh current`, which moves them under the same number |
+| A test, because of an outage | Run the failed jobs again on the Actions page, or `gh run rerun RUN --failed` |
+| `release`, because of an outage | The same. It replaces a draft that was left behind, or sees that the release is out and only installs from it |
+| `release`, and it says that the commit is NOT in the release | The commit was pushed in the seconds in which the one before it was published. Move its notes back under `## Unreleased` and release a new number |
+
+**Only the newest commit on `main` is published.** If you push while a number is waiting,
+the earlier commit is not published, even if it passes. Its `release` job says so and stays
+green. The tests start over for your commit, and that one is published if it passes. So a
+fix under the same number is never left out, but every push delays the release. Running the
+jobs of the earlier commit again publishes nothing.
+
+**To stop a release**, put the last released number back in `VERSION` and push `main`
+before the tag exists. The notes can stay where they are; the next `release.sh` moves them.
+Cancelling the run stops it too, but the next push to `main` starts it again.
+
+`release` jobs run one at a time, and GitHub keeps only one waiting: another one shows as
+cancelled. If that is the job of the newest commit, run it again.
+
+**If you cannot push tags:** you do not need to. **If you cannot push `main`:** ask the
+maintainer to run `release.sh`, or open a pull request that changes `VERSION` and gives
+`CHANGELOG.md` a heading like `## 1.2.3 - 2030-01-31` below `## Unreleased`. Merging it
+publishes the release if the tests pass, so say that in the pull request.
 
 ## Updating tools
 
-| Tool | Where | Pinned |
-|---|---|---|
-| Claude Code, its ACP adapter, Qwen Code, `gt`, `fj` | `ARG *_VERSION` in `Dockerfile` | Yes |
-| Docker CLI | two `COPY --from=docker:29-cli` lines in `Dockerfile` | Major only |
-| Docker daemon | `docker:29-dind-rootless` in `compose.docker.yaml` | Major only; match the CLI |
-| `gh` | GitHub's apt repo | No |
-| Antigravity (`agy`) | Google's install script | No; `hm build` fetches it at most once a day |
-| Default base | `Dockerfile`, `compose.yaml`, `default_base` in `hm`, `preset_image` in `init.sh` | Change all four together |
-| Other bases | `preset_image` and the menu in `init.sh` | By tag |
+Harnesses, Git CLIs, Node and Docker are not pinned. `hm tools update` takes the newest, checks that it
+starts, and keeps the previous version. So a new `hm` release is not needed for a new Claude Code,
+but a new tool version can also break something that worked at release time.
 
-`npm view PACKAGE version` shows the latest npm version. Update Claude Code and its
-ACP adapter together, then let the ACP test confirm that they work.
+| Pinned by tag | Where |
+|---|---|
+| Base images | `PRESETS` in `hmlib/config.py` |
+| Image for `hm`'s own small containers | `BASE` in `hmlib/plan.py` |
 
-Docker caches layers, so `gh` is refreshed only when its layer is rebuilt. Users get
-new tools by upgrading `hm`, then running `hm build` and `hm up PROJECT`.
+`guest/seccomp.json` is generated from Docker's default profile. Generate it again now and then,
+and keep the added calls few.
 
 ## Gotchas
 
-- **Antigravity's installer** takes only `--dir`. Third-party guides list other
-  flags that do not exist.
-- **`tea` was retired** in favour of `gt`, which needs Gitea 28 or newer.
-- **`fj`** needs glibc 2.38 or newer, and its version command is `fj version`, not
-  `fj --version`.
-- **Codeberg has outages** (504 errors). Builds continue without `fj`, so a missing
-  `fj` may just mean the build ran during one. A cached layer keeps it missing:
-  run `docker builder prune -a`, then `hm build`. The Forgejo test image also comes from there.
-- **Ubuntu 24.04** blocks rootless Docker without the AppArmor profile.
+- **systemd refuses to start Docker** after three starts within a minute. Run
+  `systemctl reset-failed docker.service` before every restart, in code and in tests.
+- **Remapping hides everything.** After `hm setup` or the move from 0.2, `docker ps -a` and `docker volume ls` show only
+  what was made since. The old data is in `/var/lib/docker` itself, the new in a subfolder there.
+- **A server in the tests** that keeps its files in a host folder needs `--userns=host` to find them
+  under the same user after the remap. Never use that for a project. Only the container that fills
+  `hm-tools` has it too, so that no project owns those files.
+- **Read-only mounts** can be made writable by root in a project. Owners and modes protect shared
+  files, not `:ro`.
+- **Antigravity's installer** takes only `--dir`, and always installs the newest version.
+- **`fj`** needs glibc 2.39 or newer and OpenSSL 3, and its version command is `fj version`. `setup.sh`
+  leaves it out where glibc is older, such as in Debian 12.
+- **Codeberg has outages.** Then `fj` is missing until the next `hm tools update`. The Forgejo test
+  image comes from there too.
+- **`gt`** needs Gitea 28 or newer.
 - **`postinst` cannot install Docker**: apt is locked while it runs.
-- **`x | head -1` under `pipefail`** can fail with exit code 141, because `head` closes
-  the pipe early. This caused a false CI failure. Use `sed -n 1p`.
-- **Releases made on the GitHub website** work: the workflow adds the files to a
-  release that already exists. Before v0.2.0 it did not, so v0.1.0 has no files and
-  should be ignored. Bump `VERSION` and `CHANGELOG.md` on `main` first.
-- **A `.env` edited by hand** skips the checks in `hm init`. Write ports in full, such
-  as `127.0.0.1:3000:3000`. A bare `3000` gets a random host port on every interface.
-- **A project name ending in `-docker`** can clash with another project's sidecar:
-  `hm-app-docker` is the sidecar of `app`.
+- **`x | head -1` and `x | grep -q` under `pipefail`** can fail with exit code 141, because the
+  reader closes the pipe early. Use `sed -n 1p`, or `grep` with its output thrown away.
+- **An `EXIT` trap does not change the exit code** unless it calls `exit`.
+- **Do not make a release on the GitHub website, or push a `v*` tag.** Nothing adds the files, so
+  `install.sh` and `hm update` would find a "latest" without them. v0.1.0 has no files.

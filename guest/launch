@@ -1,0 +1,169 @@
+#!/usr/bin/python3 -I
+"""Starts a tool under one of its accounts, inside the project container.
+
+    launch [--acp] [--new] TOOL[@ACCOUNT] [arguments for the tool]
+
+Every account has its own folder with its login, settings and history. Without @ it is the account
+the calling program already runs under, or else "default". --new makes an account that is not there yet.
+/usr/local/bin/claude and the like are links to this file, so a plain "claude" gets an account too.
+
+What it knows about a tool is in tools/TOOL.json:
+    bin          the program; /opt/hm-tools/TOOL/current is the version "hm tools update" chose
+    cmd, acp     how to start it in a terminal, and for an editor (null: it cannot)
+    env          variables it always gets
+    account_env  the variable that names the account folder (null: the tool has no accounts)
+    status       arguments for hm's status line, in front of yours; not if you give the first yourself
+    login_files, new_session, resume    not used here
+"""
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TOOLS = "/opt/hm-tools"
+HOME = "/home/dev"
+ACCOUNTS = HOME + "/.accounts"
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+# These make a program run other code. Every project that shares the account could set them for all others.
+# The same list is in hmlib/accounts.py.
+CODE = r"HOME|PATH|LD_.*|NODE_OPTIONS|NODE_PATH|BASH_ENV|ENV|PYTHON.*|GIT_.*"
+BINS = [HOME + "/.local/bin", HOME + "/.cargo/bin", HOME + "/go/bin"]
+
+
+def die(message, code=1):
+    print(message, file=sys.stderr)   # never on stdout: with --acp that belongs to the editor
+    sys.exit(code)
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def tool_names():
+    return sorted(f[:-5] for f in os.listdir(HERE + "/tools") if f.endswith(".json"))
+
+
+def parse(argv):
+    """(tool, account or None, acp, new, arguments)"""
+    called = os.path.basename(argv[0])
+    if called != "launch":
+        return called, None, False, False, argv[1:]
+    args, acp, new = argv[1:], False, False
+    while args and args[0] in ("--acp", "--new"):
+        acp, new = acp or args[0] == "--acp", new or args[0] == "--new"
+        args = args[1:]
+    if not args:
+        die("usage: launch [--acp] [--new] TOOL[@ACCOUNT] [arguments]", 2)
+    tool, at, account = args[0].partition("@")
+    if at and not NAME.fullmatch(account):
+        die(f"Bad account name {ascii(account)}: use letters, digits, - and _.", 2)
+    return tool, account if at else None, acp, new, args[1:]
+
+
+def account_folder(tool, account, variable, new):
+    """The folder of the account. Refuses one that does not exist, which is often a typing mistake."""
+    parent = f"{ACCOUNTS}/{tool}"
+    if account is None:
+        here, name = os.path.split(os.environ.get(variable, ""))
+        account = name if here == parent and NAME.fullmatch(name) else "default"
+    folder = f"{parent}/{account}"
+    if not os.path.isdir(folder) and account != "default" and not new:
+        found = os.listdir(parent) if os.path.isdir(parent) else []
+        known = ", ".join(sorted(n for n in found if NAME.fullmatch(n))) or "none yet"
+        die(f"{tool} has no account '{account}' (it has: {known}). To make a new one: hm run --new PROJECT {tool}@{account}")
+    old = os.umask(0o077)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        os.chmod(folder, 0o700)
+    except OSError as e:
+        die(f"Cannot use the account folder {folder}: {e.strerror}.")
+    os.umask(old)
+    return folder
+
+
+def account_keys(folder):
+    """API keys and endpoints that belong to the account. Errors name the file, never what is in it."""
+    path = folder + "/.hm-env.json"
+    try:
+        keys = read_json(path)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        die(f"Cannot read {path}. Set the keys again with: hm account set TOOL@ACCOUNT KEY")
+    if not isinstance(keys, dict) or not all(
+            re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and isinstance(v, str) and "\0" not in v for k, v in keys.items()):
+        die(f"{path} must hold only names and texts. Set the keys again with: hm account set TOOL@ACCOUNT KEY")
+    refused = [k for k in keys if re.fullmatch(CODE, k)]
+    if refused:
+        print(f"Ignored in {path}, because it can make a tool run other code: {', '.join(refused)}", file=sys.stderr)
+    return {k: v for k, v in keys.items() if k not in refused}
+
+
+def environment(spec, folder):
+    env = dict(os.environ)
+    if spec["account_env"]:
+        # The keys of the account that called us must not go to another account or endpoint.
+        for key in env.pop("HM_ACCOUNT_KEYS", "").split():
+            env.pop(key, None)
+    env["HOME"] = HOME   # another tool may have changed it for its own account
+    path = env.get("PATH") or os.defpath
+    env["PATH"] = ":".join([b for b in BINS if b not in path.split(":")] + [path])
+    env.update(spec["env"])
+    if folder:
+        keys = account_keys(folder)
+        env.update(keys)
+        if keys:
+            env["HM_ACCOUNT_KEYS"] = " ".join(keys)
+        env[spec["account_env"]] = folder
+    return env
+
+
+def hold_version(tool):
+    """The folder of the current version. The lock stays open in the tool, so that "hm tools update"
+    does not delete this version while it runs."""
+    for _ in range(5):   # an update may delete it between looking and locking
+        folder = os.path.realpath(f"{TOOLS}/{tool}/current")
+        try:
+            lock = os.open(folder + "/.lock", os.O_RDONLY)
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if os.path.exists(folder + "/.lock"):
+                os.set_inheritable(lock, True)
+                return folder
+        except OSError:
+            time.sleep(0.1)
+    if os.path.exists(folder + "/.lock"):
+        return folder    # another project keeps it locked, which must not stop this one
+    die(f"{tool} is not installed yet. On the machine that runs hm: hm tools update {tool}", 127)
+
+
+def main(argv):
+    tool, account, acp, new, args = parse(argv)
+    if tool not in tool_names():
+        die(f"Unknown tool {ascii(tool)}. hm has: {', '.join(tool_names())}", 2)
+    spec = read_json(f"{HERE}/tools/{tool}.json")
+    command = spec["acp"] if acp else spec["cmd"]
+    if not command:
+        die(f"{tool} cannot be used by an editor.", 2)
+    if not spec["account_env"] and account is not None:
+        die(f"{tool} has no accounts in hm: it uses the project's own login. Leave out @{account}.", 2)
+    current, version = f"{TOOLS}/{tool}/current/", hold_version(tool) + "/"
+    folder = account_folder(tool, account, spec["account_env"], new) if spec["account_env"] else None
+    env = environment(spec, folder)
+    status = spec.get("status") or []
+    if args and re.fullmatch(r"[a-z][a-z-]*", args[0]):
+        status = []   # a subcommand such as "mcp" has to stay the first word
+    if status and not acp and not any(a == status[0] or a.startswith(status[0] + "=") for a in args):
+        args = status + args
+    command = [version + c[len(current):] if c.startswith(current) else c for c in command]
+    try:
+        os.execve(command[0], command + args, env)
+    except OSError as e:
+        die(f"Cannot start {tool}: {e.strerror}. On the machine that runs hm: hm tools update {tool}", 127)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

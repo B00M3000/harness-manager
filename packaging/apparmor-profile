@@ -1,6 +1,8 @@
-# Ubuntu 23.10+ stops ordinary processes from creating user namespaces, which
-# rootless Docker needs. This allows it for harness-manager's Docker sidecar
-# only, so the protection stays on for everything else.
+# Projects with Docker inside run under this profile. The usual one would stop
+# the Docker daemon inside a project from mounting anything, and Ubuntu 23.10+ stops
+# ordinary processes from creating user namespaces. This allows both for hm's
+# containers only. What holds root in a project back is the user namespace that
+# "hm setup" turns on, not this file.
 abi <abi/4.0>,
 include <tunables/global>
 

@@ -1,0 +1,14 @@
+{
+  "bin": "/opt/hm-tools/agy/current/agy",
+  "env": {
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+    "GIT_CONFIG_GLOBAL": "/home/dev/.config/git/config"
+  },
+  "cmd": ["/opt/hm-tools/agy/current/agy"],
+  "acp": ["/opt/hm-tools/agy/current/agy", "acp"],
+  "login_files": [".gemini/antigravity-cli/*oauth-token", ".gemini/antigravity-cli/*oauth-token-unified"],
+  "account_env": "HOME",
+  "new_session": null,
+  "resume": ["--conversation", "{id}"],
+  "status": ["--settings", "{\"statusLine\": {\"type\": \"command\", \"command\": \"/opt/hm/usage.py agy\", \"stack_with_default\": true}}"]
+}

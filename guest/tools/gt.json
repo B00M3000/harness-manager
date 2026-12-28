@@ -1,0 +1,11 @@
+{
+  "bin": "/opt/hm-tools/gt/current/gt",
+  "env": {},
+  "cmd": ["/opt/hm/git-login", "run", "gt"],
+  "acp": null,
+  "login_files": [],
+  "account_env": null,
+  "new_session": null,
+  "resume": null,
+  "status": null
+}

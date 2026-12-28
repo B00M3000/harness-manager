@@ -1,149 +1,108 @@
 # Status and roadmap
 
-Written on 2026-12-28, while 0.2.0 was being released. Check the releases page and the
-latest CI run for the current state. Ignore v0.1.0: it has no files.
+Written on 2026-12-28, while 0.3.0 was being built. Check the latest CI run and the releases page
+for the current state.
 
-## Verified by CI
+## Verified
 
-On Ubuntu 24.04, across the runs before 0.2.0:
+**The design, by an experiment in CI** (`spike/spike.sh`, on Ubuntu 24.04 with Docker 28.0.4 and
+Ubuntu 26.04 with Docker 29.4.2). It did not use `hm` itself:
 
-- Image build and tool versions
-- Two Claude accounts side by side (`--version` only, no login)
-- ACP `initialize` reply from Claude, Qwen and Antigravity
-- Docker build, run and bind mount inside a project
-- `install.sh` on clean Ubuntu 24.04 and Debian 13
-- `hm init`, with questions and with options
-- Private clones from GitHub, Gitea and Forgejo 10; pushes to Gitea and Forgejo
-- `hm enter`
-- Node, Python, Go, Rust and Java bases
+- Docker inside a container that is not privileged, under `userns-remap`: build, Compose with a
+  health check, services on `localhost`, nested memory limits
+- `sudo apt install`; files by `dev` belong to the owner on the VM; a setuid file by root does not
+  belong to root there
+- Agents and the Docker inside keep running when Docker on the VM restarts
+- Docker, services and installed packages are back after the project restarts
 
-The plain `ubuntu` base is in the test, but the last completed run stopped before it.
-Check that a later `init` run passed.
+Its test of an escape from a privileged nested container proved nothing, because that container
+never started. `packaging/it.sh security` replaces it.
 
-Added in 0.2.1, on Ubuntu 26.04:
-
-- `install.sh` in a clean container, with `sudo-rs` as `sudo`, and `hm` from a
-  session without the `docker` group
-- The `package` job on a 26.04 runner: image build, accounts, ACP, and Docker inside a
-  project. Nobody checked that this runner restricts user namespaces, which is when the
-  AppArmor profile is used. `hm init` and Git logins are tested on 24.04 only
+**0.3.0 itself: nothing on real Docker yet.** `docs/development.md` lists what the CI jobs cover.
+Move an item here once its job has passed.
 
 ## Not verified
 
-- Real harness logins and prompts. CI has no accounts
+- Real harness logins and prompts, and real numbers in the usage bar. CI has no accounts
+- Continuing a real conversation after a restart
+- That root in a project cannot change the shared tools. `packaging/it.sh security` tries it
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
-- Fedora and other systems that are not Debian or Ubuntu, including SELinux
+- `hm window` from a phone, or over a bad connection
+- A reboot of the machine. CI restarts Docker and the project only
+- `hm setup` on Debian 13 with a running Docker. CI tests only the install there
+- Fedora as the host, with SELinux. Fedora is only tested as a base image
 - arm64
-- The sidecar writing to the project with a UID other than the CI runner's
+- Larger Docker upgrades while projects run
 
-First manual test: log in to two accounts of one tool, send a prompt in each, run
-`hm down` and `hm up`, and check that both are still logged in. Then try Zed.
+First manual test: log in to two accounts of one tool, send a prompt in each from `hm window`, close
+the terminal, reconnect, reboot, and continue both. Then try Zed.
 
 ## Known bugs
 
-None open. After upgrading to a version that sets `GH_PATH`, projects that already
-had a GitHub login need `hm auth PROJECT github` once.
+None known. 0.3.0 has not been used yet.
 
 ## Known security limits
 
-Do not use this for code you do not trust.
+Do not use a normal project for code you do not trust. An isolated project avoids the first two
+limits below, but not the others.
 
-- **Shared harness logins.** Every project can read all of `hm-accounts`.
-- **Git on the host can run agent code.** Agents can edit `.git/hooks` and
-  `.git/config`. Use git inside `hm enter` for projects where agents work unattended.
-- **Tokens are plain text** in Docker volumes.
-- **The sidecar is privileged**, although its daemon is not root. A kernel or
-  container escape is easier from there.
-- **No outbound firewall.** An agent can send anything it can read to any server.
-- **The `docker` group equals root** on the host, and `hm setup` adds the user to it.
-- **`agy` and `gh` are not pinned**, so a build trusts whatever is current.
+- **Shared accounts.** Every normal project can read and change all of them, and so run code in every
+  other normal project, for example with a hook in Claude's settings.
+- **Git on the host can run agent code.** Agents can edit `.git/hooks` and `.git/config`. Use git
+  inside `hm enter` for projects where agents work unattended.
+- **Logins are plain text**, in the accounts folder, the saved Git logins and Docker volumes. Only
+  your user and root can read them.
+- **The kernel is shared.** Root in a project has more ways to reach a kernel bug than in a default
+  container: all capabilities in its own user namespace, and a wider seccomp profile.
+- **An escape from a normal project's `dev` user lands as you.** From root, or from an isolated
+  project, it lands as an unused user.
+- **No outbound firewall.** An agent can send anything it can read to any server, and reach services
+  on the VM and your local network.
+- **The `docker` group equals root** on the VM, and `hm setup` adds you to it.
+- **Tools are not pinned**, so `hm tools update` trusts whatever is current.
 
 ## Roadmap, in order
-
-Fix the known bugs first; they are small.
 
 ### 1. Protect `.git/hooks`
 
 Goal: git on the host does not run hooks written by an agent.
 
-- Mount `PROJECT_DIR/.git/hooks` read-only over the project mount in `hm-PROJECT`
-  **and** the sidecar. Otherwise an agent can write through a nested
-  `docker run -v`. Generate the Compose file in `start_project`, as for ports.
-- `hm init` clones after the container starts, so the folder does not exist yet.
-  Recreate the container after the clone.
-- Handle folders without `.git`, and worktrees and submodules, where `.git` is a file.
-- This is only partial: `.git/config` can set `core.hooksPath`, `core.fsmonitor` and
-  other commands. Mounting it read-only breaks branch tracking for worktrees and
-  `git config`. Consider a warning in `hm` when such keys appear, and document the rest.
-- Tools that install hooks, such as husky, will fail or need an opt-out setting.
-- Test: writing a hook fails from the container and from a nested one; commit, push
-  and `git worktree add` still work.
+- A read-only mount does not help, because root in a project can undo it.
+- `.git/config` can also set `core.hooksPath`, `core.fsmonitor` and other commands. Consider a
+  warning in `hm` when such keys or new hooks appear.
 
-### 2. Harness logins per project
-
-Goal: a project can keep its logins to itself.
-
-- Add a setting such as `HM_ACCOUNTS=shared|project`, default `shared`, so existing
-  logins keep working.
-- `compose.yaml` fixes the volume name to `hm-accounts`; make it a variable. Create the
-  chosen volume in `start_project`, where `hm-accounts` is created now.
-- Test: a login file in one project is absent from another.
-
-### 3. Worktrees in one command
+### 2. Worktrees in one command
 
 Goal: agents working at the same time do not overwrite each other.
 
-- For example, `hm run PROJECT claude@work --worktree NAME`. `hm run` passes extra
-  arguments to the harness now, so choose syntax that cannot clash.
-- Keep worktrees inside the project folder, such as `.worktrees/NAME`, so they are
-  mounted and Git's absolute paths work on both sides. Exclude them with
-  `.git/info/exclude`.
-- Start the harness there with `docker exec -w`. Include `hm acp`, a list and a safe
-  remove that refuses to drop uncommitted work.
+- Keep worktrees inside the project folder, such as `.worktrees/NAME`, so they are mounted and
+  Git's absolute paths work on both sides. Exclude them with `.git/info/exclude`.
+- Include `hm window`, `hm acp`, a list, and a remove that refuses to drop uncommitted work.
 
-### 4. Outbound allowlist
+### 3. Outbound allowlist
 
-Goal: an agent reaches only the servers the project needs.
+Goal: an agent reaches only the servers the project needs. Most useful for isolated projects.
 
-- Put the project container on an internal network with a filtering proxy as the only
-  way out. The container has no capabilities, so agents cannot change this from inside.
-- Cover the sidecar too, or a nested container bypasses it.
-- Needs a default list: model APIs and login pages, the project's Git server, package
-  registries. Make it a setting, off at first.
-- First check that each harness respects `HTTPS_PROXY`.
+- It has to be enforced outside the project, because root inside can change its own network.
+- Needs a default list: model APIs and login pages, the Git server, package registries. Off at
+  first. Check that each harness respects `HTTPS_PROXY`.
 
-### 5. Shared MCP servers and AGENTS.md
+### 4. Shared MCP servers and AGENTS.md
 
 Goal: configure MCP servers and personal instructions once for every tool and account.
 
-- Keep one source in `~/.config/harness-manager/`, mounted read-only. `harness` applies
-  it to the account folder before it starts the tool.
-- Each tool has its own format and file name; check current documentation. Merge with
-  existing settings, never overwrite them.
+- Each tool has its own format and file name. Merge with existing settings, never overwrite them.
 - MCP entries often hold secrets. Decide where those live first.
 
-### 6. Setup command after cloning
+### 5. Setup command after cloning
 
 Goal: `hm init` can run something like `npm ci` once the clone is done.
 
-- Add `--setup "COMMAND"` and a question. Run it in the container after `git clone` at
-  the end of `hm_init`. If it fails, keep the project and say how to retry.
-- Take the command from the user only. Do not run one found in the repository without
-  asking.
-
-### 7. `hm rm PROJECT`
-
-Goal: remove everything except the code. `hm down` leaves volumes and settings.
-
-- Remove the containers, the volumes `hm-PROJECT_git-auth`, `hm-PROJECT_docker-certs`
-  and `hm-PROJECT_docker-data`, and `PROJECT.env` and `PROJECT.ports.yaml`.
-- Never remove the project folder or the shared `hm-accounts`.
-- List what will go and ask first, with `--yes` to skip. Offer to remove the image only
-  if no other project uses it.
+- If it fails, keep the project and say how to try again.
+- Take the command from the user only. Do not run one found in the repository without asking.
 
 ### Deferred: automatic updates
 
-The maintainer considered this and put it off. If it is picked up later, use a signed
-apt repository with unattended-upgrades. Never restart containers automatically: that
-cuts off running agents. Until then, users run the installer again.
+The maintainer put this off. If it is picked up later, use a signed apt repository with
+unattended-upgrades. Never restart projects automatically: that cuts off running agents.

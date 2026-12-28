@@ -1,0 +1,11 @@
+{
+  "bin": "/opt/hm-tools/claude/current/bin/claude",
+  "env": {"DISABLE_AUTOUPDATER": "1"},
+  "cmd": ["/opt/hm-tools/claude/current/bin/claude"],
+  "acp": ["/opt/hm-tools/claude/current/node", "/opt/hm-tools/claude/current/bin/claude-agent-acp"],
+  "login_files": [".credentials.json"],
+  "account_env": "CLAUDE_CONFIG_DIR",
+  "new_session": ["--session-id", "{id}"],
+  "resume": ["--resume", "{id}"],
+  "status": ["--settings", "{\"statusLine\": {\"type\": \"command\", \"command\": \"/opt/hm/usage.py claude\"}, \"hooks\": {\"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"/opt/hm/usage.py claude session\"}]}]}}"]
+}
