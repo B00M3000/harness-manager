@@ -31,8 +31,10 @@ changing how containers, logins or Docker work.
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
-| `packaging/release.sh` | Bumps the version, commits, tags and pushes |
-| `.github/workflows/package.yml` | CI and release publishing |
+| `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |
+| `packaging/publish.sh` | Run by CI only: publishes the tested `.deb`, which makes the tag |
+| `packaging/release-test.sh` | Tests those two with throwaway repositories and a stand-in `gh` |
+| `.github/workflows/package.yml` | CI, and publishing when `VERSION` on `main` is new |
 
 On a user's machine: settings are in `~/.config/harness-manager/PROJECT.env`,
 containers are `hm-PROJECT` and `hm-PROJECT-docker`, harness logins are in the
@@ -85,6 +87,7 @@ Without Docker, from the repo root:
 for f in hm init.sh update.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
 shellcheck -s bash -S error hm init.sh update.sh harness install.sh packaging/*.sh
 packaging/docs-test.sh
+packaging/release-test.sh
 packaging/build-deb.sh
 ```
 
@@ -104,12 +107,22 @@ tested.
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `package` and `init`. A `v*` tag
-also runs `release`, which publishes the `.deb`. To release: list changes under
-`## Unreleased`, push, wait for both jobs to pass, then run
-`packaging/release.sh patch|minor|major`. Release only when the maintainer asks.
-Some agent sessions cannot push tags; then the
-maintainer pushes the tag, or publishes the release on the GitHub website.
+Pushes to `main` and pull requests run the CI jobs `build`, `package`, `init` and
+`upgrade`.
+
+**A new number in `VERSION` on `main` publishes a release**, whether you push it or
+merge it. If every job passes, the same run publishes the `.deb` it tested and makes
+the tag. Nobody is asked again. So change `VERSION` only when the maintainer asks for a
+release, and only with `packaging/release.sh`. While a new number on `main` is not
+released yet, the next push to `main` that passes publishes it.
+
+To release: list the changes under `## Unreleased`, commit, and run
+`packaging/release.sh patch|minor|major`. It pushes your commits and the number
+together. If a test fails there is no tag and no release: push a fix, the number stays.
+
+Never push a `v*` tag or make a release on the GitHub website. A tag starts nothing, and
+it blocks that number. Sessions that cannot push tags can release, because only `main`
+is pushed. If you cannot push `main` either, see `docs/development.md`.
 
 ## Read more
 

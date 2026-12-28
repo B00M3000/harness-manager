@@ -136,8 +136,10 @@ Versions follow [semantic versioning](https://semver.org).
 
 1. Change the tool versions in `Dockerfile` if needed. Antigravity and `gh` have
    no pinned version; each build takes the latest.
-2. List the changes under `## Unreleased` in `CHANGELOG.md`, commit and push.
-3. Run `packaging/release.sh patch`, `minor` or `major`.
+2. List the changes under `## Unreleased` in `CHANGELOG.md` and commit.
+3. Run `packaging/release.sh patch`, `minor` or `major`. It pushes your commits and the
+   new number to `main` together.
 
-GitHub Actions builds the image, tests it, and publishes the `.deb`. To build the
+GitHub Actions tests that commit. If every test passes, it publishes the `.deb` it
+tested and makes the tag. If one fails, there is no tag and no release. To build the
 package locally, run `packaging/build-deb.sh`.

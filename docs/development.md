@@ -8,6 +8,7 @@ No Docker needed:
 for f in hm init.sh update.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
 shellcheck -s bash -S error hm init.sh update.sh harness install.sh packaging/*.sh
 packaging/docs-test.sh
+packaging/release-test.sh   # needs only git
 packaging/build-deb.sh
 dpkg-deb -c dist/latest/harness-manager.deb
 ```
@@ -16,7 +17,7 @@ dpkg-deb -c dist/latest/harness-manager.deb
 shellcheck 0.9 reports known noise: SC1007 (`local x= y=`), SC2034 and SC2154
 (variables shared between `hm` and `init.sh`), SC2155, SC1091, SC2015, SC2016 and
 SC2086 (`$sudo` in `install.sh`). Look at any other code, or a new place for these.
-CI runs `docs-test.sh` but not the first two, so run them yourself.
+CI runs `docs-test.sh` and `release-test.sh` but not the first two, so run those yourself.
 
 With Docker, `./hm` runs from the checkout; it finds its files beside itself. On
 Ubuntu, the sidecar also needs the AppArmor profile from the `.deb`, or use
@@ -41,17 +42,18 @@ if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 ## CI
 
 `.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. The token is read-only except in
-`release`.
+`release`. `build` makes one `.deb`; the other jobs install that file, and `release`
+publishes it.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `package` | `main`, pull requests, `v*` tags | Tag matches `VERSION`; `.deb` builds and installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; docs match the code; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; the `.deb` builds |
+| `package` | same, after `build` | The `.deb` installs; `install.sh` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13, including a damaged download, a second run, `hm` without a new login, and `hm update`; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; nested Docker build, run and bind mount; no memory cap, and a 2g one |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `upgrade` | same | A running project from 0.1.0 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade |
-| `release` | `v*` tags, after `package` | Creates or fills in the GitHub release, then installs from it |
+| `release` | `main`, if `VERSION` is new and every job above passed | Publishes the release, then installs from it |
 
-`release` does not wait for `init` and `upgrade`, so that slow tests do not hold it up.
-Check that both passed on `main` before you tag.
+Forks never publish. `v*` tags start nothing.
 
 ## Release
 
@@ -65,27 +67,37 @@ options, saved settings, or stored logins that existing users would have to fix.
 | `major` | Breaking changes |
 
 1. List the changes under `## Unreleased` in `CHANGELOG.md`; they become the release
-   notes. Commit and push to `main`.
-2. Wait for `package`, `init` and `upgrade` to pass.
-3. On a clean `main` that matches GitHub, run `packaging/release.sh minor` (or
+   notes. Commit to `main`. You do not have to push first.
+2. On a clean `main` that is not behind GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
-   `CHANGELOG.md`, commits, tags, and pushes both together.
-4. Check that the `release` job passed and that the release has
-   `harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`.
+   `CHANGELOG.md`, commits, and pushes `main` with everything you had not pushed yet.
+3. CI tests that commit once. If every job passes, `release` publishes it by itself.
+   Follow it on the Actions page, or with `gh run list --commit COMMIT`.
 
-`release.sh current` releases the number already in `VERSION`, but still needs notes
-under `## Unreleased`. If a release commit is on `main` without its tag, tag that
-commit by hand instead.
+`release` runs `packaging/publish.sh`. It makes a draft, adds
+`harness-manager_VERSION_all.deb`, `harness-manager.deb` and `SHA256SUMS`, and
+publishes the draft last. GitHub makes the tag at that moment, at the tested commit. So
+a tag always means that the tests passed, and "latest", which `install.sh` and
+`hm update` read, always has its files.
 
-**If you cannot push tags:** the push is atomic, so neither the commit nor the tag
-arrives. Run `git push origin main`, then ask the maintainer to run this, with the real
-version and commit:
+**If a test job fails**, there is no tag and no release. If `release` fails, there may be.
 
-```bash
-git fetch origin
-git tag -a v1.2.3 -m v1.2.3 COMMIT
-git push origin v1.2.3
-```
+| What failed | Do this |
+|---|---|
+| A test, because of the change | Push a fix to `main`. The number is still new, so that push is published if it passes. To add notes for the fix, put them under `## Unreleased` and run `packaging/release.sh current`, which moves them under the same number |
+| A test, because of an outage | Run the failed jobs again on the Actions page, or `gh run rerun RUN --failed` |
+| `release` | The same. It replaces a draft that was left behind, or sees that the release is out and only installs from it |
+
+While a number is waiting, every push to `main` that passes can publish it. If two
+commits have the same new number, the first to pass is released and the other is only
+tested. If the other is the later commit, its changes go out with the next number.
+`release` jobs run one at a time, and GitHub keeps only the newest one waiting: an older
+one shows as cancelled.
+
+**If you cannot push tags:** you do not need to. **If you cannot push `main`:** ask the
+maintainer to run `release.sh`, or open a pull request that changes `VERSION` and gives
+`CHANGELOG.md` a heading like `## 1.2.3 - 2030-01-31` below `## Unreleased`. Merging it
+publishes the release if the tests pass, so say that in the pull request.
 
 ## Updating tools
 
@@ -119,9 +131,14 @@ new tools with `hm update`, then running `hm build` and `hm up PROJECT`.
 - **`postinst` cannot install Docker**: apt is locked while it runs.
 - **`x | head -1` under `pipefail`** can fail with exit code 141, because `head` closes
   the pipe early. This caused a false CI failure. Use `sed -n 1p`.
-- **Releases made on the GitHub website** work: the workflow adds the files to a
-  release that already exists. Before v0.2.0 it did not, so v0.1.0 has no files and
-  should be ignored; `upgrade-test.sh` builds it from its tag. Bump `VERSION` and `CHANGELOG.md` on `main` first.
+- **Do not make a release on the GitHub website, or push a `v*` tag.** Nothing adds the
+  files, so "latest" would point to a release that `install.sh` and `hm update` cannot
+  download. A tag without a release makes `release` stop, unless it is at the commit
+  that was tested. To repair either, delete the release and the tag, then run all jobs
+  of the CI run again. v0.1.0 was made this way and has no files; ignore it. `upgrade-test.sh`
+  builds it from its tag.
+- **Release tags are made by GitHub**, so they are not in your clone until you run
+  `git fetch --tags`. `release.sh` does that itself.
 - **A `.env` edited by hand** skips the checks in `hm init`. Write ports in full, such
   as `127.0.0.1:3000:3000`. A bare `3000` gets a random host port on every interface.
 - **A project name ending in `-docker`** can clash with another project's sidecar:

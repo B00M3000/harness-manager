@@ -1,15 +1,40 @@
 name: package
+# A push to main with a new number in VERSION is a release: if every job passes, the
+# last one publishes it and makes the tag. Tags themselves start nothing.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
+  # Quick checks, and the one .deb that every other job tests and that gets published.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/docs-test.sh
+      - run: packaging/release-test.sh
+      - name: Check that VERSION has release notes, and whether it is new
+        id: version
+        run: packaging/publish.sh --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: packaging/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist
+          if-no-files-found: error
+          overwrite: true   # when the whole run is started again
+
   package:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -18,11 +43,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - name: Check that the tag matches VERSION
-        if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
-      - run: packaging/docs-test.sh
-      - run: packaging/build-deb.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
       - run: sudo apt-get install -y ./dist/*.deb
       - name: Test install.sh on clean systems
         if: matrix.os == 'ubuntu-24.04'   # these run in containers, so once is enough
@@ -31,19 +55,17 @@ jobs:
             docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
           done
       - run: packaging/smoke-test.sh
-      - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-24.04'
-        with:
-          name: deb
-          path: dist
 
-  # Slower checks run alongside, so they do not hold up a release.
   init:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - run: packaging/build-deb.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
       - run: sudo apt-get install -y ./dist/*.deb
       - run: packaging/init-test.sh
         env:
@@ -52,38 +74,38 @@ jobs:
 
   # A running project made by the first release keeps everything.
   upgrade:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }   # the test builds the old version from its tag
-      - run: packaging/build-deb.sh
-      - run: packaging/upgrade-test.sh 0.1.0
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: package
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
       - uses: actions/download-artifact@v4
         with:
           name: deb
+          path: dist
+      - run: packaging/upgrade-test.sh 0.1.0
+
+  # Only for a new number on main, and only if every job above passed.
+  release:
+    needs: [build, package, init, upgrade]
+    if: github.event_name == 'push' && needs.build.outputs.new == 'true' && !github.event.repository.fork
+    concurrency: release   # one at a time; the next one sees what this one published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
         with:
-          path: repo
-      - name: Publish with the changelog entry as notes
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$1=="##"{on=($2==v)} on && $1!="##"' repo/CHANGELOG.md > notes.md
-          # The release may already exist, if it was made on the website.
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" *.deb latest/* --repo "$GITHUB_REPOSITORY" --clobber
+          name: deb
+          path: dist
+      - run: packaging/publish.sh dist
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Install from the published release
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | bash
-          test "v$(hm version)" = "$GITHUB_REF_NAME"
+          tag="v$(cat VERSION)"
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/install.sh" | bash
+          test "v$(hm version)" = "$tag"

@@ -34,8 +34,14 @@ Added in 0.2.2:
   and mismatched downloads, no terminal, and a new version that refuses
 - A running 0.1.0 project upgraded to the current build
 
+Changed after 0.2.2: a release is published by the CI run that tested it, and gets its
+tag last. `packaging/release-test.sh` covers `release.sh` and `publish.sh` with a
+stand-in for `gh`: failures half way, a second run, and two commits with one number.
+
 ## Not verified
 
+- The first release published this way on GitHub itself. Remove this line once a
+  `release` job has passed for a new number
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor

@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Tests release.sh and publish.sh with throwaway repositories and a stand-in for gh.
+# Needs only git. Nothing reaches GitHub.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src="$PWD" t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+fail() { echo "FAILED: $1" >&2; [ ! -s "$t/out" ] || sed 's/^/  /' "$t/out" >&2; exit 1; }
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com GITHUB_REPOSITORY=example/repo HM_PUBLISH_WAIT=0 YES=1
+export PATH="$t/bin:$PATH" GH_STATE="$t/github" ORIGIN="$t/origin.git"
+unset GITHUB_OUTPUT GH_FAIL GH_READ_ONLY
+
+# The stand-in keeps GitHub's rules: a draft has no tag and only writers see it,
+# publishing makes the tag at the draft's commit unless the tag exists, and "latest" is never a draft.
+mkdir "$t/bin"; cat > "$t/bin/gh" <<'S'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1" = release ] || { echo "unexpected: gh $*" >&2; exit 2; }
+cmd="$2"; shift 2; tag='' files=() draft='' target='' notes='' field=''
+echo "$cmd" >> "$GH_STATE/calls"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|--title|--jq) shift ;;
+    --json) field="$2"; shift ;;
+    --target) target="$2"; shift ;;
+    --notes-file) notes="$2"; shift ;;
+    --draft) draft=true ;;
+    --draft=false) draft=false ;;
+    --latest|--yes) ;;
+    -*) echo "unexpected: gh release $cmd $1" >&2; exit 2 ;;
+    *) if [ -z "$tag" ]; then tag="$1"; else files+=("$1"); fi ;;
+  esac
+  shift
+done
+[ "${GH_FAIL:-}" != "$cmd" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+[ "$cmd" != view ] || [ -n "$tag" ] || tag="$(cat "$GH_STATE/latest" 2>/dev/null || echo none)"
+r="$GH_STATE/$tag"
+if [ "$cmd" = create ]; then
+  [ ! -e "$r" ] || { echo "a release or draft for $tag exists" >&2; exit 1; }
+  [ "$draft" = true ] || { echo "not made as a draft" >&2; exit 1; }
+  mkdir -p "$r/files"; echo true > "$r/draft"; echo "$target" > "$r/target"; cp "$notes" "$r/notes"
+  for f in "${files[@]}"; do cp "$f" "$r/files/"; [ "${GH_FAIL:-}" != upload ] || { echo "upload failed" >&2; exit 1; }; done
+  exit
+fi
+[ -e "$r/draft" ] && { [ -z "${GH_READ_ONLY:-}" ] || [ "$(cat "$r/draft")" = false ]; } || { echo "release not found" >&2; exit 1; }
+case "$cmd $field" in
+  "view isDraft") cat "$r/draft" ;;
+  "view tagName") echo "$tag" ;;
+  "view assets") (cd "$r/files" && stat -c '%n %s' *) ;;
+  "delete ") rm -r "$r" ;;
+  "edit ")
+    [ "$draft" = false ] || { echo "nothing to do" >&2; exit 2; }
+    echo false > "$r/draft"; echo "$tag" > "$GH_STATE/latest"
+    git -C "$ORIGIN" rev-parse -q --verify "refs/tags/$tag" >/dev/null || git -C "$ORIGIN" tag "$tag" "$target"
+    [ "${GH_FAIL:-}" != answer ] || { echo "connection lost" >&2; exit 1; } ;;
+  *) echo "unexpected: gh release $cmd $field" >&2; exit 2 ;;
+esac
+S
+chmod +x "$t/bin/gh"
+
+fresh() {   # a repository on GitHub with 0.1.0 released, and a clone of it, which is the current folder
+  cd "$t"; rm -rf origin.git work github; mkdir -p github/v0.1.0/files
+  echo false > github/v0.1.0/draft; echo v0.1.0 > github/latest
+  git init -q --bare -b main origin.git; git clone -q origin.git work 2>/dev/null; cd work; git checkout -q -B main
+  mkdir packaging; cp "$src"/packaging/{release,publish}.sh packaging/; echo dist > .gitignore; echo 0.1.0 > VERSION
+  printf '# Changelog\n\nIntro.\n\n## Unreleased\n\n## 0.1.0 - 2020-01-01\n\n- first\n' > CHANGELOG.md
+  git add .; git commit -qm start; git tag -a v0.1.0 -m v0.1.0; git push -q origin main v0.1.0
+}
+note() { sed -i "s/^## Unreleased\$/## Unreleased\n\n- $1/" CHANGELOG.md; git commit -qam "$1"; }
+build() {   # what build-deb.sh leaves, different for every commit
+  local v; v="$(cat VERSION)"; rm -rf dist; mkdir -p dist/latest
+  echo "$v from $(git rev-parse HEAD)" > "dist/harness-manager_${v}_all.deb"; cp "dist/harness-manager_${v}_all.deb" dist/latest/harness-manager.deb
+  (cd dist/latest && sha256sum harness-manager.deb > SHA256SUMS)
+}
+works() { local text="$1"; shift; "$@" > "$t/out" 2>&1 </dev/null || fail "'$*' failed"; grep -qF -- "$text" "$t/out" || fail "'$*' did not say: $text"; }
+refuses() { local text="$1"; shift; if "$@" > "$t/out" 2>&1 </dev/null; then fail "'$*' should have failed"; fi; grep -qF -- "$text" "$t/out" || fail "'$*' did not say: $text"; }
+is() { : > "$t/out"; [ "$2" = "$3" ] || fail "$1: '$2' instead of '$3'"; }
+on_github() { git -C "$ORIGIN" rev-parse -q --verify "$1^{commit}" || echo none; }
+new() { : > "$t/gho"; GITHUB_OUTPUT="$t/gho" GH_READ_ONLY=1 packaging/publish.sh --check > "$t/out" 2>&1 || fail "publish.sh --check"; cat "$t/gho"; }
+nothing_published() { is "tag $1" "$(on_github "$1")" none; is latest "$(cat "$GH_STATE/latest")" v0.1.0; }
+published() {   # TAG COMMIT: from this commit, with exactly its own files
+  is "$1 draft" "$(cat "$GH_STATE/$1/draft")" false; is "$1 commit" "$(on_github "$1")" "$2"; is latest "$(cat "$GH_STATE/latest")" "$1"
+  is "$1 files" "$(LC_ALL=C ls "$GH_STATE/$1/files" | tr '\n' ' ')" "SHA256SUMS harness-manager.deb harness-manager_${1#v}_all.deb "
+  (cd "$GH_STATE/$1/files" && sha256sum --check --quiet SHA256SUMS && grep -q "$2" harness-manager.deb && cmp harness-manager.deb harness-manager_*) || fail "$1 has mixed files"
+}
+
+# release.sh: the change and the number go out in one push, without a tag.
+fresh; note "a change"; start="$(on_github main)"
+works "not released yet" packaging/release.sh patch
+grep -q 'a change$' "$t/out" || fail "the commits that go out were not listed"
+is VERSION "$(cat VERSION)" 0.1.1; is "main on GitHub" "$(on_github main)" "$(git rev-parse HEAD)"
+is commits "$(git rev-list --count "$start..HEAD")" 2; is tags "$(git tag; git -C "$ORIGIN" tag)" "$(printf 'v0.1.0\nv0.1.0')"
+is changelog "$(sed -n '5,9p' CHANGELOG.md)" "$(printf '## Unreleased\n\n## 0.1.1 - %s\n\n- a change' "$(date +%F)")"
+refuses "on GitHub already, but not released" packaging/release.sh current
+# A test failed: the fix goes under the same number and heading.
+note "a fix"; works "v0.1.1 is not released yet" packaging/release.sh current
+is headings "$(grep '^## ' CHANGELOG.md | cut -d' ' -f2 | tr '\n' ' ')" "Unreleased 0.1.1 0.1.0 "
+is notes "$(grep '^- ' CHANGELOG.md | tr '\n' ' ')" "- a fix - a change - first "
+note "a feature"; works "Careful: v0.1.1 is not released" packaging/release.sh minor; is VERSION "$(cat VERSION)" 0.2.0
+fresh; refuses "Describe the changes" packaging/release.sh patch
+refuses "already released" packaging/release.sh current
+note "a change"; echo x > stray; refuses "Commit or stash" packaging/release.sh patch; rm stray
+git checkout -q -b other; refuses "Switch to main" packaging/release.sh patch; git checkout -q main
+before="$(git rev-parse HEAD)"; YES='' refuses "" packaging/release.sh patch; is "commit without a yes" "$(git rev-parse HEAD)" "$before"
+printf '#!/bin/sh\nexit 1\n' > "$ORIGIN/hooks/pre-receive"; chmod +x "$ORIGIN/hooks/pre-receive"
+refuses "git reset --keep $before" packaging/release.sh patch; git reset -q --keep "$before"; rm "$ORIGIN/hooks/pre-receive"
+git clone -q "$ORIGIN" "$t/else"; (cd "$t/else"; note "someone else's"; git push -q origin main); rm -rf "$t/else"
+refuses "Pull first" packaging/release.sh patch   # diverged
+git reset -q --hard origin/main~1; refuses "Pull first" packaging/release.sh patch   # behind
+is VERSION "$(cat VERSION)" 0.1.0
+
+# publish.sh --check
+fresh; is "new for a released number" "$(new)" new=false
+echo 0.1.1 > VERSION; refuses "nothing under '## 0.1.1'" packaging/publish.sh --check
+git checkout -q VERSION; note "a change"; packaging/release.sh patch >/dev/null 2>&1
+is "new for a new number" "$(new)" new=true
+GH_FAIL=view refuses "Could not ask GitHub" packaging/publish.sh --check
+echo v0.2.0 > "$GH_STATE/latest"; mkdir "$GH_STATE/v0.2.0"; echo false > "$GH_STATE/v0.2.0/draft"; is "new for an old number" "$(new)" new=false
+build; refuses "v0.2.0 came out while" packaging/publish.sh dist; is "tag" "$(on_github v0.1.1)" none
+
+# publish.sh DIR, and again after each kind of failure
+start_release() { fresh; note "a change"; packaging/release.sh patch >/dev/null 2>&1; build; commit="$(git rev-parse HEAD)"; }
+start_release; works "is published" packaging/publish.sh dist; published v0.1.1 "$commit"
+is "release notes" "$(grep . "$GH_STATE/v0.1.1/notes")" "- a change"
+is "last step" "$(grep -v view "$GH_STATE/calls" | tr '\n' ' ')" "create edit "
+grep -q '^## 0.1.1 ' <<<"$(git -C "$ORIGIN" show v0.1.1:CHANGELOG.md)" || fail "no changelog entry at the tag"
+is "new once released" "$(new)" new=false
+works "already released" packaging/publish.sh dist   # run again after it was published
+# A second commit with the same number does not touch what the first one published.
+first="$commit"; note "too late"; git push -q origin main; build
+works "already released, from commit $first" packaging/publish.sh dist; published v0.1.1 "$first"
+
+for broken in create upload edit; do
+  start_release; GH_FAIL="$broken" refuses "" packaging/publish.sh dist; nothing_published v0.1.1
+  is "new after a failed $broken" "$(new)" new=true
+  works "is published" packaging/publish.sh dist; published v0.1.1 "$commit"
+done
+start_release; GH_FAIL=answer refuses "connection lost" packaging/publish.sh dist   # published, but the job did not hear it
+works "already released" packaging/publish.sh dist; published v0.1.1 "$commit"
+# A draft left by one commit, finished by the next one: no files of the first remain.
+start_release; GH_FAIL=upload refuses "" packaging/publish.sh dist; echo old > "$GH_STATE/v0.1.1/files/left-over"
+note "a fix"; packaging/release.sh current >/dev/null 2>&1; build
+works "Removing the unfinished draft" packaging/publish.sh dist; published v0.1.1 "$(git rev-parse HEAD)"
+
+# Nothing is published if the tag marks something else, or if the files are wrong.
+start_release; git push -q origin "$commit~1:refs/tags/v0.1.1"
+refuses "already exists" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.0
+start_release; echo x >> dist/latest/harness-manager.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; echo x | tee -a dist/harness-manager_0.1.1_all.deb >> dist/latest/harness-manager.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; echo x >> dist/harness-manager_0.1.1_all.deb; refuses "do not belong together" packaging/publish.sh dist; nothing_published v0.1.1
+start_release; mv dist/harness-manager_0.1.1_all.deb dist/harness-manager_0.1.0_all.deb; refuses "is missing" packaging/publish.sh dist; nothing_published v0.1.1
+(unset GITHUB_REPOSITORY; refuses "Only CI publishes" packaging/publish.sh dist)
+echo "release test passed"
