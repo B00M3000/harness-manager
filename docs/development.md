@@ -220,8 +220,7 @@ and keep the added calls few.
   of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it.
 - **Release tags are made by GitHub**, so they are not in your clone until you run
   `git fetch --tags`. `release.sh` does that itself.
-- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else in the code. All tests read it there.
-  Raise the number in `docs/migrating.md` and under `### Upgrade notes` too. When 0.2.5 is out, `next` in
+- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. When 0.2.5 is out, `next` in
   `side-by-side.sh` can name the one after it; until then it does the same as `newest`.
 - **Testing `gh` on your own machine:** `gh` finds your real login through
   `XDG_CONFIG_HOME` and the desktop keyring even if you change `HOME`, and its credential

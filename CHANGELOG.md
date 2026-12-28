@@ -18,8 +18,8 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
 - A move brings settings, API keys, Git logins, and conversations along, also those of `acpx` workers. It does not bring
   databases or sign-ins. Export databases first, and sign in once more. Going back
   with a project: `hm update --undo PROJECT`.
-- Going back altogether: `hm setup --undo`, then install 0.2.4 again. That is refused while the new setup is on.
-- Your old projects get the commands of 0.2.4, also if you come from an older 0.2.
+- Going back altogether: `hm setup --undo`, then install 0.2 again. That is refused while the new setup is on.
+- Your old projects get the commands of the newest 0.2, also if you come from an older one.
 - Needs Ubuntu 24.04 or 26.04. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
   firewalld does not work with it yet, so a normal Fedora does not either. Fedora follows before the normal 0.3.0.
 

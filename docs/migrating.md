@@ -54,7 +54,8 @@ It must say `0.3.0`. **Run `hm setup` only then:** the `hm setup` and `hm init` 
 `hm update` does not find later trial versions either. For the next one, run the same command with its number, in both places.
 The [releases page](https://github.com/B00M3000/harness-manager/releases) lists them as pre-releases.
 
-The package also has the scripts of the newest 0.2, now 0.2.4, and they do the work for your old projects. If yours were
+The package also has the scripts of the newest 0.2, and they do the work for your old projects.
+`/usr/share/harness-manager/v02/hm version` says which one that is. If yours were
 made with an older one, `hm up` may say that the image is older. You can ignore that: `hm build` and `hm up` bring them up to
 date, and that makes their containers again. If you have a newer 0.2 than the package knows, it is not installed.
 
@@ -257,7 +258,7 @@ To have hm 0.2 again as well:
 
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.4 bash
 
-Any other 0.2 works too, such as the one you had. This is refused while the new setup is on, because 0.2 does not have files
+Any other 0.2 works too. Best is the one you had, or a newer one. This is refused while the new setup is on, because 0.2 does not have files
 that your new projects start with.
 
 ### Remove everything of the trial
