@@ -110,10 +110,32 @@ identity and all Git logins.
   needs.
 - GitHub uses `gh` as Git's credential helper. Gitea and Forgejo use Git's `store`
   helper for that server, so pushes work even if `gt` or `fj` cannot log in.
+- A login made with `fj`, `gt` or `gh` directly works for `git` too. `git-login` is a
+  credential helper in the image's system Git config. It stays silent for a server that
+  `hm auth` logged in to, reads `fj`'s key file (`fj` has no helper), and passes the
+  question on to `gt` or `gh`, but only for servers they are logged in to. It answers for
+  exactly one host and port.
+  - `fj` does not store whether a login is for http or https. The `fj` wrapper notes it when
+    the login was made for `http://`. All others are used only over https, and nothing
+    falls back from https to http, so the token cannot leak that way. An `http://` login made
+    before 0.2.3 has no note, so it needs `hm auth` once.
+  - `gt auth login` gets `--credential-store file`, because there is no desktop keyring.
+- SSH addresses are sent over HTTPS with Git's `url.*.insteadOf`, only for servers the
+  project is logged in to. The SSH port comes from the server's API (`ssh_url` of a
+  repository the token can see). A server may only name its own host or one below it
+  (`ssh.git.example.com` for `git.example.com`), so it cannot claim the addresses of GitHub or
+  of a stranger under the same `co.uk`. A neighbour such as `ssh.example.com` is therefore not
+  rewritten; it needs a `git config` line by hand. If two servers share a host name, the newest
+  `hm auth` gets `git@HOST:`.
+  - The `gh`, `gt` and `fj` wrappers do this after a login, and `hm up` does it for logins
+    made earlier. Each server is done once, so what a user removes stays removed until the
+    next `hm auth` for that server.
+  - `~/.config/git/hm-servers` in the project keeps these notes.
 - Tokens come from `HM_GIT_TOKEN` or a hidden prompt and travel on stdin.
   **Rejected:** token options, which end up in shell history and process lists.
 - `hm init` turns SSH repository addresses into HTTPS, because the container has no
-  SSH keys. A port in the SSH address is dropped.
+  SSH keys. A port in the SSH address is dropped; the website's port comes from
+  `--git-url`.
 - Cloning happens inside the container, so it uses the project's login.
 
 ## Private Docker daemon

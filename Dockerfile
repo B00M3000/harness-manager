@@ -41,7 +41,7 @@ RUN mkdir /tmp/fj \
     else echo "WARNING: Codeberg is unreachable, so this image has no fj. Rebuild later to add it." >&2; fi \
  && for t in gh gt fj; do \
       [ -x /opt/hm/libexec/$t ] || continue; \
-      printf '#!/bin/sh\n# Same login whichever harness account is running.\nHOME=/home/dev XDG_DATA_HOME=/home/dev/.config/data exec /opt/hm/libexec/%s "$@"\n' "$t" > /opt/hm/bin/$t; \
+      printf '#!/bin/sh\nexec /opt/hm/libexec/git-login run %s "$@"\n' "$t" > /opt/hm/bin/$t; \
     done
 
 # Antigravity CLI. Google ships an install script, not a package, so this takes
@@ -55,6 +55,7 @@ RUN echo "agy refresh: ${AGY_REFRESH}" \
 
 COPY --from=docker:29-cli /usr/local/bin/docker /opt/hm/bin/docker
 COPY --chmod=755 harness /opt/hm/bin/harness
+COPY --chmod=755 git-login /opt/hm/libexec/git-login
 RUN chmod 755 /opt/hm/bin/* /opt/hm/libexec/*
 
 
@@ -73,6 +74,8 @@ RUN apt-get update \
 
 COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 COPY --from=tools /opt/hm /opt/hm
+# A login made with fj, gt or gh themselves also works for plain git.
+RUN git config --system --add credential.helper /opt/hm/libexec/git-login
 
 # "dev" gets the VM user's IDs, so files in the mounted project keep their owner.
 RUN old="$(getent passwd "${UID}" | cut -d: -f1)"; [ -z "$old" ] || userdel "$old"; \

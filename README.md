@@ -59,11 +59,16 @@ HM_GIT_TOKEN=... hm init ~/ws/app --yes \
 - **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, or any
   Debian or Ubuntu based image. The harnesses bring their own Node, so they do
   not replace the one in your image. Projects with the same choices share an image.
-- **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. A build skips `fj`
-  if Codeberg is down. Logins
-  are stored per project, and `git push` works from every harness. `fj` needs
-  Debian 13, Ubuntu 24.04 or newer in your own base image. Add or change
-  one later with `hm auth PROJECT github`, or `hm auth PROJECT forgejo URL`.
+- **Git logins:** log in during `hm init`, later with `hm auth PROJECT github` or
+  `hm auth PROJECT forgejo URL`, or inside the project with `gh auth login`,
+  `gt auth login` or `fj --host URL auth add-token`. After any of these, `git` can clone,
+  fetch and push from every harness. SSH addresses work too: Git sends them over HTTPS,
+  because the container has no SSH keys. Logins are stored per project. If a project has its
+  own SSH key, undo that inside it with
+  `git config --global --remove-section url.https://github.com/`. It stays undone until
+  the next `hm auth` for that server.
+- **Git tools:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. A build skips `fj`
+  if Codeberg is down. `fj` needs Debian 13, Ubuntu 24.04 or newer in your own base image.
 - **Tokens:** agents can use whatever login you give the project, so prefer a
   token limited to that repository.
 - **Settings** are in `~/.config/harness-manager/PROJECT.env`, outside the project

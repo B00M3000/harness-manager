@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed for 0.2.2. Check the releases page and the
+Written on 2026-12-28, last changed for 0.2.3. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -34,7 +34,14 @@ Added in 0.2.2:
   and mismatched downloads, no terminal, and a new version that refuses
 - A running 0.1.0 project upgraded to the current build
 
-Changed after 0.2.2: a release is published by the CI run that tested it, and gets its
+Added in 0.2.3:
+
+- Clone, fetch and push on Gitea and Forgejo over `https://`, `git@HOST:`, `ssh://git@HOST/` and
+  `ssh://git@HOST:2222/` addresses, logged in with `hm` and with only `gt` or `fj`
+- With a stand-in server: an `fj` login for https is never sent over http, a server cannot
+  claim another's SSH addresses, and removed address settings stay removed
+
+Changed after 0.2.3: a release is published by the CI run that tested it, and gets its
 tag last. `packaging/release-test.sh` covers `release.sh` and `publish.sh` with a
 stand-in for `gh`: failures half way, a second run, left-over drafts, two commits with one
 number, and taking a number back.
@@ -45,6 +52,8 @@ number, and taking a number back.
   `release` job has passed for a new number
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
+- Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
+  can reach port 26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor
 - Fedora and other systems that are not Debian or Ubuntu, including SELinux
 - arm64
@@ -57,6 +66,12 @@ First manual test: log in to two accounts of one tool, send a prompt in each, ru
 
 None open. After upgrading to a version that sets `GH_PATH`, projects that already
 had a GitHub login need `hm auth PROJECT github` once.
+
+Limits of Git logins made with `fj` itself; `hm auth` has neither: `git` cannot use them for
+a server under a path, such as `https://example.com/git`, or for an `http://` server if the
+login was made before 0.2.3. With any login, an SSH address with a port works only if the
+login could see a repository when it was made, and only if its host is the website's host or
+below it.
 
 ## Known security limits
 

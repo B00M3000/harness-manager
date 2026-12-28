@@ -17,5 +17,5 @@ for f in *.md docs/*.md; do
   done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^(https?:|#)' || true)
 done
 # Every script is in the file map of AGENTS.md.
-for f in hm harness ./*.sh packaging/*.sh; do f="${f#./}"; grep -qF "\`$f\`" AGENTS.md || fail "$f is not in the file map of AGENTS.md"; done
+for f in hm harness git-login ./*.sh packaging/*.sh; do f="${f#./}"; grep -qF "\`$f\`" AGENTS.md || fail "$f is not in the file map of AGENTS.md"; done
 [ "$bad" = 0 ] && echo "docs test passed"

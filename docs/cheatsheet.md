@@ -37,7 +37,12 @@ that are running in it.
 | Forgejo | `hm auth app forgejo https://git.example.com` |
 
 GitHub signs you in through your browser; the others ask for a token. Never put a token
-on the command line. Scripts pass it in `HM_GIT_TOKEN`.
+on the command line. Scripts pass it in `HM_GIT_TOKEN`. Run the same command again to
+replace a login.
+
+Logging in inside the project with `gh auth login`, `gt auth login` or
+`fj --host URL auth add-token` works as well. After any of these, `git` can clone, fetch and
+push, with `https://` and with SSH addresses.
 
 ## Services and ports
 

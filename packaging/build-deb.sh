@@ -9,7 +9,7 @@ chmod 755 "$root"
 share="$root/usr/share/harness-manager"
 
 install -d "$root/DEBIAN" "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
-install -m 755 hm harness "$share/"
+install -m 755 hm harness git-login "$share/"
 install -m 644 VERSION init.sh update.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
 install -m 644 README.md "$root/usr/share/doc/harness-manager/"
 install -D -m 644 packaging/apparmor-profile "$root/etc/apparmor.d/harness-manager"

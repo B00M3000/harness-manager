@@ -17,6 +17,7 @@ changing how containers, logins or Docker work.
 | `init.sh` | `hm init`; sourced by `hm`, so it uses `hm`'s functions and variables |
 | `update.sh` | `hm update`; sourced by `hm`. The new version finishes the upgrade |
 | `harness` | Runs inside the container: picks the account, starts the tool |
+| `git-login` | Runs inside the container: Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth`. `hm` also sends it into older containers |
 | `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
 | `compose.yaml` | The project container |
 | `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
@@ -28,6 +29,7 @@ changing how containers, logins or Docker work.
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` |
 | `packaging/smoke-test.sh` | Builds the image; tests versions, accounts, ACP, nested Docker |
 | `packaging/init-test.sh` | Tests `hm init`, `hm enter`, Git logins and base images |
+| `packaging/git-login-test.sh` | Tests `git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
@@ -84,10 +86,11 @@ Keep the code plain Bash with short comments that say why.
 Without Docker, from the repo root:
 
 ```bash
-for f in hm init.sh update.sh harness install.sh packaging/*.sh; do bash -n "$f"; done
-shellcheck -s bash -S error hm init.sh update.sh harness install.sh packaging/*.sh
+for f in hm init.sh update.sh harness git-login install.sh packaging/*.sh; do bash -n "$f"; done
+shellcheck -s bash -S error hm init.sh update.sh harness git-login install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/release-test.sh
+packaging/git-login-test.sh   # needs jq and python3
 packaging/build-deb.sh
 ```
 
