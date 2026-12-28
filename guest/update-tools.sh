@@ -39,7 +39,9 @@ acp_works() {   # DIR. The adapter has no version option, so start it and say he
   done
   kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exec 7>&-
   [ $ok = 0 ] || tail -n 5 "$d/err" >&2
-  rm -rf "$d"; return $ok
+  # What it started can still write there for a moment, and then rm fails.
+  for _ in 1 2 3 4 5; do rm -rf "$d" 2>/dev/null && break; sleep 1; done
+  return $ok
 }
 
 npm_version() {   # PACKAGE VERSION-OR-TAG
