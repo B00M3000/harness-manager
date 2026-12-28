@@ -18,6 +18,7 @@ changing how containers, logins or Docker work.
 | `update.sh` | `hm update`; sourced by `hm`. The new version finishes the upgrade |
 | `complete.sh` | What Tab suggests; sourced by `hm` |
 | `harness` | Runs inside the container: picks the account, starts the tool |
+| `qwen-models` | Runs inside the container: `harness` starts it before Qwen Code, to add new models of the account's servers (Python) |
 | `git-login` | Runs inside the container: Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth`. `hm` also sends it into older containers |
 | `acpx` | Runs inside the container: the `acpx` command, which starts the real acpx with hm's tools and accounts as agents |
 | `claude-worker` | Runs inside the container: starts Claude Code for a Claude worker, in the mode that asks before changes |
@@ -42,6 +43,7 @@ changing how containers, logins or Docker work.
 | `packaging/install-test.sh` | Tests `install.sh` inside a clean container |
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
+| `packaging/qwen-models-test.py` | Tests `qwen-models` with stand-in servers; `smoke-test.sh` runs it with the real Qwen Code too |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release; checks nothing is lost |
 | `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |
 | `packaging/publish.sh` | Run by CI only: publishes the tested `.deb`, which makes the tag |
@@ -108,6 +110,7 @@ for f in hm init.sh update.sh harness git-login claude-worker install.sh packagi
 shellcheck -s bash -S error hm init.sh update.sh harness git-login claude-worker install.sh packaging/*.sh
 packaging/docs-test.sh
 packaging/release-test.sh
+packaging/qwen-models-test.py
 packaging/git-login-test.sh   # needs jq and python3
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3
 packaging/build-deb.sh

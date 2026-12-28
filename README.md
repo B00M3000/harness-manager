@@ -101,6 +101,11 @@ project folder is.
 The name after `@` is up to you. Each account keeps its own login, settings and
 history, and asks you to log in the first time.
 
+Qwen Code asks your own server for its models only when you log in. So `hm` asks again each
+time Qwen starts, in the background, and adds new ones to that account. Open `/model`
+after a few seconds. Models you set up yourself are never changed. See
+[how it works](docs/design.md#new-models-for-qwen-code).
+
 Give agents that work at the same time separate git worktrees, or they will
 overwrite each other's edits.
 

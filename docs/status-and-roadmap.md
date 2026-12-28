@@ -59,6 +59,10 @@ Added in 0.2.5, with the real tools and a made-up model instead of logins:
 - Without Docker: names of accounts, your own acpx settings, a repository's `.acpxrc.json`, the
   commands on the cheat sheet, a worker that tries to start a worker, a call from a sandbox
 
+New models for Qwen Code, with the real Qwen and a stand-in server instead of a login: a running Qwen
+shows a new model in `/model`, and a new ACP session has it. With `qwen-models` alone: several servers and
+keys, refused keys, redirects, bad and slow answers, changes to the file at the same time.
+
 ## Not verified
 
 - `acpx` with real logins and real models: whether they use the skill by themselves, and
@@ -67,6 +71,7 @@ Added in 0.2.5, with the real tools and a made-up model instead of logins:
   and worked once Antigravity ran the command outside it
 - A worker's job of more than 10 minutes. The 150 to 400 MB for a worker were measured once, outside a container
 - Real harness logins and prompts. CI has no accounts
+- New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
   can reach port 26218 inside the container, so use `fj --host URL auth add-token`

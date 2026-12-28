@@ -23,6 +23,7 @@ jobs:
       - run: packaging/docs-test.sh
       - run: packaging/release-test.sh
       - run: packaging/git-login-test.sh
+      - run: packaging/qwen-models-test.py
       - name: Check that VERSION has release notes, and whether it is new
         id: version
         run: packaging/publish.sh --check

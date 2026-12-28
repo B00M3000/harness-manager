@@ -5,15 +5,23 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
-- Agents work together: Claude Code, Qwen Code and Antigravity can each give work to any of
+- **Agents work together.** Claude Code, Qwen Code and Antigravity can each give work to any of
   the three, under any account. Say "ask qwen to review this". They use the new `acpx` command
-  inside the project, keep the conversation for follow-up questions, and conversations
-  survive `hm down` and `hm up`. Each worker uses its own account. A worker is refused changes to
-  files unless the agent passes `--approve-all`, also Claude, which does not run in auto mode as a
-  worker. It cannot start workers of its own. See the
-  [cheat sheet](docs/cheatsheet.md) for the commands.
-  **Existing projects** get this with `hm build`, then `hm up PROJECT`, which ends agents
-  that are running there. The image grows by about 50 MB.
+  inside the project and keep the conversation for follow-up questions, also after `hm down`
+  and `hm up`. Each worker uses its own account. A worker is refused changes to files unless
+  the agent passes `--approve-all`, and it cannot start workers of its own. See the
+  [cheat sheet](docs/cheatsheet.md#agents-that-work-together) for the commands.
+- **Qwen Code gets new models of your own server by itself.** Each time Qwen starts, also as
+  a worker, `hm` asks the servers of that account for their models in the background, and adds
+  new ones with their context size. A running Qwen shows them when you open `/model` again. Models you set up yourself
+  stay as they are, and one that is gone from the server is removed only if `hm` added it and
+  your settings do not use it. A new model is left out if you already use its name for another
+  server and Qwen could then [mix them up](docs/design.md#new-models-for-qwen-code). To
+  turn it off for an account, see the [cheat sheet](docs/cheatsheet.md#setup-and-editors).
+- **Existing projects** get both after you run `hm build` once, and then `hm up PROJECT` once for
+  each project. That restarts the project and ends agents that are running in it, so let
+  them finish first. Code, logins and settings stay. Until then, everything works as before.
+  The image grows by about 50 MB.
 
 ## 0.2.4 - 2026-12-28
 

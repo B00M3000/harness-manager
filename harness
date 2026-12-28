@@ -23,4 +23,6 @@ case "$tool" in
     [ -e "$dir/.agents/skills/hm-agents" ] \
       || { mkdir -p "$dir/.agents/skills" && ln -sfn /opt/hm/skills/hm-agents "$dir/.agents/skills/hm-agents"; } || true ;;
 esac
+# Qwen asks a server for its models only once. This gets the new ones, in the background.
+[ "$tool" != qwen ] || /opt/hm/libexec/qwen-models </dev/null >/dev/null 2>&1 || true
 exec "${cmd[@]}" "$@"
