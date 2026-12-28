@@ -114,6 +114,17 @@ class Exec(CliTest):
             self.assertEqual(args[args.index("-w") + 1], "/isolated/iso")
             self.assertIn("not in a project", self.hm("enter", code=1))
 
+    def test_a_folder_stands_for_its_project(self):
+        """hm 0.2 took one, as in hm up . and hm enter ~/ws/app."""
+        os.chdir(self.p.dir)
+        for name in (".", "~/ws/app", self.p.dir, f"{self.p.dir}/"):
+            self.assertEqual(self.becomes("enter", name)[-2:], ["hm-app", "bash"], name)
+        self.assertEqual(self.becomes("run", ".", "claude")[-3:], ["hm-app", "/opt/hm/launch", "claude"])
+        self.assertIn("is not in a project", self.hm("enter", "~/ws", code=1))
+        os.mkdir("gone")   # but never a word that is a name: this could remove the wrong project
+        self.assertIn("No project called 'gone'", self.hm("rm", "gone", "--yes", code=1))
+        self.assertTrue(config.exists("app"))
+
     def test_enter(self):
         self.assertEqual(self.becomes("enter", "app")[-2:], ["hm-app", "bash"])
         for argv in (["app", "--", "ls", "-l"], ["app", "ls", "-l"]):   # both worked in 0.2.1
@@ -228,6 +239,10 @@ class Projects(CliTest):
         self.hm("set", "port-=3000", "port-=80")
         self.assertEqual(config.load("app").ports, [])
         self.assertIn("also from other machines", self.hm("set", "port+=0.0.0.0:3000:3000"))
+        self.hm("set", "port-=3000", "port+=3001:3000")   # another port here for the same one in the project
+        self.assertEqual(config.load("app").ports, ["3001:3000"])
+        self.hm("set")
+        self.assertIn("hm set app port+=3002", self.lines()[-1])   # one that is still free
 
     def test_set_shows_what_can_be_set(self):
         self.hm("set", "app")
@@ -253,6 +268,7 @@ class Projects(CliTest):
         p = config.load("app")
         self.assertEqual((p.ports, p.memory, self.docker.find("update"), self.docker.find("run")), ([3000], "none", [], []))
         self.assertIn("No project", self.hm("set", "nope", "memory=1g", code=1))
+        self.assertIn("Did you mean app?", self.hm("set", "ap", "memory=1g", code=1))
 
     def test_less_memory_than_it_uses_asks_first(self):
         self.docker.on("stats hm-app", out="4GiB / 16GiB\n")

@@ -10,12 +10,10 @@ Rules for a step:
 - keep() what you change first. Never delete old data.
 - plan() is also shown when an earlier step did not run yet, so it cannot use what that one makes."""
 import contextlib
-import hashlib
 import json
 import os
 import re
 import shutil
-import tarfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -317,6 +315,7 @@ def _digest(path):
         return "-> " + os.readlink(path)
     if not os.path.isfile(path):
         return None
+    import hashlib   # here, because every command imports this file, and these take time
     try:
         with open(path, "rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
@@ -335,6 +334,8 @@ def _digests(folder):
 
 def _tar_digest(file):
     """The same for the same files, in whatever order tar found them."""
+    import hashlib
+    import tarfile
     with tarfile.open(file, "r:") as tar:
         found = sorted([m.name, m.linkname, hashlib.sha256(tar.extractfile(m).read()).hexdigest() if m.isreg() else ""] for m in tar)
     return hashlib.sha256(json.dumps(found).encode()).hexdigest()
@@ -681,6 +682,7 @@ def _ways_on(step):
 @contextlib.contextmanager
 def _say_how_to_go_on(*lines):
     """A step that fails halfway leaves the machine between two versions. Every way out is named."""
+    import tarfile
     try:
         yield
     except KeyboardInterrupt:

@@ -59,6 +59,8 @@ raise() {   # FILE VALUE: only ever upwards, and a failure does not matter
   if [ "$now" -lt "$2" ] 2>/dev/null; then (echo "$2" > "$1") 2>/dev/null || true; fi
 }
 if [ "$1" = configure ]; then
+  # hm starts faster this way, and nobody but root could save these later.
+  python3 -m compileall -q /usr/share/harness-manager/hmlib || true
   # Not inside a container, where these belong to the machine outside.
   if [ -e /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null; then
     apparmor_parser -r -T -W /etc/apparmor.d/harness-manager \
@@ -73,7 +75,12 @@ if [ "$1" = configure ]; then
   fi
 fi
 EOT
-chmod 755 "$root/DEBIAN/postinst"
+cat > "$root/DEBIAN/prerm" <<'EOT'
+#!/bin/sh
+# What postinst compiled. dpkg does not know these files.
+rm -rf /usr/share/harness-manager/hmlib/__pycache__
+EOT
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$root" "dist/harness-manager_${version}_all.deb"

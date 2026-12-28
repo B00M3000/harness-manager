@@ -168,6 +168,9 @@ and keep the added calls few.
   image comes from there too.
 - **`gt`** needs Gitea 28 or newer.
 - **`postinst` cannot install Docker**: apt is locked while it runs.
+- **Every `hm` command imports `cli.py`, `docker.py`, `ui.py` and `migrations.py`.** Import slow modules
+  of Python, such as `tarfile`, only in the function that needs them. The package compiles `hmlib/` when it is
+  installed, as you cannot write there and Python would do it again at every start.
 - **`x | head -1` and `x | grep -q` under `pipefail`** can fail with exit code 141, because the
   reader closes the pipe early. Use `sed -n 1p`, or `grep` with its output thrown away.
 - **An `EXIT` trap does not change the exit code** unless it calls `exit`.

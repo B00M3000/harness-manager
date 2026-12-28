@@ -433,7 +433,7 @@ def export(p, file, yes):
     finally:
         with suppress(FileNotFoundError):
             os.unlink(temp)
-    ui.done(f"Saved {len(names)} accounts, encrypted, in {file}")
+    ui.done(f"Saved {len(names)} account{'s' * (len(names) != 1)}, encrypted, in {file}")
     ui.note("It has every login in it, so keep the passphrase somewhere else. A Claude login can stop working "
           "in one place when the other place renews it; then log in again there.")
 

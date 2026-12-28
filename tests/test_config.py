@@ -27,7 +27,9 @@ class Checks(HmTest):
     def test_memory(self):
         for good in ("8g", "512m", "none"):
             self.assertEqual(config.check_memory(good), good)
-        self.refuses(config.check_memory, "", "8", "8G", "0g", "-1g", "8gb", "8g ", "8g\n", "1.5g", 8, None)
+        self.assertEqual([config.check_memory(m) for m in ("8G", "8gb", "512MB", "None")], ["8g", "8g", "512m", "none"])
+        self.assertEqual(config.memory_bytes("8GB"), 8 << 30)
+        self.refuses(config.check_memory, "", "8", "8b", "0g", "-1g", "8g ", "8g\n", "1.5g", 8, None)
         self.assertEqual(config.memory_bytes("8g"), 8 << 30)
         self.assertEqual(config.memory_bytes("512m"), 512 << 20)
         self.assertIsNone(config.memory_bytes("none"))

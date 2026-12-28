@@ -190,6 +190,7 @@ class Create(ProjectTest):
         self.docker.on("run hm-app-port-3000", err="port is already allocated", code=125)
         project.create(self.p)
         self.assertIn("Port 3000 is not open. Port 3000 of this machine is in use", self.err.getvalue())
+        self.assertIn("hm set app port-=3000 port+=3001:3000", self.err.getvalue())
         self.assertIn("hm-app-port-80", self.docker.containers)
         self.assertIn(["rm", "-f", "hm-app-port-3000"], self.docker.calls)
 
@@ -232,7 +233,7 @@ class Running(ProjectTest):
         self.docker.on("pull", err="Error response from daemon: manifest unknown\n\nRun 'docker pull --help' for more information\n", code=1)
         with self.assertRaises(HmError) as e:
             project.ensure_running(self.p)
-        self.assertEqual(str(e.exception), "The base image node:24-trixie could not be downloaded. manifest unknown")
+        self.assertEqual(str(e.exception), "The base image node:24-trixie could not be downloaded. Check its name and your connection. Docker said: manifest unknown")
 
     def test_a_container_that_does_not_start(self):
         self.made()

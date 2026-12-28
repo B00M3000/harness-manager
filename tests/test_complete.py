@@ -69,7 +69,7 @@ class Words(unittest.TestCase):
                 ("hm set shop ", "memory= port+= port-="), ("hm set shelf ", "memory= port+="), ("hm set shop memory=", "memory=4g memory=8g memory=16g memory=none"),
                 ("hm set shop port-=", "port-=3000 port-=80"), ("hm set shop port-=3000 port-=8", "port-=80"),
                 ("hm git shop ", "github gitea forgejo"), ("hm git shop --use ", "github-me"), ("hm git shop --us", "--use"), ("hm git shop --use github-me gi", "github gitea"), ("hm git shop github ", ""),
-                ("hm init ", ":dirs"), ("hm init --image p", "python"), ("hm init --name ", ""), ("hm init --is", "--isolated"),
+                ("hm init ", ":dirs"), ("hm init --image p", "python"), ("hm init --name ", ""), ("hm init --is", "--isolated"), ("hm init --isolated ", ""), ("hm build sho", "shop"),
                 ("hm account ", "ls set unset rm export import"), ("hm account set claude@", "claude@work"), ("hm account set claude@work ANTHROPIC_M", "ANTHROPIC_MODEL"), ("hm account export ", ":files"),
                 ("hm account ls --project ", "odd-lib"), ("hm account rm -p odd-lib qw", "qwen qwen@router"), ("hm account rm --y", "--yes"),
                 ("hm setup ", "--check --undo --yes"), ("hm update t", "tools"), ("hm update tools g", "gh gt"), ("hm update --d", "--dry-run"),
@@ -212,15 +212,16 @@ class RealTab(unittest.TestCase):
         self.check("fish")
 
     def test_quick(self):
-        """Under 200 ms, also with 100 projects. The best of five, because a test machine can be busy."""
+        """Under 200 ms, also with 100 projects. In time of the processor: a busy test machine makes the clock useless."""
         folder = self.home / ".config/harness-manager/projects"
         for n in range(100):
             (folder / f"p{n}.json").write_text((folder / "shop.json").read_text())
         times = []
         for _ in range(5):
-            start = time.monotonic()
+            start = os.times()
             done = subprocess.run([sys.executable, "-I", "-B", ROOT / "hm", "__complete", "hm account ls -p "], env={"HOME": str(self.home), "PATH": os.environ["PATH"]}, capture_output=True, text=True)
-            times.append(time.monotonic() - start)
+            end = os.times()
+            times.append(end.children_user + end.children_system - start.children_user - start.children_system)
         self.assertEqual((done.stdout, done.stderr), ("odd-lib\n", ""))
         self.assertLess(min(times), 0.2, times)
 

@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+from dataclasses import replace
 
 from . import config, docker, plan, project, ui
 from .errors import HmError
@@ -64,7 +65,7 @@ def ls_parser():
 
 def ls(argv):
     a = ls_parser().parse_args(argv)
-    found = [config.load(a.project)] if a.project else [p for p in config.all_projects() if p.isolated or not a.isolated]
+    found = [project.find(a.project)] if a.project else [p for p in config.all_projects() if p.isolated or not a.isolated]
     if a.quiet:
         for p in found:
             ui.out(p.name)
@@ -80,19 +81,19 @@ def ls(argv):
     else:
         normal, isolated = [p for p in found if not p.isolated], [p for p in found if p.isolated]
         if normal:
-            _table(normal, state)
+            _table(normal, isolated, state)
         if normal and isolated:
             ui.out()
         if isolated:
             if not a.isolated:
                 ui.title("Isolated")
-            _table(isolated, state)
+            _table(isolated, normal, state)
 
 
-def _table(projects, state):
-    ui.table(("PROJECT", "STATE", "DOCKER", "FOLDER"),
-             [[p.name, (state(p), COLOURS[state(p)]), "yes" if p.docker else "no", "(inside)" if p.isolated else ui.home(p.dir)] for p in projects],
-             signs=[SIGNS[state(p)] for p in projects])
+def _table(shown, others, state):
+    rows, beside = ([[p.name, (state(p), COLOURS[state(p)]), "yes" if p.docker else "no", "(inside)" if p.isolated else ui.home(p.dir)] for p in these]
+                    for these in (shown, others))
+    ui.table(("PROJECT", "STATE", "DOCKER", "FOLDER"), rows, signs=[SIGNS[state(p)] for p in shown], beside=beside)
 
 
 def show(p, state):
@@ -113,6 +114,8 @@ def show(p, state):
     ui.fields(rows)
     if state == "unfinished":
         ui.warn(f"{p.name} is not ready: its setup did not finish. To try again: hm enter {p.name}")
+    elif state == "stopped" and not docker.inspect(p.container):
+        ui.note(f"Its next start sets {p.name} up, which takes a few minutes: hm window {p.name}")
     elif state == "stopped":
         ui.note(f"{p.name} starts by itself when you use it: hm window {p.name}")
 
@@ -140,12 +143,14 @@ def set_(argv):
     words = list(a.words)
     p = project.find(words.pop(0) if words and "=" not in words[0] else None)
     if not words:
+        used = {n for port in p.ports for n in config.port_parts(port)[1:]}
         ui.table(("SETTING", "NOW", "TO CHANGE IT"), [["memory", p.memory, f"hm set {p.name} memory=8g"],
-                                                       ["port", " ".join(map(str, p.ports)) or "none", f"hm set {p.name} port+=3000"]])
+                                                       ["port", " ".join(map(str, p.ports)) or "none", f"hm set {p.name} port+={next(n for n in range(3000, 65536) if n not in used)}"]])
         return
-    changes = [_change(p, word) for word in words]   # all are checked before the first one is made
-    if len({(key, value) for key, _, value in changes}) < len(changes) or sum(key == "memory" for key, _, _ in changes) > 1:
+    if len(set(words)) < len(words) or sum(word.startswith("memory=") for word in words) > 1:
         raise HmError("The same setting is there twice. Nothing was changed.")
+    after = replace(p, ports=list(p.ports))
+    changes = [_change(after, word) for word in words]   # all are checked before the first one is made
     for key, _, size in changes:
         if key == "memory" and size != "none":
             _ask_about_memory(p, size, a.yes)
@@ -164,7 +169,7 @@ def set_(argv):
 
 
 def _change(p, word):
-    """(setting, sign, value), checked. Nothing is changed yet."""
+    """(setting, sign, value), checked. Changes only p, which is a copy: the next word can depend on this one."""
     m = re.fullmatch(r"([a-z_-]*[a-z_])(\+=|-=|=)(.*)", word)
     key, sign, value = m.groups() if m else (word, "", "")
     if key in ("packages", "package"):
@@ -178,11 +183,14 @@ def _change(p, word):
         if any(config.port_parts(old)[2] == inside for old in p.ports):
             raise HmError(f"Port {inside} of {p.name} is already open. Close it first: hm set {p.name} port-={inside}")
         project.check_free(port)
+        p.ports.append(port)
         return "port", sign, port
     if key in ("port", "ports") and sign == "-=":
         inside = config.port_parts(value)[2]
-        if not any(config.port_parts(old)[2] == inside and (":" not in value or value == str(old)) for old in p.ports):
+        found = [old for old in p.ports if config.port_parts(old)[2] == inside and (":" not in value or value == str(old))]
+        if not found:
             raise HmError(f"Port {value} of {p.name} is not open. See: hm set {p.name}")
+        p.ports.remove(found[0])
         return "port", sign, value
     if key in ("memory", "port", "ports"):
         raise HmError(f"That is not how to change '{key}'. Use memory=8g, memory=none, port+=3000 or port-=3000. Nothing was changed.")

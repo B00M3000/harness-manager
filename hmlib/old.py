@@ -1,4 +1,4 @@
-"""The commands of hm 0.2. They keep working until at least 1.0, and what they print stays as it was.
+"""The commands of hm 0.2. They keep working until at least 1.0.
 On a terminal they name the new command. The help does not show them."""
 import json
 import os

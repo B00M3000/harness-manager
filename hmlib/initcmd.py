@@ -42,11 +42,11 @@ def check_new_name(name, isolated):
 
 
 def check_packages(text):
-    return [config.check_package(word) for word in text.split()]
+    return [config.check_package(word) for word in text.replace(",", " ").split()]
 
 
 def check_ports(text):
-    ports = [config.check_port(word) for word in text.split()]
+    ports = [config.check_port(word) for word in text.replace(",", " ").split()]
     inside = [config.port_parts(port)[2] for port in ports]
     for port in ports:
         if inside.count(config.port_parts(port)[2]) > 1:
@@ -150,7 +150,7 @@ def _where(a, repo):
             raise HmError("--isolated needs --name or --repo.")
         return config.Project(check_new_name(a.name or guess, True), "", "", isolated=True)
     default = os.path.join("~/ws", _repo_name(repo)) if repo else os.getcwd()
-    folder = check_dir(a.dir or default, repo) if a.dir or a.yes else ask("Project folder", default, lambda text: check_dir(text, repo))
+    folder = check_dir(a.dir or default, repo) if a.dir or a.yes else ask("Project folder", ui.home(default, sys.stderr), lambda text: check_dir(text, repo))
     try:
         name = check_new_name(a.name or config.slug(folder), False)
     except HmError as e:   # often only because two folders have the same name
@@ -177,6 +177,10 @@ def _make(p, repo, name, email, login):
     if repo:
         steps.append(("repository", f"hm run {p.name} -- git clone {shlex.quote(repo)} .", lambda: gitcmd.clone(p, repo)))
 
+    try:   # before anything is saved: with a wrong name the project could never start, and the image cannot change later
+        project.get_image(p.image)
+    except (HmError, KeyboardInterrupt) as e:
+        raise HmError(f"{str(e) or 'Interrupted.'}\nNothing was changed.") from None
     if not p.isolated:
         try:
             os.makedirs(p.dir, exist_ok=True)

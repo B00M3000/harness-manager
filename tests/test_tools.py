@@ -130,6 +130,7 @@ class ToolsTest(HmTest):
         self.quiet(tools.ensure_tools)
         call, = self.installs()
         self.assertEqual(call[-2:], ["/opt/hm/update-tools.sh", "fj"])
+        self.assertNotIn("Open sessions", self.err.getvalue())   # at the first project there are none
 
     def test_one_server_that_is_down_does_not_stop_a_project(self):
         self.docker.volumes["hm-tools"] = {}

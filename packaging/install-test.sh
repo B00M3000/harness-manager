@@ -33,6 +33,7 @@ out="$(run /srv/ok)" || fail "install: $out"
 says "Next: hm setup" "$out" "no next step after a first install"
 [ "$(hm version)" = 90.0.0 ] || fail "hm does not start"
 for d in hmlib guest; do diff -r -x __pycache__ "/repo/$d" "/usr/share/harness-manager/$d" || fail "$d is not complete in the package"; done
+[ -n "$(find /usr/share/harness-manager/hmlib/__pycache__ -name 'cli.*.pyc')" ] || fail "hm is compiled again at every start"
 [ -x /usr/share/harness-manager/guest/boot.sh ] || fail "guest/boot.sh cannot be run"
 for f in bash-completion/completions/hm zsh/vendor-completions/_hm fish/vendor_completions.d/hm.fish; do [ -s "/usr/share/$f" ] || fail "no Tab completion: $f"; done
 [ "$(dev 'hm __complete "hm wind"')" = window ] || fail "hm does not answer the Tab key"
@@ -127,5 +128,6 @@ says "Nothing is lost. Run: hm update" "$out" "hm ls with old settings"
 if out="$(update /srv/new 99.0.0 --yes)"; then fail "hm update cannot move without Docker"; fi
 [ -f /home/dev/.config/harness-manager/old.env ] || fail "a move that could not start touched the settings"
 apt-get remove -y -qq harness-manager >/dev/null
+[ ! -e /usr/share/harness-manager ] || fail "the package left files behind: $(find /usr/share/harness-manager | head)"
 says "Run: hm update" "$(run /srv/new)" "a new install with old settings"
 echo "install test passed on $(. /etc/os-release; echo "$PRETTY_NAME")"

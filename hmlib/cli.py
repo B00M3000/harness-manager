@@ -1,7 +1,6 @@
 """Finds the command and starts it. The work is in the other modules, which are imported only when they are
 needed, so a problem in one of them does not break the others."""
 import contextlib
-import difflib
 import importlib
 import os
 import sys
@@ -72,8 +71,8 @@ def main(argv):
     except HmError as e:
         ui.fail(str(e))
         return 1
-    except KeyboardInterrupt:
-        ui.fail("\nInterrupted.")
+    except KeyboardInterrupt as e:
+        ui.fail(str(e) or "\nInterrupted.")
         return 130
     except BrokenPipeError:   # hm ls | head
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
@@ -96,6 +95,7 @@ def run(argv):
     if name in ("--version", "version"):
         return show_version([name, *rest])
     if name not in FUNCTIONS:
+        import difflib
         near = difflib.get_close_matches(name, HELP, 1)
         ui.fail(f"hm has no command '{name}'." + (f" Did you mean: hm {near[0]}" if near else " See: hm --help"))
         return 2

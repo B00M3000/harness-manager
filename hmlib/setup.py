@@ -305,8 +305,8 @@ def docker_plan():
     if not done:
         old, running = move.old_containers(), _running()
         others = [n for n in docker.run(["ps", "-a", "--format", "{{.Names}}"], quiet=True).split() if n not in old]
-        lines += ["", "Docker then no longer shows the containers, images and volumes it has now. They are not deleted,",
-                  "and can be brought back. Images are downloaded again when something needs them."]
+        lines += ["", "Docker then no longer shows the containers, images and volumes it has now. They are not deleted, "
+                      "and can be brought back. Images are downloaded again when something needs them."]
         if others:
             lines.append(f"OTHER CONTAINERS THAT DISAPPEAR FROM DOCKER THIS WAY: {_shown(others)}")
         if set(running) - set(old):

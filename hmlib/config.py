@@ -116,14 +116,17 @@ def slug(folder):
 
 
 def check_memory(value):
-    if not re.fullmatch(r"[1-9][0-9]*[mg]|none", _text(value, "Memory")):
+    """The form that is saved: 8G and 8GB are 8g."""
+    m = re.fullmatch(r"([1-9][0-9]*[mg])b?|none", _text(value, "Memory").lower())
+    if not m:
         raise HmError(f"Bad memory size '{value}': it must look like 8g or 512m, or be none.")
-    return value
+    return m[1] or "none"
 
 
 def memory_bytes(value):
     """Bytes for "8g" or "512m"; None for "none"."""
-    if check_memory(value) == "none":
+    value = check_memory(value)
+    if value == "none":
         return None
     return int(value[:-1]) << (30 if value[-1] == "g" else 20)
 
@@ -255,7 +258,9 @@ def load(name):
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise HmError(f"No project called '{name}'. See hm ls, or make one with: hm init") from None
+        import difflib
+        near = difflib.get_close_matches(name, [f.stem for f in file.parent.glob("[!.]*.json")], 1)
+        raise HmError(f"No project called '{name}'." + (f" Did you mean {near[0]}?" if near else "") + " See hm ls, or make one with: hm init") from None
     except (OSError, ValueError) as e:
         raise HmError(f"Cannot read {file}: {e}") from None
     try:

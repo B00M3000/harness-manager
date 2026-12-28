@@ -42,6 +42,13 @@ def check_tool(name):
 def update(names=()):
     """Installs the newest version, or the one asked for, of these tools or of all."""
     wanted = list(dict.fromkeys(check_tool(n) for n in names)) or list(NAMES)
+    _install(wanted)
+    ui.done("New sessions use these versions, in every project. Open sessions keep theirs until you close them.")
+    if any(n.partition("@")[0] == "docker" for n in wanted):
+        ui.note("The Docker inside a project changes when that project stops and starts again.")
+
+
+def _install(wanted):
     _claim()
     docker.run(["volume", "create", VOLUME], quiet=True)
     _pull(IMAGE)
@@ -58,9 +65,6 @@ def update(names=()):
     code = _container(IMAGE, "bash", "/opt/hm/update-tools.sh", *wanted, options=["-v", f"{guest}:/opt/hm:ro"])
     if code != 0:
         raise HmError("Not every tool was updated, see above. Those that were not still have the version they had.")
-    ui.done("New sessions use these versions, in every project. Open sessions keep theirs until you close them.")
-    if any(n.partition("@")[0] == "docker" for n in wanted):
-        ui.note("The Docker inside a project changes when that project stops and starts again.")
 
 
 def _claim():
@@ -119,7 +123,7 @@ def ensure_tools():
         return
     ui.step(f"Installing the shared tools: {', '.join(missing)}. This takes a few minutes the first time.")
     try:
-        update(missing)
+        _install(missing)
     except HmError as e:
         found = installed()
         missing = [n for n in NAMES if n not in found]

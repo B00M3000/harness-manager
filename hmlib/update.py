@@ -117,7 +117,7 @@ def show_notes(have, new):
         lines = notes(fetch(f"{base}/CHANGELOG.md", MOST_TEXT).decode("utf-8", "replace"), have, new)
     except OSError:
         lines = []
-    show("", *lines) if lines else show(f"(Could not load the release notes. They are at {RELEASES})")
+    ui.guide("\n".join(["", *lines])) if lines else show(f"(Could not load the release notes. They are at {RELEASES})")
 
 
 def download(new, folder):

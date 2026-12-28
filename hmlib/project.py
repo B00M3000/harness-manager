@@ -42,7 +42,13 @@ done | sort -u
 
 
 def find(name=None):
-    """The named project, or the one that the current folder belongs to."""
+    """The named project, or the one that the current folder belongs to. As in hm 0.2, a folder such as . or
+    ~/ws/app can stand for its project, but only one that cannot be a name."""
+    if name and ("/" in name or name in (".", "..")):
+        p = config.find_here(os.path.expanduser(name))
+        if p is None:
+            raise HmError(f"{name} is not in a project. See hm ls, or make one with: hm init {name}")
+        return p
     if name:
         return config.load(name)
     try:
@@ -126,14 +132,17 @@ def _ensure(p):
         try:
             _open_port(p, port)
         except HmError as e:
-            ui.warn(f"Port {port} is not open. {e}")
+            address, outside, inside = config.port_parts(port)
+            other = f"{'' if address == '127.0.0.1' else address + ':'}{_other(outside)}:{inside}"
+            ui.warn(f"Port {port} is not open. {e}\nTo do that: hm set {p.name} port-={inside} port+={other}")
 
 
 def _check_dir(p):
     if p.isolated:
         return
     if not os.path.isdir(p.dir):
-        raise HmError(f"The project folder {p.dir} does not exist.")
+        raise HmError(f"The project folder {p.dir} does not exist. If you moved it, put it back. "
+                      f"Or run: hm rm {p.name}, then make the project again with hm init in the new folder.")
     # An agent in a project around this one could put a link here, to a folder it must not see.
     if os.path.realpath(p.dir) != p.dir:
         raise HmError(f"{p.dir} is a link to {os.path.realpath(p.dir)} now, so hm does not open it. "
@@ -157,7 +166,7 @@ def _make(p):
     if os.getuid() and os.stat(host.guest_dir).st_uid == os.getuid():
         ui.warn(f"WARNING: this hm does not run from its .deb package. Its scripts in {host.guest_dir} belong to you, so root in any "
                 "project, also in an isolated one, can change them, and they run in every project. Only use this to develop hm.")
-    _get_image(p.image)
+    get_image(p.image)
     ui.step(f"Making {p.name} from {p.image}")
     if docker.inspect(p.network, "network") is None:
         docker.run(plan.network_args(p), quiet=True)
@@ -171,13 +180,13 @@ def _make(p):
     docker.run(plan.create_args(p, host, restart=not around), quiet=True)
 
 
-def _get_image(image):
+def get_image(image):
     if docker.try_run(["image", "inspect", image])[0] == 0:
         return
     with ui.busy(f"Downloading the base image {image}"):
         code, text = docker.try_run(["pull", "-q", image])
     if code != 0:
-        raise HmError(f"The base image {image} could not be downloaded. {docker.reason(text)}")
+        raise HmError(f"The base image {image} could not be downloaded. Check its name and your connection. Docker said: {docker.reason(text)}")
 
 
 def _around(p):
@@ -290,7 +299,7 @@ def _reload(p):
 
 
 def set_memory(p, value):
-    config.check_memory(value)
+    value = config.check_memory(value)
     with lock(p):
         _reload(p)
         new = replace(p, memory=value)

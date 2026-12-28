@@ -91,6 +91,7 @@ core() {
   refuses "bad package name" package hm init "$t/x" --yes --packages 'a;id'
   refuses "home folder" folder hm init "$HOME" --yes
   refuses "login in a repository address" address hm init "$t/x" --yes --repo https://u:p@h.example/r
+  refuses "an image that does not exist" "nothing was changed" hm init "$t/x" --yes --image hm-no-such-image:1
   refuses "missing token" token hm init "$t/x" --yes --git-host gitea --git-url https://g.example
   check "refused init left nothing behind" test ! -e "$t/x"
   check "hm init" hm init "$P" --yes --name proj --packages redis-server --ports 3456 --git-name T --git-email t@example.com
@@ -139,6 +140,7 @@ C
   check "write as dev" hm run proj -- sh -c 'echo d > dev.txt; mkdir -p a/b; echo keep > ~/marker'
   same "files made by an agent are yours" "$(id -u):$(id -g)" stat -c %u:%g "$P/dev.txt"
   same "hm run keeps the subfolder" "$P/a/b" bash -c "cd '$P/a/b' && hm run -- pwd"
+  check "a folder stands for its project, as in 0.2" hm enter "$P" -- true
   refuses "hm run outside a project" project bash -c "cd / && hm run -- true"
   same "hm run returns the exit code" 7 bash -c "hm run proj -- sh -c 'exit 7'; echo \$?"
   check "bytes pass through unchanged" bash -c "head -c 20000000 /dev/urandom > '$t/r'; [ \"\$(hm run proj -- cat < '$t/r' | sha256sum)\" = \"\$(sha256sum < '$t/r')\" ]"
@@ -175,6 +177,9 @@ C
   python3 -m http.server 3998 --bind 127.0.0.1 >/dev/null 2>&1 & n2=$!; retry 10 curl -fs 127.0.0.1:3998 >/dev/null
   refuses "a port that another program has" "port 3998 of this machine is in use" hm set proj port+=3998:5000
   kill "$n2"
+  check "another port of this machine, in one line" hm set proj port-=3000 port+=3002:3000
+  same "the server on its new port" hi web 127.0.0.1:3002/index.html
+  check "and back" hm set proj port-=3000 port+=3000
   check "close a port" hm set proj port-=3456
   refuses "a removed port is closed" "connect|refused" curl -sS --max-time 5 127.0.0.1:3456
   cap() { root_in proj cat /sys/fs/cgroup/memory.max; }

@@ -287,7 +287,19 @@ class InitTest(HmTest):
         self.init(self.dir, answers=["", "", "", "5", *[""] * 12])
         self.assertIn(("auth", None, None, "work", {"token": None}), self.steps)
 
+    def test_names_commas_and_mistakes_in_answers(self):
+        self.init(self.dir, answers=["", "Python", "jq, ripgrep", "none", "", "", "what", "n", "8G", "3000,3001", ""])
+        self.assertEqual(config.load("app"), config.Project("app", self.dir, "python:3.14-trixie", docker=False, memory="8g", ports=[3000, 3001], packages=["jq", "ripgrep"]))
+        self.assertIn("Answer y or n.", self.out)
+
     # --- a step fails
+
+    def test_an_image_that_does_not_exist_leaves_nothing(self):
+        self.docker.on("image inspect", err="No such image", code=1)
+        self.docker.on("pull", err="manifest unknown", code=1)
+        with self.assertRaisesRegex(HmError, "Check its name.*manifest unknown\nNothing was changed"):
+            self.init(self.dir + "/new", "--yes", "--image", "debain:13")
+        self.assertFalse(config.all_projects() or os.path.exists(self.dir + "/new") or self.docker.find("create") or self.steps)
 
     def test_says_how_to_finish(self):
         os.environ["HM_GIT_TOKEN"] = "tok"

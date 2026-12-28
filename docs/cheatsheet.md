@@ -83,6 +83,7 @@ with `https://` and with SSH addresses.
 |---|---|
 | Inside, a server or container that an agent started | `localhost:3000` |
 | This machine | `hm set app port+=3000` |
+| This machine, on another port because 3000 is taken here | `hm set app port-=3000 port+=3001:3000` |
 | Your network | `hm set app port+=0.0.0.0:3000:3000` |
 | Your laptop | `hm set app port+=3000`, then `ssh -L 3000:localhost:3000 your-server` |
 

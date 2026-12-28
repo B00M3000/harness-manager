@@ -98,7 +98,7 @@ def suggest(words):
     *before, word = words
     if not before:
         return [*HELP, "help", *(["--help", "--version"] if word.startswith("-") else [])]
-    command, args = "ls" if before[0] == "accounts" else OLD.get(before[0], before[0]), before[1:]
+    command, args = "ls" if before[0] in ("accounts", "build") else OLD.get(before[0], before[0]), before[1:]
     if command == "help":
         return [*HELP, "migrate"] if not args else []
     if command == "--version":
@@ -118,7 +118,7 @@ def suggest(words):
     if word.startswith("-"):
         return [*OPTIONS[command], "--help"]
     if command == "init":
-        return [":dirs"] if not given else []
+        return [":dirs"] if not given and "--isolated" not in args else []
     if command == "setup":
         return OPTIONS["setup"]
     if command == "update":

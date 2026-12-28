@@ -93,6 +93,36 @@ class Terminals(unittest.TestCase):
                 self.assertLessEqual(len(line), 40, line)
 
 
+    def test_a_small_table_stays_a_table(self):
+        code = """from hmlib import ui
+head, one, two = ("PROJECT", "STATE"), [["shop", "running"]], [["a-much-longer-name", "stopped"]]
+ui.table(head, one, beside=two); ui.table(head, two, beside=one)"""
+        lines = CODES.sub("", on_terminal(code, columns=40)).splitlines()
+        self.assertEqual([line.index(word) for line, word in zip(lines, ("STATE", "running", "STATE", "stopped"))], [20] * 4)
+
+    def test_guide(self):
+        """The lines of a paragraph are joined and broken again; commands, headings and lists stay what they are."""
+        text = "# Title\n\nA line that an editor broke\nafter this word. See\n`x`.\n\n    hm update --check   a command that is long\n- an item\n  of two lines\n- another\n| a | b |\n|---|---|\n"
+        code = f"from hmlib import ui\nui.guide({text!r})"
+        self.assertEqual(CODES.sub("", on_terminal(code, columns=100)).splitlines(),
+                         ["# Title", "", "A line that an editor broke after this word. See `x`.", "", "    hm update --check   a command that is long",
+                          "- an item of two lines", "- another", "| a | b |", "|---|---|"])
+        narrow = CODES.sub("", on_terminal(code.replace("an item", "an item with quite a few words"), columns=40)).splitlines()
+        self.assertEqual(narrow[narrow.index("- another") - 2:][:2], ["- an item with quite a few words of", "  two lines"])
+        piped = subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, stdout=subprocess.PIPE, text=True).stdout
+        self.assertEqual(piped, text)
+
+    def test_ctrl_c_at_a_question(self):
+        for question in ("ui.line('Name')", "ui.yes_no('Sure?', True)", "ui.menu('Which?', [('a', 'A')])", "ui.confirm(['It goes.'], False)", "ui.hidden('Token')"):
+            code = f"""import os, signal, threading
+from hmlib import ui
+threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT)).start()
+try: {question}
+except KeyboardInterrupt as e: ui.fail(str(e))"""
+            with self.subTest(question):
+                self.assertIn("Cancelled. Nothing was changed.", on_terminal(code))
+
+
 class Pieces(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(ui.clean("a\x1b[31mb\x07\x9b\u202ec\td\ne\r"), "a[31mbc d\ne")

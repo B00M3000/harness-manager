@@ -15,7 +15,7 @@ import time
 
 from .errors import HmError
 
-NARROW = 60    # with fewer columns, a table becomes a list
+NARROW = 60    # with fewer columns, an explanation in the help has its own line
 WIDE = 100     # longer lines are hard to read
 STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "blue": "34", "cyan": "36"}
 SIGNS = {"done": ("\u2713", "+", "green"), "fail": ("\u2717", "x", "red"), "warn": ("!", "!", "yellow"), "step": ("\u203a", ">", "blue"),
@@ -154,14 +154,15 @@ def _cell(cell):
     return clean(str(text)), style
 
 
-def table(head, rows, signs=None):
-    """rows of texts, or (text, style). signs has one name for each row. When it does not fit, a list."""
+def table(head, rows, signs=None, beside=()):
+    """rows of texts, or (text, style). signs has one name for each row. When it does not fit, a list.
+    beside: the rows of another table that this one has to line up with."""
     stream = sys.stdout
-    rows = [[_cell(c) for c in row] for row in rows]
+    rows, beside = ([[_cell(c) for c in row] for row in these] for these in (rows, beside))
     marks = [sign(s, stream) + " " if fancy(stream) else "" for s in signs or []] or [""] * len(rows)
     left = "  " if any(marks) else ""
-    wide = [max(len(row[i][0]) for row in [[(h, "") for h in head], *rows]) for i in range(len(head))]
-    if terminal(stream) and (width(stream) < NARROW or len(left) + sum(wide) + 2 * len(wide) > width(stream)):
+    wide = [max(len(row[i][0]) for row in [[(h, "") for h in head], *rows, *beside]) for i in range(len(head))]
+    if terminal(stream) and len(left) + sum(wide) + 2 * (len(wide) - 1) > width(stream):
         names = max(len(h) for h in head[1:])
         for mark, row in zip(marks, rows):
             _write(mark + paint(row[0][0], "bold", stream), stream)
@@ -203,10 +204,21 @@ def checked(good, text, fix=""):
 
 
 def guide(text):
-    """A document with # headings and indented commands."""
-    for line in text.splitlines():
-        style = "bold" if line.startswith("#") else "cyan" if line.startswith("    ") else ""
-        _write(paint(clean(line), style, sys.stdout), sys.stdout)
+    """A document with # headings, lists and indented commands. On a terminal its paragraphs are broken again where
+    the screen ends: they come with the line breaks of an editor."""
+    stream, lines = sys.stdout, []
+    for line in clean(text).splitlines():
+        alone = r"\s*$|    |[#|]"
+        if terminal(stream) and lines and not re.match(alone, lines[-1]) and not re.match(alone + r"|\s*(-|\d+\.) ", line):
+            lines[-1] += " " + line.strip()
+        else:
+            lines.append(line)
+    for line in lines:
+        if line.startswith(("#", "    ")):
+            _write(paint(line, "bold" if line[0] == "#" else "cyan", stream), stream)
+        else:
+            sign = (re.match(r"\s*(- |\d+\. )", line) or [""])[0]
+            _write(_fold(line[len(sign):], stream, sign, " " * len(sign)) if terminal(stream) else line, stream)
 
 
 # --- while something takes long
@@ -273,19 +285,36 @@ def lines():
 
 # --- questions. They are on stderr, so stdout has only results.
 
-def _question(text, end=": "):
+CANCELLED = "\nCancelled. Nothing was changed."
+
+
+@contextlib.contextmanager
+def _asking():
+    """All questions come before hm changes something, so Ctrl-C at one can say so."""
+    try:
+        yield
+    except KeyboardInterrupt:
+        raise KeyboardInterrupt(CANCELLED) from None
+
+
+def _question(text, default="", end=": "):
     mark = sign("ask", sys.stderr)
+    indent, default = "  " if mark else "", f"[{clean(default)}]" if default else ""
+    text = _fold(f"{text} {default}".rstrip() + end.rstrip(), sys.stderr, indent=indent)[len(indent):]
+    before, found, after = text.rpartition(default) if default else (text, "", "")   # not found when it is on two lines
     with _lock:
-        sys.stderr.write((mark + " " if mark else "") + paint(clean(text), "bold", sys.stderr) + end)
+        sys.stderr.write((mark + " " if mark else "") + paint(before or after, "bold", sys.stderr) + paint(found, "dim", sys.stderr)
+                         + (after if before else "") + end[len(end.rstrip()):])
         sys.stderr.flush()
 
 
 def line(question, default=""):
     """default is only shown."""
-    _question(question, (paint(f" [{clean(default)}]", "dim", sys.stderr) if default else "") + ": ")
-    answer = sys.stdin.readline()
+    _question(question, default)
+    with _asking():
+        answer = sys.stdin.readline()
     if not answer:
-        raise HmError("\nCancelled. Nothing was changed.")
+        raise HmError(CANCELLED)
     return answer.strip()
 
 
@@ -300,24 +329,31 @@ def ask(question, default="", check=None):
 
 
 def yes_no(question, default):
-    return (line(question, "Y/n" if default else "y/N") or ("y" if default else "n")).lower() in ("y", "yes")
+    while True:
+        answer = (line(question, "Y/n" if default else "y/N") or ("y" if default else "n")).lower()
+        if answer in ("y", "yes", "n", "no"):
+            return answer[0] == "y"
+        warn("Answer y or n.")
 
 
 def menu(question, items):
-    """items: [(value, label)]; the first is the default."""
-    _question(question, "\n")
+    """items: [(value, label)]; the first is the default. The answer is a number, or the value itself."""
+    _question(question, end="\n")
     for n, (_, label) in enumerate(items, 1):
-        _write(f"  {paint(f'{n})', 'cyan', sys.stderr)} {clean(label)}", sys.stderr)
+        _write(f"  {paint(f'{n})', 'cyan', sys.stderr)} {_fold(label, sys.stderr, indent='     ').strip()}", sys.stderr)
+    known = {value.lstrip("="): value for value, _ in reversed(items) if value} | {str(n): value for n, (value, _) in enumerate(items, 1)}
     while True:
         answer = line("Choose", "1") or "1"
-        if answer.isascii() and answer.isdigit() and 1 <= int(answer) <= len(items):
-            return items[int(answer) - 1][0]
+        for word in (answer, answer.lower()):
+            if word in known:
+                return known[word]
         warn(f"Enter a number from 1 to {len(items)}.")
 
 
 def hidden(question):
     """What is typed does not show."""
-    return getpass.getpass(f"{question} (hidden): ")
+    with _asking():
+        return getpass.getpass(f"{question} (hidden): ")
 
 
 def confirm(text, yes):
@@ -327,8 +363,10 @@ def confirm(text, yes):
         return True
     if not sys.stdin.isatty():
         raise HmError("There is no terminal to ask on, so nothing was changed. Add --yes to go on.")
-    _question("Continue?", paint(" [y/N]", "dim", sys.stderr) + ": ")
-    if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+    _question("Continue?", "y/N")
+    with _asking():
+        answer = sys.stdin.readline()
+    if answer.strip().lower() not in ("y", "yes"):
         raise HmError("Nothing was changed.")
     return True
 
