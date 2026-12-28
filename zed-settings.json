@@ -1,0 +1,40 @@
+{
+  "agent_servers": {
+    "Claude": {
+      "type": "custom",
+      "command": "/usr/local/bin/agent",
+      "args": [
+        "acp",
+        "myproject",
+        "claude"
+      ]
+    },
+    "Claude (work)": {
+      "type": "custom",
+      "command": "/usr/local/bin/agent",
+      "args": [
+        "acp",
+        "myproject",
+        "claude@work"
+      ]
+    },
+    "Qwen": {
+      "type": "custom",
+      "command": "/usr/local/bin/agent",
+      "args": [
+        "acp",
+        "myproject",
+        "qwen"
+      ]
+    },
+    "Antigravity": {
+      "type": "custom",
+      "command": "/usr/local/bin/agent",
+      "args": [
+        "acp",
+        "myproject",
+        "agy"
+      ]
+    }
+  }
+}

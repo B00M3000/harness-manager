@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# agent build                       build or update the image
+# agent up DIR [--no-docker]        start a project, with its own Docker daemon
+# agent run NAME HARNESS [args]     open a harness in the terminal
+# agent acp NAME HARNESS            speak ACP on stdio, for editors
+# agent shell NAME                  open a plain shell
+# agent accounts NAME               list the accounts you have used
+# agent down NAME                   remove its containers; code, logins, images stay
+# agent ls                          list containers
+#
+# HARNESS is claude, qwen or agy, plus an optional account: claude@work
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+usage() { sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+export AGENT_UID="$(id -u)" AGENT_GID="$(id -g)"
+
+case "${1:-}" in
+  build)
+    AGY_REFRESH="$(date +%F)" PROJECT_NAME=build PROJECT_DIR=/tmp \
+      docker compose -f "$here/compose.yaml" build --pull ;;
+  up)
+    [ -d "${2:-}" ] || usage
+    PROJECT_DIR="$(realpath "$2")"
+    PROJECT_NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-')"
+    old="$(docker inspect -f '{{.Config.WorkingDir}}' "agent-$PROJECT_NAME" 2>/dev/null || true)"
+    if [ -n "$old" ] && [ "$old" != "$PROJECT_DIR" ]; then
+      echo "agent-$PROJECT_NAME already belongs to $old" >&2; exit 1
+    fi
+    export PROJECT_DIR PROJECT_NAME
+    files=(-f "$here/compose.yaml")
+    case "${3:-}" in
+      "") files+=(-f "$here/compose.docker.yaml") ;;
+      --no-docker) ;;
+      *) usage ;;
+    esac
+    docker volume create agent-accounts >/dev/null
+    docker compose "${files[@]}" up -d --no-build --remove-orphans
+    echo "Ready: agent run $PROJECT_NAME claude" ;;
+  run)
+    [ $# -ge 3 ] || usage
+    name="$2"; shift 2
+    exec docker exec -it "agent-$name" harness "$@" ;;
+  acp)
+    [ $# -eq 3 ] || usage
+    exec docker exec -i "agent-$2" harness --acp "$3" ;;   # no -t: a TTY corrupts the JSON
+  shell)
+    [ $# -eq 2 ] || usage
+    exec docker exec -it "agent-$2" bash ;;
+  accounts)
+    [ $# -eq 2 ] || usage
+    docker exec "agent-$2" bash -c 'cd ~/.accounts && for d in */*/; do [ -d "$d" ] || continue; d="${d%/}"; echo "${d/\//@}"; done' ;;
+  down)
+    [ $# -eq 2 ] || usage
+    docker compose -p "agent-$2" down ;;
+  ls)
+    docker ps -a --filter name='^agent-' --format 'table {{.Names}}\t{{.Status}}' ;;
+  *) usage ;;
+esac

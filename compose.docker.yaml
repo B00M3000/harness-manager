@@ -1,0 +1,44 @@
+# Private Docker daemon for one project. "agent up" adds this file unless you
+# pass --no-docker. The daemon runs as UID 1000, not root. It never touches the
+# VM's own Docker socket.
+services:
+  agent:
+    depends_on:
+      docker: { condition: service_healthy }
+    environment:
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+    volumes:
+      - docker-certs:/certs/client:ro
+
+  docker:
+    image: docker:29-dind-rootless
+    container_name: agent-${PROJECT_NAME}-docker
+    hostname: docker
+    # Docker requires this for the rootless image: it lifts seccomp, AppArmor and
+    # mount masks. The daemon process itself is still an ordinary user.
+    privileged: true
+    restart: unless-stopped
+    mem_limit: ${DOCKER_MEM:-8g}
+    memswap_limit: ${DOCKER_MEM:-8g}
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      # Same path here too, so "docker run -v $PWD:/app" works from the agent.
+      - type: bind
+        source: ${PROJECT_DIR}
+        target: ${PROJECT_DIR}
+        bind:
+          selinux: z
+      - docker-certs:/certs/client
+      - docker-data:/home/rootless/.local/share/docker
+    healthcheck:
+      test: ["CMD-SHELL", "DOCKER_HOST=tcp://localhost:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH=/certs/client docker version >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  docker-certs:
+  docker-data:
