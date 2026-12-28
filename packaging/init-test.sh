@@ -12,6 +12,9 @@ hm init "$t/x" --yes --image 'bad;image' 2>/dev/null && fail "bad image accepted
 hm init "$t/x" --yes --git-host gitea --git-url https://g.example 2>/dev/null && fail "missing token accepted"
 hm init "$HOME" --yes 2>/dev/null && fail "home folder accepted"
 hm init "$t/x" --yes --repo https://u:p@h/r 2>/dev/null && fail "login in address accepted"
+for p in 'a;id' '$(id)' '`id`' 'a|b' 'a&b' '*' '-y' '@core' 'a /etc/x.rpm' $'a\nb'; do
+  hm init "$t/x" --yes --packages "$p" 2>/dev/null && fail "bad package '$p' accepted"
+done
 [ ! -e "$t/x" ] || fail "a refused init left files"
 
 echo "== interactive, without a repository"
@@ -67,12 +70,32 @@ hm down forgejo1 >/dev/null 2>&1; hm up forgejo1 >/dev/null 2>&1
 docker exec hm-forgejo1 git ls-remote -q >/dev/null || fail "login lost"
 
 echo "== other base images"
-for b in go:'go version' rust:'cargo --version' java:'java -version' ubuntu:'cat /etc/os-release'; do
-  n="base-${b%%:*}"
-  hm init "$t/$n" --yes --no-docker --image "${b%%:*}" >"$t/log" 2>&1 || { tail -30 "$t/log"; fail "$n"; }
+for b in go:'go version' rust:'cargo --version' java:'java -version' ubuntu:'cat /etc/os-release' fedora:'cat /etc/fedora-release'; do
+  n="base-${b%%:*}" extra=
+  [ "$n" != base-fedora ] || extra="ImageMagick nss_wrapper"   # capitals and _ in names
+  hm init "$t/$n" --yes --no-docker --image "${b%%:*}" --packages "$extra" >"$t/log" 2>&1 || { tail -30 "$t/log"; fail "$n"; }
   docker exec "hm-$n" sh -c "${b#*:}" 2>&1 | sed -n 1p
   for h in claude qwen agy; do docker exec "hm-$n" harness $h --version >/dev/null || fail "$h on $n"; done
+  if [ "$n" = base-fedora ]; then
+    docker exec -e HM_PROJECT="$n" "hm-$n" bash -ec '
+      gh --version; gt --version; docker --version; rpm -q ImageMagick nss_wrapper; magick -version
+      if command -v fj; then fj version; fi
+      find --version; which tar xz gcc make; python3 -m venv /tmp/venv
+      git init -q .; git config user.name T; git config user.email t@example.com
+      date > new.txt; git add .; git commit -qm test
+      # HTTPS from Git, curl and a Go program use the system certificates.
+      git ls-remote -q https://github.com/git/git HEAD; curl -fsSo /dev/null https://github.com
+      GH_TOKEN=x gh api user 2>&1 | grep "HTTP 401"
+      bash -ic "echo \"\$PS1\"; command -v claude; id"' >"$t/log" 2>&1 || { cat "$t/log"; fail "tools on $n"; }
+    cat "$t/log"
+    grep -qF "[$n]" "$t/log" || fail "prompt on $n"
+    [ "$(stat -c %u:%g "$t/$n/new.txt")" = "$(id -u):$(id -g)" ] || fail "file owner on $n"
+  fi
   hm down "$n" >/dev/null 2>&1; docker rmi "$(sed -n 's/^HM_BASE_IMAGE=//p' ~/.config/harness-manager/$n.env)" >/dev/null 2>&1 || true
   rm ~/.config/harness-manager/"$n".env
 done
+echo "== unsupported base image"
+hm init "$t/base-alpine" --yes --no-docker --image alpine:3 >"$t/log" 2>&1 && fail "alpine accepted"
+grep -q 'neither apt-get nor dnf' "$t/log" || { tail -30 "$t/log"; fail "unclear error for alpine"; }
+rm ~/.config/harness-manager/base-alpine.env
 echo "all init tests passed"

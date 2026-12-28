@@ -5,6 +5,10 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Fedora as a base image: `hm init --image fedora`, or another Fedora based image.
+  Extra packages are then dnf names. The machine `hm` runs on still needs Debian or
+  Ubuntu.
+
 ## 0.2.1 - 2026-12-28
 
 - `hm` works right after the install. No `newgrp docker` or logging out. Where

@@ -48,7 +48,7 @@ The project is mounted at its host path in both containers.
 - **Rejected:** a fixed path such as `/workspace`, which breaks both.
 
 The mounts use `selinux: z` so that both containers can use the folder on SELinux
-systems (inferred; not tested on Fedora).
+systems (inferred; not tested on a Fedora host).
 
 ## Tools stage in `/opt/hm`
 
@@ -60,8 +60,10 @@ The `Dockerfile` installs the harnesses, a Node binary and the Git CLIs in a
   `qwen` and `claude-agent-acp` call the bundled Node by full path.
 - The stage uses Debian 12, older than the bases on purpose: programs compiled
   there also run on newer systems.
-- The base must have `apt-get`. The default is `node:24-trixie`, because `fj` needs
-  glibc 2.38 or newer and Debian 13 has it.
+- The base must have `apt-get` or `dnf`; the final stage uses the one it finds. Alpine
+  is not supported, because it has musl and the tools need glibc.
+- The default is `node:24-trixie`, because `fj` needs glibc 2.38 or newer and Debian 13
+  has it.
 - `fj` is optional, because Codeberg outages broke builds. Git works without it.
 - Harness self-updates are turned off, so versions change only on `hm build`.
 

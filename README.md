@@ -40,13 +40,15 @@ HM_GIT_TOKEN=... hm init ~/code/app --yes \
   --image python --packages "ffmpeg" --ports 8000
 ```
 
-- **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, or any
-  Debian or Ubuntu based image. The harnesses bring their own Node, so they do
-  not replace the one in your image. Projects with the same choices share an image.
+- **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, `fedora`,
+  or any Debian, Ubuntu or Fedora based image (Fedora 45 is the one tested). Alpine
+  does not work. `--packages` takes apt names, or dnf names on Fedora. The harnesses
+  bring their own Node, so they do not replace the one in your image. Projects with
+  the same choices share an image.
 - **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. A build skips `fj`
   if Codeberg is down. Logins
   are stored per project, and `git push` works from every harness. `fj` needs
-  Debian 13, Ubuntu 24.04 or newer in your own base image. Add or change
+  Debian 13, Ubuntu 24.04 or newer, or Fedora, in your own base image. Add or change
   one later with `hm auth PROJECT github`, or `hm auth PROJECT forgejo URL`.
 - **Tokens:** agents can use whatever login you give the project, so prefer a
   token limited to that repository.

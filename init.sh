@@ -8,9 +8,9 @@ asks nothing and uses defaults.
 
   --repo URL          clone this repository into the project
   --name NAME         project name (default: folder name)
-  --image IMAGE       node, python, go, rust, java, ubuntu, or any Debian or
-                      Ubuntu based image (default: node)
-  --packages "A B"    extra apt packages
+  --image IMAGE       node, python, go, rust, java, ubuntu, fedora, or any
+                      Debian, Ubuntu or Fedora based image (default: node)
+  --packages "A B"    extra packages, by their apt name (dnf name on Fedora)
   --git-host HOST     github, gitea, forgejo or none
   --git-url URL       server address for gitea or forgejo
   --git-name NAME     commit author name  (default: from your git config)
@@ -33,6 +33,7 @@ preset_image() {
     rust) echo rust:1-trixie ;;
     java) echo eclipse-temurin:21-jdk ;;
     ubuntu) echo ubuntu:24.04 ;;
+    fedora) echo fedora:45 ;;
     *) echo "$1" ;;
   esac
 }
@@ -111,13 +112,16 @@ hm_init() {
 
   if [ -z "$image" ] && [ -z "$yes" ]; then
     menu image "Base image:" "node|Node 24" "python|Python 3.14" "go|Go" "rust|Rust" "java|Java 21" \
-      "ubuntu|Plain Ubuntu 24.04" "custom|Your own (Debian or Ubuntu based)"
+      "ubuntu|Plain Ubuntu 24.04" "fedora|Plain Fedora 45" "custom|Your own (Debian, Ubuntu or Fedora based)"
     if [ "$image" = custom ]; then ask image "Image name"; [ -n "$image" ] || die "No image given."; fi
   fi
   image="$(preset_image "${image:-node}")"
   [[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || die "Bad image name '$image'."
-  [ -n "$yes" ] || [ -n "$s_pack" ] || ask packages "Extra apt packages (blank for none)"
-  local p; for p in $packages; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || die "Bad package name '$p'."; done
+  [ -n "$yes" ] || [ -n "$s_pack" ] || ask packages "Extra packages, by apt or dnf name (blank for none)"
+  # Fedora names can have capitals and _. Checked as one string, because looping over
+  # the words would expand * into file names first.
+  local p='[A-Za-z0-9][A-Za-z0-9+._-]*'
+  [[ -z "$packages" || "$packages" =~ ^[[:blank:]]*$p([[:blank:]]+$p)*[[:blank:]]*$ ]] || die "Bad package name in '$packages'."
 
   if [ -z "$host" ]; then
     case "$repo" in

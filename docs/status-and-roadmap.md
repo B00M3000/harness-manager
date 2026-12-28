@@ -27,12 +27,15 @@ Added in 0.2.1, on Ubuntu 26.04:
 - The `package` job on a 26.04 runner: image build, accounts, ACP, and Docker inside a
   project with the AppArmor profile. `hm init` and Git logins are tested on 24.04 only
 
+Added after 0.2.1: the `fedora` base image (Fedora 45), on an Ubuntu host. Other Fedora
+versions and RHEL-family images are not tested.
+
 ## Not verified
 
 - Real harness logins and prompts. CI has no accounts
 - `gh` login in the browser, and pushes to GitHub
 - Zed, or any other real editor
-- Fedora and other systems that are not Debian or Ubuntu, including SELinux
+- Hosts (where `hm` runs) with Fedora or other systems that are not Debian or Ubuntu, including SELinux
 - arm64
 - The sidecar writing to the project with a UID other than the CI runner's
 
