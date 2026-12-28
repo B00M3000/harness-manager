@@ -3,11 +3,11 @@
 # starts, one part at a time, each in a new login. Changes the system it runs on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-hm="$PWD/hm" p="$HOME/ws/smoke" state="$HOME/.fedora-test"; mkdir -p "$state"
+p="$HOME/ws/smoke" state="$HOME/.fedora-test"; mkdir -p "$state"
 fail() { echo "FAILED: $*"; docker logs hm-smoke-docker 2>&1 | tail -30 || true; exit 1; }
 in_c() { docker exec hm-smoke "$@"; }
 enforcing() { [ "$(getenforce)" = Enforcing ] || fail "SELinux is $(getenforce)"; }
-ready() { "$hm" ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +~/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
+ready() { hm ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +~/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
 answers() { [ "$(curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:3456/hello)" = "from the project" ] || fail "port 3456"; }
 serve() { docker exec -d hm-smoke sh -c 'for p in 3456 3457; do python3 -m http.server $p -d www & done; wait'; }
 
@@ -20,8 +20,10 @@ prepare() {
   if [ "$DOCKER_KIND" = moby ]; then sudo dnf -y -q install moby-engine docker-compose docker-buildx >/dev/null; fi
   command -v docker || echo "no Docker yet"
 }
-setup() {
-  "$hm" setup
+install() {   # the .rpm, with the installer, which also runs hm setup
+  HM_DOWNLOAD_URL="file://$PWD/dist/test/ok" bash install.sh
+  rpm -V harness-manager; [ "$(command -v hm)" = /usr/bin/hm ] || fail "not the packaged hm"
+  ls -Z /usr/share/harness-manager/hm
   rpm -qa 'docker*' 'moby*' containerd* container-selinux | sort
   if [ "$DOCKER_KIND" = ce-selinux ]; then
     echo '{"selinux-enabled": true}' | sudo tee /etc/docker/daemon.json
@@ -34,20 +36,20 @@ setup() {
   ! id -nG | grep -w docker >/dev/null || fail "this login already has the docker group, so it tests nothing"
   own="$(id -gn)"; command -v sg || echo "no sg here"
   if sg docker -c "sg $own -c 'id -nG'" | grep -w docker >/dev/null; then echo "docker group route: sg"; else echo "docker group route: sudo"; fi
-  "$hm" ls
+  hm ls
 }
-build() { "$hm" build; docker image ls harness-manager; }
+build() { hm build; docker image ls harness-manager; }
 project() {
   mkdir -p "$p/www"; echo "from the project" > "$p/www/hello"; ls -dZ "$p"
-  "$hm" init "$p" --yes --ports "3456 0.0.0.0:3457:3457" --git-name T --git-email t@example.com
+  hm init "$p" --yes --ports "3456 0.0.0.0:3457:3457" --git-name T --git-email t@example.com
   ready; ls -dZ "$p" "$p/www/hello"
   docker inspect -f '{{.Name}} {{.ProcessLabel}} {{.MountLabel}}' hm-smoke hm-smoke-docker
   ps -eZ | grep -E 'dockerd|containerd|rootlesskit|sleep' | sort -u -k1,1 -k5,5 || true
 }
 enter() {
   mkdir -p "$p/a/b"
-  [ "$(cd "$p/a/b" && "$hm" enter -- pwd)" = "$p/a/b" ] || fail "not in the same folder"
-  (cd "$p" && "$hm" enter -- sh -c 'cat www/hello; echo inside > made-inside; mkdir -p d; mv made-inside d/')
+  [ "$(cd "$p/a/b" && hm enter -- pwd)" = "$p/a/b" ] || fail "not in the same folder"
+  (cd "$p" && hm enter -- sh -c 'cat www/hello; echo inside > made-inside; mkdir -p d; mv made-inside d/')
   [ "$(cat "$p/d/made-inside")" = inside ] && echo outside >> "$p/d/made-inside" || fail "a file from inside, outside"
   [ "$(stat -c %U "$p/d/made-inside")" = "$(id -un)" ] || fail "owner"
   echo new > "$p/made-outside"; in_c cat made-outside || fail "a file made outside later, inside"
@@ -66,13 +68,16 @@ moved() { ls -Z "$p/moved"; in_c cat moved || fail "the moved file cannot be rea
 tools() {
   for h in claude claude@two qwen agy; do printf '%s: ' "$h"; in_c harness "$h" --version | head -1; done
   in_c gh --version | sed -n 1p; in_c gt --version; in_c fj version || echo "built without fj"
-  "$hm" accounts smoke | grep -x 'claude@two' >/dev/null || fail "accounts"
+  hm accounts smoke | grep -x 'claude@two' >/dev/null || fail "accounts"
 }
 acp() {
-  local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' out h
+  local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' h
+  for h in claude qwen agy; do   # all at once, because each waits 20 seconds
+    (echo "$init"; sleep 20) | timeout 50 hm acp smoke "$h" >"$state/$h" 2>"$state/$h.err" &
+  done
+  wait
   for h in claude qwen agy; do
-    out="$( (echo "$init"; sleep 20) | timeout 50 "$hm" acp smoke "$h" 2>"$state/err" || true)"
-    grep -q '"protocolVersion":1' <<<"$out" || fail "$h: no ACP reply: $out $(tail -5 "$state/err")"
+    grep -q '"protocolVersion":1' "$state/$h" || fail "$h: no ACP reply: $(tail -5 "$state/$h" "$state/$h.err")"
     echo "$h answers"
   done
 }
@@ -98,28 +103,31 @@ git_login() {
   docker exec -u git srv-gitea gitea admin user create --admin --username tester --random-password --email t@example.com --must-change-password=false >/dev/null
   tok="$(docker exec -u git srv-gitea gitea admin user generate-access-token --username tester --token-name t --scopes write:repository,write:user --raw | tail -1)"
   curl -fsS -H @<(echo "Authorization: token $tok") -H 'Content-Type: application/json' -d '{"name":"demo","private":true,"auto_init":true}' "$url/api/v1/user/repos" >/dev/null
-  HM_GIT_TOKEN="$tok" "$hm" auth smoke gitea "$url"
+  HM_GIT_TOKEN="$tok" hm auth smoke gitea "$url"
   echo "$url" > "$state/gitea"
   in_c bash -ec 'rm -rf demo; git clone -q "$1" demo; cd demo; date > new; git add .; git commit -qm x; git push -q; git fetch -q' _ "git@$ip:tester/demo.git"
   echo "clone, push and fetch work"
 }
-downup() { "$hm" down smoke; "$hm" ls; "$hm" up smoke; ready; }
+downup() { hm down smoke; hm ls; hm up smoke; ready; }
 kept() {   # after "hm down" and "hm up", or a reboot
   enforcing
-  for _ in $(seq 40); do "$hm" ls | grep '^smoke .* ready ' >/dev/null && break; sleep 3; done; ready
+  for _ in $(seq 40); do hm ls | grep '^smoke .* ready ' >/dev/null && break; sleep 3; done; ready
   [ "$(in_c docker run --rm t)" = built ] || fail "the image in the private Docker is gone"
   in_c curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://docker:8080/ || fail "the container in the private Docker did not come back"
-  in_c harness claude --version; "$hm" accounts smoke | grep -x 'claude@two' >/dev/null || fail "accounts"
+  in_c harness claude --version; hm accounts smoke | grep -x 'claude@two' >/dev/null || fail "accounts"
   serve; answers
   [ ! -f "$state/gitea" ] || in_c git -C demo ls-remote -q || fail "the Git login is gone"
 }
-# The full tests, which expect hm and its completion where the package puts them.
-installed() {
-  sudo dnf -y -q install util-linux-script >/dev/null
-  sudo ln -sf "$hm" /usr/local/bin/hm; sudo cp packaging/completion.bash /usr/share/bash-completion/completions/hm
+update() {   # hm update to a made-up release and back, next to a running project
+  local have ids; have="$(hm version)"; ids() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-smoke hm-smoke-docker; }; ids="$(ids)"
+  HM_DOWNLOAD_URL="file://$PWD/dist/test/new" HM_LATEST=99.0.0 hm update --yes
+  [ "$(hm version)" = 99.0.0 ] || fail "not updated"
+  HM_DOWNLOAD_URL="file://$PWD/dist/test/ok" bash install.sh
+  [ "$(hm version)" = "$have" ] || fail "not back at $have"
+  [ "$(ids)" = "$ids" ] || fail "the update touched a running project"; ready
 }
-smoke() { installed; packaging/smoke-test.sh; }
-init() { installed; packaging/init-test.sh; }
+smoke() { packaging/smoke-test.sh; }
+init() { sudo dnf -y -q install util-linux-script >/dev/null; packaging/init-test.sh; }
 denials() {   # what is new in the audit log since the last time, each kind once
   local all="$state/denials" n
   enforcing; touch "$all"; n="$(wc -l < "$all")"
@@ -128,6 +136,6 @@ denials() {   # what is new in the audit log since the last time, each kind once
   echo "$(($(wc -l < "$all.new") - n)) new"; mv "$all.new" "$all"
 }
 case "${1:-}" in
-  prepare|setup|build|project|enter|moved|tools|acp|inner|port|git_login|downup|kept|smoke|init|denials) "$1" ;;
+  prepare|install|update|build|project|enter|moved|tools|acp|inner|port|git_login|downup|kept|smoke|init|denials) "$1" ;;
   *) echo "no part called ${1:-}" >&2; exit 1 ;;
 esac

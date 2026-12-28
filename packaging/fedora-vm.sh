@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Starts an official Fedora Cloud image in a virtual machine and runs the parts of
-# fedora-test.sh in it, one after the other, as an ordinary user with sudo:
+# fedora-test.sh in it, one after the other, as an ordinary user with sudo. The part
+# "install" installs the .rpm built from this checkout, and must come first:
 #   packaging/fedora-vm.sh RELEASE DOCKER PART...
 # RELEASE is a release and compose, such as 45-1.4. DOCKER is ce (what "hm setup" installs),
 # ce-selinux (the same, with Docker's SELinux support on) or moby (Fedora's own package).
 # "reboot" as a PART restarts the machine. A failed part does not stop the later ones.
-# Needs KVM, qemu, cloud-image-utils and gpgv. Made for a throwaway CI machine.
+# Needs KVM, qemu, cloud-image-utils, gpgv and what build-deb.sh needs. Made for a throwaway CI machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ $# -ge 3 ] || { sed -n '2,8s/^# *//p' "$0" >&2; exit 1; }
+[ $# -ge 3 ] || { sed -n '2,9s/^# *//p' "$0" >&2; exit 1; }
 release="$1" docker="$2"; shift 2
 work="${VM_DIR:-$(mktemp -d)}"; mkdir -p "$work"
 file="Fedora-Cloud-Base-Generic-$release.x86_64.qcow2" sums="Fedora-Cloud-$release-x86_64-CHECKSUM"
 path="fedora/linux/releases/${release%%-*}/Cloud/x86_64/images"
 
+packaging/install-test.sh --releases   # first, because it fails faster
 echo "== the image, checked against Fedora's signed list"
 get() { curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 "$@"; }
 get -o "$work/fedora.gpg" https://fedoraproject.org/fedora.gpg
@@ -51,7 +53,7 @@ wait_up() {   # OLD_BOOT_ID
 }
 wait_up none
 vm 'cloud-init status --wait' </dev/null || true
-git archive --prefix=harness-manager/ HEAD | vm tar x
+tar -c --exclude=./.git . | vm 'mkdir harness-manager && tar -x -C harness-manager'
 
 results=() bad=0
 part() {

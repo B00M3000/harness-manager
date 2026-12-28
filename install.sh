@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or upgrades harness-manager on Debian or Ubuntu:
+# Installs or upgrades harness-manager on Ubuntu or Fedora:
 #   curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | bash
 #
 # HM_INSTALL_VERSION=0.1.0   install that version instead of the latest
@@ -8,9 +8,12 @@ set -euo pipefail
 
 # Everything is in a function, so a download cut off halfway runs nothing.
 main() {
-  local releases=https://github.com/B00M3000/harness-manager/releases base sudo= before
-  command -v apt-get >/dev/null || { echo "This installer needs Debian or Ubuntu. See the README for other systems." >&2; exit 1; }
-  command -v curl >/dev/null || { echo "Install curl first: sudo apt install curl" >&2; exit 1; }
+  local releases=https://github.com/B00M3000/harness-manager/releases base sudo= before='' file install
+  # Fedora first, because it also has a package with apt-get. Its Atomic editions cannot use dnf like this.
+  if [ "$(. /etc/os-release; echo "${ID:-}")" = fedora ] && [ ! -e /run/ostree-booted ]; then file=harness-manager.rpm
+  elif command -v apt-get >/dev/null; then file=harness-manager.deb
+  else echo "hm supports Ubuntu and Fedora (not its Atomic editions), and this is neither. Nothing was installed." >&2; exit 1; fi
+  command -v curl >/dev/null || { echo "Install curl first." >&2; exit 1; }
   if [ "$(id -u)" -ne 0 ]; then
     command -v sudo >/dev/null || { echo "Install sudo, or run this as root." >&2; exit 1; }
     sudo=sudo
@@ -22,15 +25,22 @@ main() {
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
   chmod 755 "$tmp"   # apt reads the file as its own user
   echo "Downloading harness-manager"
-  if ! curl -fsSL --retry 3 -o "$tmp/harness-manager.deb" "$base/harness-manager.deb" \
+  if ! curl -fsSL --retry 3 -o "$tmp/$file" "$base/$file" \
     || ! curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
-    echo "Download failed. Is there a release at $releases ?" >&2; exit 1
+    echo "Download failed. Nothing was installed. Is there a release with $file at $releases ?" >&2; exit 1
   fi
-  (cd "$tmp" && sha256sum --check --quiet SHA256SUMS) || { echo "The download is damaged. Nothing was installed." >&2; exit 1; }
+  # Only the line of the .deb is a plain one; see packaging/build-deb.sh.
+  (cd "$tmp" && sed 's/^# //' SHA256SUMS | grep "^[0-9a-f]*  $file\$" | sha256sum --check --quiet) || { echo "The download is damaged. Nothing was installed." >&2; exit 1; }
 
-  before="$(dpkg-query -W -f '${Version}' harness-manager 2>/dev/null || true)"
-  $sudo apt-get update -qq || true
-  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades "$tmp/harness-manager.deb" </dev/null >"$tmp/log" 2>&1 \
+  if [ "$file" = harness-manager.rpm ]; then
+    before="$(rpm -q --qf '%{VERSION}' harness-manager)" || before=''
+    install=(dnf install -y -q)
+  else
+    before="$(dpkg-query -W -f '${Version}' harness-manager 2>/dev/null || true)"
+    $sudo apt-get update -qq || true
+    install=(env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades)
+  fi
+  $sudo "${install[@]}" "$tmp/$file" </dev/null >"$tmp/log" 2>&1 \
     || { cat "$tmp/log" >&2; exit 1; }
   echo "harness-manager $(/usr/bin/hm version) is installed."
   # An hm linked by hand, from a cloned repository, would keep running the old version.

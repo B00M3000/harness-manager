@@ -25,18 +25,43 @@ jobs:
       - run: packaging/git-login-test.sh
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
-      - name: Test install.sh on clean systems
-        if: matrix.os == 'ubuntu-24.04'   # these run in containers, so once is enough
-        run: |
-          for image in ubuntu:24.04 ubuntu:26.04 debian:13; do
-            docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
-          done
       - run: packaging/smoke-test.sh
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
           name: deb
           path: dist
+
+  # install.sh and hm update on clean systems. Debian is tested, but not promised.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "fedora:44", "fedora:45"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/install-test.sh ${{ matrix.image }}
+
+  # The .rpm in a real Fedora with SELinux enforcing. moby is Fedora's own Docker, which
+  # also confines the containers; ce is the one that "hm setup" installs.
+  fedora:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "44-1.7", docker: moby }
+          - { release: "45-1.4", docker: ce }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} install build project enter tools acp inner port downup update moved reboot kept
 
   # Slower checks run alongside, so they do not hold up a release.
   init:
@@ -63,7 +88,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: package
+    needs: [package, install, fedora]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -81,7 +106,7 @@ jobs:
           # The release may already exist, if it was made on the website.
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" *.deb latest/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" *.deb *.rpm latest/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Install from the published release
