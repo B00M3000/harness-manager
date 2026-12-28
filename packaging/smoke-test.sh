@@ -18,6 +18,8 @@ in_c harness agy --version
 in_c gh --version | sed -n 1p; in_c gt --version; in_c fj version || echo "::warning::built without fj"
 hm accounts smoke | grep -qx 'claude@two'
 
+[ "$(in_c sh -c 'echo $CLAUDE_CONFIG_DIR')" = /home/dev/.accounts/claude/default ]
+
 echo "== ACP"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 for h in claude@one qwen agy; do

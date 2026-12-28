@@ -129,7 +129,7 @@ start_project() {
   if [ -n "$HM_PORTS" ]; then
     mkdir -p "$conf_dir"
     { printf 'services:\n  agent:\n    ports:\n'
-      for p in $HM_PORTS; do printf '      - "%s"\n' "$p"; done; } > "$conf_dir/$PROJECT_NAME.ports.yaml"
+      for p in $HM_PORTS; do [[ "$p" == *:* ]] || p="127.0.0.1:$p:$p"; printf '      - "%s"\n' "$p"; done; } > "$conf_dir/$PROJECT_NAME.ports.yaml"
     files+=(-f "$conf_dir/$PROJECT_NAME.ports.yaml")
   fi
   docker volume create hm-accounts >/dev/null

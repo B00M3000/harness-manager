@@ -37,6 +37,7 @@ if [ -n "${GITHUB_REPO:-}" ]; then
   HM_GIT_TOKEN="$GITHUB_REPO_TOKEN" hm init "$t/gh1" --yes --no-docker --git-host github \
     --repo "git@github.com:$GITHUB_REPO.git" --git-name T --git-email t@example.com | tail -5
   [ -f "$t/gh1/README.md" ] || fail "GitHub clone"
+  docker exec -e HOME=/tmp hm-gh1 git ls-remote -q >/dev/null || fail "GitHub login with another HOME"
 fi
 
 server() {   # KIND IMAGE BINARY PORT

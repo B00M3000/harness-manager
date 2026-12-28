@@ -44,7 +44,8 @@ HM_GIT_TOKEN=... hm init ~/code/app --yes \
 - **Base images:** `node`, `python`, `go`, `rust`, `java`, `ubuntu`, or any
   Debian or Ubuntu based image. The harnesses bring their own Node, so they do
   not replace the one in your image. Projects with the same choices share an image.
-- **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. Logins
+- **Git logins:** `gh`, `gt` (Gitea 28+) and `fj` (Forgejo) are installed. A build skips `fj`
+  if Codeberg is down. Logins
   are stored per project, and `git push` works from every harness. `fj` needs
   Debian 13, Ubuntu 24.04 or newer in your own base image. Add or change
   one later with `hm auth PROJECT github`, or `hm auth PROJECT forgejo URL`.
@@ -107,6 +108,8 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
 - An agent can edit the project's `.git/hooks` and `.git/config`. Running `git`
   on the host afterwards could run what it put there, so use git from
   `hm enter` on projects where agents work unattended.
+
+Contributors and coding agents: start with [AGENTS.md](AGENTS.md).
 
 ## Release
 

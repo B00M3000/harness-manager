@@ -2,7 +2,7 @@
   "agent_servers": {
     "Claude": {
       "type": "custom",
-      "command": "/usr/local/bin/hm",
+      "command": "/usr/bin/hm",
       "args": [
         "acp",
         "myproject",
@@ -11,7 +11,7 @@
     },
     "Claude (work)": {
       "type": "custom",
-      "command": "/usr/local/bin/hm",
+      "command": "/usr/bin/hm",
       "args": [
         "acp",
         "myproject",
@@ -20,7 +20,7 @@
     },
     "Qwen": {
       "type": "custom",
-      "command": "/usr/local/bin/hm",
+      "command": "/usr/bin/hm",
       "args": [
         "acp",
         "myproject",
@@ -29,7 +29,7 @@
     },
     "Antigravity": {
       "type": "custom",
-      "command": "/usr/local/bin/hm",
+      "command": "/usr/bin/hm",
       "args": [
         "acp",
         "myproject",

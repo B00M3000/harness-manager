@@ -80,11 +80,18 @@ RUN old="$(getent passwd "${UID}" | cut -d: -f1)"; [ -z "$old" ] || userdel "$ol
  && useradd -o -u "${UID}" -g dev -m -d /home/dev -s /bin/bash dev \
  && install -d -o dev -g dev /home/dev/.accounts /home/dev/.config /home/dev/.config/git \
  && printf '%s\n' '[ -z "${HM_PROJECT:-}" ] || PS1="\[\e[1;36m\][$HM_PROJECT]\[\e[0m\] \w \$ "' >> /home/dev/.bashrc \
+ && echo 'agy() { harness agy "$@"; }' >> /home/dev/.bashrc \
  && chown dev:dev /home/dev/.bashrc
 
+# GH_PATH makes git call the gh wrapper, so GitHub logins work from every harness.
+# The account folders make plain "claude" or "qwen" in a shell use the default
+# account, which survives hm down.
 # The bundled Node goes last, so a project's own Node wins.
 ENV PATH=/opt/hm/bin:$PATH:/opt/hm/node/bin \
     GIT_CONFIG_GLOBAL=/home/dev/.config/git/config \
+    GH_PATH=/opt/hm/bin/gh \
+    CLAUDE_CONFIG_DIR=/home/dev/.accounts/claude/default \
+    QWEN_HOME=/home/dev/.accounts/qwen/default \
     DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true
 
 # hm up compares this with its own version after an upgrade.

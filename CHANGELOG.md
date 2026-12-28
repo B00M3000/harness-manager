@@ -5,6 +5,13 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- GitHub logins work for `git` inside Antigravity too.
+- Plain `claude`, `qwen` or `agy` in `hm enter` uses the default account, so the
+  login is kept after `hm down`.
+- A bare port in a saved settings file is only opened on this machine.
+- The Zed example uses the path the `.deb` installs to.
+- Documentation for contributors and coding agents.
+
 ## 0.2.0 - 2026-12-28
 
 - `hm enter` opens a shell in a project from its folder, starting it if needed.
