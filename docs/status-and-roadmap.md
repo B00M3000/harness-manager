@@ -20,6 +20,13 @@ On Ubuntu 24.04, across the runs before 0.2.0:
 The plain `ubuntu` base is in the test, but the last completed run stopped before it.
 Check that a later `init` run passed.
 
+Added in 0.2.1, on Ubuntu 26.04:
+
+- `install.sh` in a clean container, with `sudo-rs` as `sudo`, and `hm` from a
+  session without the `docker` group
+- The `package` job on a 26.04 runner: image build, accounts, ACP, and Docker inside a
+  project with the AppArmor profile. `hm init` and Git logins are tested on 24.04 only
+
 ## Not verified
 
 - Real harness logins and prompts. CI has no accounts

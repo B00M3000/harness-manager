@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -20,12 +24,14 @@ jobs:
       - run: packaging/build-deb.sh
       - run: sudo apt-get install -y ./dist/*.deb
       - name: Test install.sh on clean systems
+        if: matrix.os == 'ubuntu-24.04'   # these run in containers, so once is enough
         run: |
-          for image in ubuntu:24.04 debian:13; do
+          for image in ubuntu:24.04 ubuntu:26.04 debian:13; do
             docker run --rm -v "$PWD:/repo:ro" "$image" bash /repo/packaging/install-test.sh
           done
       - run: packaging/smoke-test.sh
       - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-24.04'
         with:
           name: deb
           path: dist

@@ -189,5 +189,13 @@ only when there is one.
 A `.deb` puts everything in `/usr/share/harness-manager` and links `/usr/bin/hm`.
 Images are built on the user's machine because they depend on its UID, base image and
 packages. The `.deb` cannot install Docker from `postinst`, since apt holds its lock
-then, so `hm setup` does it. `install.sh` checks a SHA-256 file from the same release:
-that catches damaged downloads, not a compromised release.
+then, so `hm setup` does it. `install.sh` checks a SHA-256 file from the same release: that catches damaged downloads, not a compromised release.
+
+## Docker group without a new login
+
+`hm setup` adds the user to the `docker` group, but a terminal that is already open
+does not get it. So `hm` restarts itself with the group, using `sg`, or `sudo` to the
+same user where `sg` is missing. `sudo` clears the environment, so `join_docker_group`
+lists the names of the variables to keep; add new ones there. Never pass values that
+way, because the token would show in process lists. The plain `docker` command still
+needs a new login.

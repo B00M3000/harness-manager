@@ -31,15 +31,23 @@ quoted() { local a; for a in "$@"; do printf "'%s' " "${a//\'/\'\\\'\'}"; done; 
 # script cannot give it to its parent. So hm restarts itself with the group.
 # The second sg puts your own group back first, so new files are not owned by docker.
 join_docker_group() {
-  [ -z "${HM_REGROUPED:-}" ] && [ "$(id -u)" -ne 0 ] && command -v sg >/dev/null || return 0
+  [ -z "${HM_REGROUPED:-}" ] && [ "$(id -u)" -ne 0 ] || return 0
   ! id -nG | tr ' ' '\n' | grep -qx docker || return 0
   id -nG "$(id -un)" | tr ' ' '\n' | grep -qx docker || return 0
   export HM_REGROUPED=1
+  if ! command -v sg >/dev/null; then
+    # Not every system has sg (Debian 13 and Ubuntu 26.04 may not). sudo to yourself
+    # also starts with your current groups, but may ask for your password.
+    command -v sudo >/dev/null || return 0
+    exec sudo --preserve-env=HM_REGROUPED,HM_GIT_TOKEN,HM_BASE_IMAGE,HM_PACKAGES,HM_DOCKER,HM_PORTS,HM_MEM,DOCKER_MEM \
+      --preserve-env=DOCKER_HOST,DOCKER_CONTEXT,DOCKER_CONFIG,HOME,PATH,TERM,XDG_CONFIG_HOME \
+      -u "$(id -un)" -- "$here/hm" "$@"
+  fi
   exec sg docker -c "exec sg $(quoted "$(id -gn)") -c $(quoted "exec $(quoted "$here/hm" "$@")")"
 }
 need_docker() {
   command -v docker >/dev/null || die "Docker is not installed. Run: hm setup"
-  docker info >/dev/null 2>&1 || die "Cannot reach Docker. Run hm setup, then log out and back in."
+  docker info >/dev/null 2>&1 || die "Cannot reach Docker. Run hm setup, and check that the Docker service is running."
 }
 slug() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-' | sed 's/^[-_]*//'; }
 
