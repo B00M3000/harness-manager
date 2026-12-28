@@ -64,9 +64,14 @@ hm run myproject claude@work
 hm run myproject qwen
 hm run myproject agy
 hm accounts myproject     # accounts used so far
-hm shell myproject        # plain shell
+hm enter myproject        # a shell inside, like distrobox enter
 hm down myproject         # remove containers; code, logins and images stay
 ```
+
+Inside a project folder, plain `hm enter` finds the project, starts it if needed
+and keeps you in the same subfolder. Run one command with
+`hm enter -- npm test`. Unlike distrobox, your home folder is not shared: only the
+project folder is.
 
 The name after `@` is up to you. Each account keeps its own login, settings and
 history, and asks you to log in the first time.
@@ -101,7 +106,7 @@ reachable from the project container at `docker:PORT`. Skip the daemon with
   able to write to the project folder.
 - An agent can edit the project's `.git/hooks` and `.git/config`. Running `git`
   on the host afterwards could run what it put there, so use git from
-  `hm shell NAME` on projects where agents work unattended.
+  `hm enter` on projects where agents work unattended.
 
 ## Release
 

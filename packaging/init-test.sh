@@ -21,6 +21,17 @@ script -qec "hm init" /dev/null < "$t/answers" | tail -25
 docker port hm-tty1 | grep -q '127.0.0.1:3456' || fail "port"
 [ -z "$(docker ps -q --filter name=hm-tty1-docker)" ] || fail "Docker daemon started"
 
+echo "== enter"
+mkdir -p "$t/tty1/a/b"
+[ "$(cd "$t/tty1/a/b" && hm enter -- pwd </dev/null)" = "$t/tty1/a/b" ] || fail "enter: same folder"
+[ "$(cd / && hm enter tty1 -- pwd </dev/null)" = "$t/tty1" ] || fail "enter: by name"
+hm down tty1 >/dev/null 2>&1
+[ "$(cd "$t/tty1" && hm enter -- sh -c 'echo $HM_PROJECT' </dev/null 2>/dev/null)" = tty1 ] || fail "enter: start when stopped"
+(cd "$t/tty1" && hm enter -- sh -c 'exit 7' </dev/null) && fail "enter: exit code"
+(cd / && hm enter </dev/null 2>/dev/null) && fail "enter: outside a project"
+printf 'echo in-$HM_PROJECT; exit\n' > "$t/keys"
+script -qec "hm enter tty1" /dev/null < "$t/keys" | grep -q 'in-tty1' || fail "enter: interactive"
+
 if [ -n "${GITHUB_REPO:-}" ]; then
   echo "== GitHub, private clone"
   HM_GIT_TOKEN="$GITHUB_REPO_TOKEN" hm init "$t/gh1" --yes --no-docker --git-host github \

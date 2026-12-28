@@ -9,7 +9,8 @@
 # hm auth PROJECT github         log this project in to GitHub
 # hm auth PROJECT gitea URL      log this project in to Gitea (gt)
 # hm auth PROJECT forgejo URL    log this project in to Forgejo (fj)
-# hm shell PROJECT               open a plain shell
+# hm enter [PROJECT] [-- CMD]    open a shell in the project (or run CMD), starting it
+#                                if needed. Inside a project folder, PROJECT is optional
 # hm accounts PROJECT            list the harness accounts you have used
 # hm config PROJECT              show its settings and where they are saved
 # hm down PROJECT                remove its containers; code, logins, images stay
@@ -22,7 +23,7 @@ here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/harness-manager"
 version="$(cat "$here/VERSION")"
 default_base=node:24-trixie
-usage() { sed -n '2,20s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
+usage() { sed -n '2,21s/^# \{0,1\}//p' "$here/hm" >&2; exit 1; }
 die() { echo "$*" >&2; exit 1; }
 not_root() { [ "$(id -u)" -ne 0 ] || die "Run hm as your normal user, not with sudo."; }
 need_docker() {
@@ -67,6 +68,41 @@ finish_settings() {
     || tag="$(printf '%s' "$HM_BASE_IMAGE|$HM_PACKAGES" | sha256sum | cut -c1-12)"
   HM_IMAGE="harness-manager:$tag"
   export PROJECT_DIR PROJECT_NAME HM_BASE_IMAGE HM_PACKAGES HM_IMAGE HM_MEM DOCKER_MEM
+}
+# The project whose folder contains the current one: saved projects, then containers.
+project_here() {
+  local here_dir f dir name best= best_dir=
+  here_dir="$(pwd -P)"
+  while IFS='|' read -r name dir; do
+    [ -n "$dir" ] || continue
+    case "$here_dir/" in "$dir"/*) [ ${#dir} -le ${#best_dir} ] || { best="$name"; best_dir="$dir"; } ;; esac
+  done < <(
+    for f in "$conf_dir"/*.env; do
+      [ ! -f "$f" ] || echo "$(basename "$f" .env)|$(sed -n 's/^PROJECT_DIR=//p' "$f")"
+    done
+    docker ps -aq --filter name='^hm-' | xargs -r docker inspect -f '{{slice .Name 4}}|{{.Config.WorkingDir}}'
+  )
+  [ -n "$best" ] || die "This folder is not in a project. Use: hm enter PROJECT, or create one with: hm init"
+  echo "$best"
+}
+enter_project() {   # [PROJECT] [--] [CMD...]
+  local name= dir at tty=-i
+  if [ $# -gt 0 ] && [ "$1" != -- ]; then name="$1"; shift; fi
+  if [ "${1:-}" = -- ]; then shift; fi
+  [ -n "$name" ] || name="$(project_here)"
+  dir="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$name" 2>/dev/null || true)"
+  if [ "$(docker inspect -f '{{.State.Running}}' "hm-$name" 2>/dev/null || true)" != true ]; then
+    not_root
+    if [ -f "$conf_dir/$name.env" ] || [ -z "$dir" ]; then load_project "$name"; else load_project "$dir"; fi
+    name="$PROJECT_NAME" dir="$PROJECT_DIR"
+    echo "Starting $name" >&2
+    start_project "$name" >&2
+  fi
+  # Same folder as outside, when that is inside the project.
+  at="$(pwd -P)"; case "$at/" in "$dir"/*) ;; *) at="$dir" ;; esac
+  if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
+  [ $# -gt 0 ] || set -- bash
+  exec docker exec "$tty" -w "$at" -e "TERM=${TERM:-xterm}" -e "HM_PROJECT=$name" "hm-$name" "$@"
 }
 build_image() {
   echo "Building $HM_IMAGE from $HM_BASE_IMAGE${HM_PACKAGES:+ plus $HM_PACKAGES}"
@@ -197,9 +233,8 @@ case "${1:-}" in
       gitea|forgejo) [ $# -eq 4 ] || usage; auth_server "$3" "$4" ;;
       *) usage ;;
     esac ;;
-  shell)
-    [ $# -eq 2 ] || usage
-    exec docker exec -it "hm-$2" bash ;;
+  enter|shell)
+    need_docker; shift; enter_project "$@" ;;
   accounts)
     [ $# -eq 2 ] || usage
     docker exec "hm-$2" bash -c 'cd ~/.accounts && for d in */*/; do [ -d "$d" ] || continue; d="${d%/}"; echo "${d/\//@}"; done' ;;

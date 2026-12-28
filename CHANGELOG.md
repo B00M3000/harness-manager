@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- `hm enter` opens a shell in a project from its folder, starting it if needed.
+  `hm shell` still works.
 - Image builds retry downloads, so a short outage no longer fails them.
 
 ## 0.1.0 - 2026-12-28

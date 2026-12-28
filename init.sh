@@ -179,6 +179,6 @@ S
 
 $name is ready.
   hm run $name claude          (or qwen, agy; add @work for another account)
-  hm shell $name
+  hm enter $name               (a shell, like distrobox)
 S
 }

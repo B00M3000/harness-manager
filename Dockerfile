@@ -74,7 +74,9 @@ COPY --from=tools /opt/hm /opt/hm
 RUN old="$(getent passwd "${UID}" | cut -d: -f1)"; [ -z "$old" ] || userdel "$old"; \
     groupadd -o -g "${GID}" dev \
  && useradd -o -u "${UID}" -g dev -m -d /home/dev -s /bin/bash dev \
- && install -d -o dev -g dev /home/dev/.accounts /home/dev/.config /home/dev/.config/git
+ && install -d -o dev -g dev /home/dev/.accounts /home/dev/.config /home/dev/.config/git \
+ && printf '%s\n' '[ -z "${HM_PROJECT:-}" ] || PS1="\[\e[1;36m\][$HM_PROJECT]\[\e[0m\] \w \$ "' >> /home/dev/.bashrc \
+ && chown dev:dev /home/dev/.bashrc
 
 # The bundled Node goes last, so a project's own Node wins.
 ENV PATH=/opt/hm/bin:$PATH:/opt/hm/node/bin \
