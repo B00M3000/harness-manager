@@ -171,7 +171,7 @@ new_side() {
 }
 
 side() {
-  local variant n ip
+  local variant n ip policy
   unset DOCKER_HOST
   choose "$@"
   if [ "$variant" = ufw ]; then sudo ufw allow 22/tcp; sudo ufw --force enable; fi
@@ -214,8 +214,10 @@ side() {
   check "hm-fw twice gives the same rules" bash -c "sudo /usr/share/harness-manager/hm-fw up; sudo /usr/share/harness-manager/hm-fw check"
   check "really" diff "$t/rules-new" <(rules)
   sudo iptables -D DOCKER-USER -j HM-FORWARD
-  refuses "hm setup --check sees a missing rule" "nothing leads to the chain HM-FORWARD.*systemctl restart hm-docker" hm setup --check
-  sudo /usr/share/harness-manager/hm-fw up
+  refuses "hm setup --check sees a missing rule" "nothing leads to the chain HM-FORWARD.*may reach each other.*run: hm setup" hm setup --check
+  check "hm setup puts it back" bash -c "hm setup --yes | grep 'hm is ready'"
+  check "all of them are as before" diff "$t/rules-new" <(rules)
+  same "that restarts nothing either" "$n" systemctl show hm-docker -p MainPID
 
   phase init
   refuses "one folder is not on both sides" "old setup.*" hm init "$OLD" --yes --name again
@@ -230,19 +232,39 @@ side() {
 
   phase use
   new_works "in use"; apart "in use"; old_works "in use"
-  if [ "$variant" = ufw ]; then   # firewalld on Fedora does not do this, and the README says so
-    python3 -m http.server 7009 -d "$NEW" >/dev/null 2>&1 & n=$!
-    ip="$(hd inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' hm-new)"
-    same "a service of this machine" new curl -fsS --retry 5 --retry-all-errors -m 3 "http://$ip:7009/new.txt"
-    fails "ufw hides it from new projects" hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"
-    kill $n
-  fi
+  # What the README says about services of this machine, and about what confines a project without Docker inside.
+  python3 -m http.server 7009 -d "$NEW" >/dev/null 2>&1 & n=$!
+  ip="$(hd inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' hm-new)"
+  same "a service of this machine" new curl -fsS --retry 5 --retry-all-errors -m 3 "http://$ip:7009/new.txt"
+  if [ "$variant" = ufw ] || [ $pkg = rpm ]; then fails "the firewall hides it from the network" in_lan curl -fsS -m 3 http://10.98.7.1:7009/new.txt
+  else same "without a firewall, the network reaches it" new in_lan curl -fsS -m 3 http://10.98.7.1:7009/new.txt; fi
+  if [ "$variant" = ufw ]; then fails "ufw hides it from new projects too" hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"
+  else same "new projects reach it" new hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"; fi
+  kill $n
+  if [ $pkg = rpm ]; then n=; else n=docker-default; fi
+  same "a project without Docker inside is confined by: ${n:-nothing more}" "$n" hd inspect -f '{{.AppArmorProfile}}{{.ProcessLabel}}' hm-two
   check "hm run new claude" bash -c "hm run --new new claude --version | grep '[0-9]'"
   check "ACP in the new project" acp new claude
   check "a DOCKER_HOST of yours does not matter" env DOCKER_HOST=tcp://127.0.0.1:1 hm run new -- true
   check "and with hm's own in it, old projects are still found" env DOCKER_HOST=unix:///run/hm-docker.sock hm run old -- docker version
   echo keep | hm run new -- sh -c 'cat > ~/marker'
   untouched "in use"
+
+  phase no-rules   # another program removed hm's firewall rules
+  n="$(systemctl show hm-docker -p MainPID)" ip="$(address new)" policy="$(sudo iptables -S FORWARD | head -n 1)"
+  sudo iptables -D DOCKER-USER -j HM-FORWARD; sudo iptables -F HM-FORWARD; sudo iptables -P FORWARD ACCEPT
+  same "then new projects reach each other" new hm run two -- curl -fsS -m 3 "http://$ip:8300/new.txt"
+  check "hm stop" hm stop two --yes
+  check "the next start of one says so" bash -c "hm run two -- true 2>&1 | tee /dev/stderr | grep 'two is not kept apart.*(.*new.*hm setup'"
+  refuses "hm setup --check says so" "firewall: .*may reach each other.*run: hm setup" hm setup --check
+  refuses "hm setup asks" "rules are missing" hm setup
+  check "hm setup puts them back" hm setup --yes
+  same "it does not restart hm's Docker" "$n" systemctl show hm-docker -p MainPID
+  agent_lives "with the rules back"; new_works "with the rules back"; apart "with the rules back"
+  sudo iptables $policy
+  check "hm stop" hm stop two --yes
+  same "the next start warns no more" "" bash -c "hm run two -- true 2>&1 | grep 'not kept apart' || true"
+  untouched "with the rules back"
 
   phase restart
   sudo systemctl restart hm-docker; retry 60 hd version

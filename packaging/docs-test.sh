@@ -43,6 +43,9 @@ done
 while IFS= read -r line; do
   [[ "$line" == *"Ubuntu 24.04 and 26.04, and Fedora 44 and 45"* ]] || fail "not the systems of the trial: $line"
 done < <(grep -n 'trial version first, for' README.md docs/*.md)
+for f in README.md docs/migrating.md; do
+  grep -q 'trial version first, for' "$f" && grep -q 'trial is called `v0.3.0`, and the normal version after it gets a new number' "$f" || fail "$f does not say what the trial is"
+done
 # Every program and skill is in the file map of AGENTS.md.
 for f in hm install.sh packaging/* hmlib/*.py guest/* guest/skills/*/SKILL.md completion/*; do
   [ -f "$f" ] && [ "$f" != hmlib/__init__.py ] || continue

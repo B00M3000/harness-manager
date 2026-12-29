@@ -45,7 +45,7 @@ Until all is well: do not run `docker volume prune -a`, see below.
 ## 1. Install the trial version and set up
 
 0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04, and Fedora 44 and 45.
-The normal installer and `hm update` do not offer the trial, so name its number:
+The trial is called `v0.3.0`, and the normal version after it gets a new number. The normal installer and `hm update` do not offer the trial, so name its number:
 
     curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash
     hm --version
@@ -70,7 +70,10 @@ restarts the containers of your old projects, so do that when no agent works.
 On Fedora, it also stops if firewalld has direct rules, or `FirewallBackend=iptables` in `/etc/firewalld/firewalld.conf`. A
 reload of firewalld would then remove the rules that keep new projects apart. Rich rules and policies do the same as direct rules
 and are fine. SELinux and firewalld stay on. `hm` adds one zone to firewalld and does not reload it, so your old projects and your rules do not notice.
-New projects, also isolated ones, reach services of this machine that firewalld hides from your network.
+
+New projects, also isolated ones, reach services of this machine, except those that listen on `localhost` only. On Fedora that includes
+services that firewalld hides from your network. On Ubuntu, `ufw` hides them from new projects too. Without `ufw`, your
+network reaches them as well.
 
 ## 2. Try it with a second clone
 

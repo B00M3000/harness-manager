@@ -46,6 +46,11 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
   nothing uses.
 - **Addresses** come from 10.213.0.0/16, or the next free range up to 10.254. The choice is in `/etc/hm/net` and stays,
   because existing networks have addresses from it.
+- **Other programs can remove these rules**, such as `iptables -F`, or firewalld after a direct rule. Then projects have no internet or can
+  reach each other, and everything else goes on. So `hm setup` looks at the rules each time and puts them back with `hm-fw up`, without a
+  restart. Only root can look at them, and other commands never ask for a password. So a project that starts tries whether it reaches
+  `portd.py` in up to three others, and warns. That takes half a second, so a project that runs already is not tried.
+- **Rejected for now:** a timer that puts the rules back by itself. It would change the firewall without a question.
 - **Rules of yours in `DOCKER-USER`** do not count for new projects, because `HM-FORWARD` comes first there and ends with
   "accept". Behind them, Docker's own rules would drop everything. `hm setup` says so when it finds any.
 - **Old projects** keep the unchanged scripts of 0.2, in the folder `v02` of the package. They are from the newest 0.2, and
@@ -464,9 +469,8 @@ firewalld has its own nftables table. It refuses what no zone of it allows, even
   its rules again, but `hm`'s would be gone, and projects could reach each other.
 - **Ports** of new projects go through `docker-proxy`, a program on the machine. So firewalld counts for them, as ufw does.
 - **Less closed than Ubuntu with ufw:** the target `ACCEPT` also counts for the machine itself. So projects, also isolated ones, reach
-  servers of the machine that firewalld hides from the network, like containers of the machine's Docker. A policy of `hm`'s own that
+  servers of the machine that firewalld hides from the network. ufw hides them from projects too. This is like containers of the machine's Docker. A policy of `hm`'s own that
   refuses them could come later.
-- **`hm setup` looks at `hm`'s rules each time**, and puts them back when something removed them, such as firewalld after a direct rule.
 - **`hm setup --undo`** removes the zone file and the entry in `trusted`. In memory, the empty zone stays until the next reload.
 
 **SELinux stays enforcing, but does not hold back what is in a new project.** `hm-docker` runs without Docker's option

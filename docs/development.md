@@ -217,7 +217,10 @@ and keep the added calls few.
   `docker -H unix:///run/hm-docker.sock ps`. `it.sh` sets `DOCKER_HOST` for its own commands; `hm` ignores that variable.
 - **The packages need the tag, or the commit, in `v02` of `build-deb.sh`.** In a shallow clone, run `git fetch --unshallow --tags` before `build-deb.sh`.
 - **`iptables -F`, or `ufw` and `netfilter-persistent` when they load rules,** can remove the lines that lead to `HM-FORWARD`. New
-  projects then have no internet. `hm setup --check` sees it, and `systemctl restart hm-docker` repairs it.
+  projects then have no internet or can reach each other. `hm setup --check` sees it, and `hm setup` repairs it without a restart.
+- **`start_new_session` does not protect a command from Ctrl-C at once.** Between the fork and `setsid` it is still in the group of
+  the terminal, and a Ctrl-C then ends it before it has begun. `run_apart` in `docker.py` starts it again. The job `move` presses
+  Ctrl-C hundreds of times for this.
 - **A server in the tests** that keeps its files in a host folder needs `--userns=host` to find them
   under the same user after the remap. Never use that for a project. Only the container that fills
   `hm-tools` has it too, so that no project owns those files.

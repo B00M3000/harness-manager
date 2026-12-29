@@ -147,7 +147,8 @@ direct() {   # the owner adds a direct rule after hm setup. firewalld then remov
   says_no "firewalld has direct rules.*Nothing was changed" hm setup --yes
   sudo firewall-cmd -q --direct --remove-rule $rule; sudo firewall-cmd -q --permanent --direct --remove-rule $rule
   sudo rm -f /etc/firewalld/direct.xml /etc/firewalld/direct.xml.old
-  says_no "nothing leads to the chain HM-FORWARD" hm setup --check
+  says_no "nothing leads to the chain HM-FORWARD.*run: hm setup" hm setup --check
+  if reaches "$(address new hm_docker)" 19999 hm run iso --; then echo "without the rules, iso reaches new"; else echo "without the rules, iso does not reach new"; fi
   machine > "$state/machine"; hm setup --yes; untouched "hm setup after a direct rule"
   works "hm setup after a direct rule"; serve; answers; hm setup --check
   [ "$(ids)" = "$before" ] || fail "a project restarted"

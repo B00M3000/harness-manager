@@ -23,7 +23,7 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
 - Needs Ubuntu 24.04 or 26.04, or Fedora 44 or 45. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
 - On Fedora, SELinux and firewalld stay on. `hm setup` adds the zone `hm-projects` to firewalld and does not reload it. A port
   of a new project that is open to your network now also needs `firewall-cmd --add-port`, as it needs `ufw allow` on Ubuntu.
-  New projects, also isolated ones, reach services of this machine that firewalld hides from your network.
+  New projects, also isolated ones, reach services of this machine that firewalld hides from your network. `ufw` on Ubuntu hides them from both.
 
 What works differently in new projects:
 

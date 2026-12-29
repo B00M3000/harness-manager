@@ -5,7 +5,8 @@
   serve PORT                   what the two above talk to: a web server that also answers line by line
   inside LOG                   runs in the old project: its private Docker, and the internet
   terminal hangup|ctrl-c TEXT... -- COMMAND...
-                               runs it on a terminal. When TEXT appears, the terminal goes away or gets a Ctrl-C.
+                               runs it on a terminal. When TEXT appears, the terminal goes away or gets a Ctrl-C,
+                               and from the second TEXT on hundreds of them, for most of a second.
                                Ends when the command has ended, with its exit code
   summary FOLDER               failures by phase, from *.probe and the file phases. Exit code 1 if there are any"""
 import collections
@@ -17,6 +18,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import termios
 import threading
 import time
 import urllib.request
@@ -96,6 +98,15 @@ def terminal(do, *words):
     if pid == 0:
         os.execvp(words[at + 1], words[at + 1:])
     shown, seen = b"", 0
+    how = termios.tcgetattr(screen)
+    how[3] |= termios.NOFLSH   # a Ctrl-C does not throw away what is not read yet
+    termios.tcsetattr(screen, termios.TCSANOW, how)
+
+    def press(times):
+        with contextlib.suppress(OSError):   # it has ended by itself
+            for _ in range(times):
+                os.write(screen, b"\x03")
+                time.sleep(0.002)
 
     def more():
         nonlocal shown
@@ -115,13 +126,14 @@ def terminal(do, *words):
             time.sleep(1)   # so it is in the middle of what it said. The second one must not come too late
         if do == "hangup":
             os.close(screen)
-        else:
-            with contextlib.suppress(OSError):   # it has ended by itself
-                os.write(screen, b"\x03")
+        elif text == words[0]:
+            press(1)
+        else:   # some come at the moment in which hm starts a command. Once, one of those kept the old project from starting again
+            threading.Thread(target=press, args=[300], daemon=True).start()
     while do != "hangup" and more():
         pass
     code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-    print(shown.decode(errors="replace").replace("\r", ""))
+    print(shown.decode(errors="replace").replace("\r", "").replace("^C", ""))
     return 2 if found < 0 else code
 
 
