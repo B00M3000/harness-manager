@@ -15,3 +15,5 @@ _acpx() {
   mapfile -t COMPREPLY < <(compgen -W "$words" -- "$2")
 }
 complete -o default -F _acpx acpx
+# hm-msg has one subcommand.
+complete -W ls hm-msg
