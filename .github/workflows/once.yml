@@ -1,0 +1,127 @@
+# TEMPORARY: runs only on the branch release-026. One-off checks next to package.yml.
+name: once
+on:
+  push:
+    branches: [release-026]
+concurrency: { group: once-026, cancel-in-progress: true }
+permissions:
+  contents: read
+env:
+  READY_025: cf57f18080015119bd19e20656ff9564b065d34b
+jobs:
+  # A GitHub with the pre-release v0.3.0: the normal ways must still give the newest 0.2.x.
+  pre-release:
+    strategy:
+      fail-fast: false
+      matrix: { image: ["ubuntu:24.04", "ubuntu:26.04", "fedora:44", "fedora:45"] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - run: .github/once-pre.sh make
+      - run: docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/.github/once-pre.sh test
+  # 0.2.5 as it will be published, then hm update to this as 0.2.6, next to a running project.
+  from-025-running:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - run: &made |
+          set -x
+          git config user.name x; git config user.email x@example.com
+          git checkout -q --detach "$READY_025"; echo 0.2.5 > VERSION; git commit -qam "as 0.2.5"; git tag v0.2.5
+          git checkout -q "$GITHUB_SHA"; echo 0.2.6 > VERSION; packaging/build-deb.sh
+          cat dist/latest/SHA256SUMS; [ "$(grep -vc '^#' dist/latest/SHA256SUMS)" = 1 ]
+      - run: packaging/upgrade-test.sh 0.2.5
+  # The Docker of the owner's machine, and the other Ubuntu.
+  from-022-docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, docker: 29.10.2 }
+          - { os: ubuntu-26.04, docker: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - if: matrix.docker != ''
+        run: |
+          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+          sudo apt-get remove -y -qq moby-engine moby-cli moby-buildx moby-compose moby-containerd moby-runc >/dev/null 2>&1 || true
+          sudo VERSION=${{ matrix.docker }} sh /tmp/get-docker.sh; sudo systemctl restart docker
+          [ "$(docker version -f '{{.Server.Version}}')" = ${{ matrix.docker }} ]
+      - run: docker version; docker compose version
+      - run: packaging/build-deb.sh
+      - run: packaging/upgrade-test.sh 0.2.2
+      - if: always()
+        run: .github/once-limits.sh
+  from-025-clean:
+    strategy:
+      fail-fast: false
+      matrix: { image: ["ubuntu:24.04", "ubuntu:26.04"] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - run: *made
+      - run: |
+          mkdir old; git archive v0.2.5 | tar -x -C old; (cd old; packaging/build-deb.sh)
+          sed 's/^## Unreleased$/## Unreleased\n\n## 0.2.6 - 2030-01-01/' CHANGELOG.md > dist/latest/CHANGELOG.md
+          cat > t.sh <<'S'
+          set -euo pipefail
+          apt-get update -qq; apt-get install -y -qq sudo curl ca-certificates >/dev/null
+          useradd -m dev; echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev
+          su dev -c "cat /repo/old/install.sh | HM_SKIP_SETUP=1 HM_DOWNLOAD_URL=file:///repo/old/dist/latest bash"
+          [ "$(hm version)" = 0.2.5 ]; ! grep -q rpm /usr/share/harness-manager/update.sh
+          su dev -c "HM_DOWNLOAD_URL=file:///repo/dist/latest HM_LATEST=0.2.6 hm update --yes" </dev/null 2>&1 | tee /tmp/out
+          [ "$(hm version)" = 0.2.6 ]; grep -q 'Fedora is supported' /tmp/out; ! grep -q 'Agents work together' /tmp/out
+          grep -q rpm /usr/share/harness-manager/update.sh; echo "0.2.5 to 0.2.6 passed"
+          S
+          docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/t.sh
+  same-files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          packaging/build-deb.sh
+          cat > same.sh <<'S'
+          set -euo pipefail
+          dnf -y -q install dpkg cpio diffutils findutils >/dev/null
+          cd "$(mktemp -d)"; mkdir deb rpm; l=/repo/dist/latest
+          dpkg-deb -x $l/harness-manager.deb deb; (cd rpm; rpm2cpio $l/harness-manager.rpm | cpio -idm --quiet)
+          (cd $l; sed 's/^# //' SHA256SUMS | grep -E '  harness-manager[.](deb|rpm)$' | sha256sum --check)
+          for a in deb rpm; do (cd $a; find . ! -type d ! -path './etc/*' -printf '%M %p %l\n' | sort; find . -type f ! -path './etc/*' | sort | xargs sha256sum) > $a.list; done
+          cat deb.list; diff deb.list rpm.list
+          for f in acpx acpx-completion.bash claude-worker qwen-models complete.sh skills/hm-agents/SKILL.md; do grep -q "harness-manager/$f " rpm.list; cmp "/repo/$f" "rpm/usr/share/harness-manager/$f"; done
+          dnf -y -q install $l/harness-manager.rpm; rpm -V harness-manager; rpm -qf /usr/share/harness-manager/skills /usr/share/harness-manager/skills/hm-agents
+          dnf -y -q remove harness-manager; test ! -e /usr/share/harness-manager; test ! -e /usr/share/doc/harness-manager
+          echo "same files, nothing left behind"
+          S
+          docker run --rm -v "$PWD:/repo:ro" fedora:45 bash /repo/same.sh
+  more-fedora:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "44-1.7", docker: ce, parts: "build project enter tools acp agents inner port git_login downup update moved reboot kept" }
+          - { release: "45-1.4", docker: moby, parts: "build project enter tools acp agents inner port git_login downup update moved reboot kept" }
+          - { release: "45-1.4", docker: ce-selinux, parts: "build project enter tools acp agents inner port git_login downup update moved reboot kept" }
+          - { release: "45-1.4", docker: ce-selinux, parts: "smoke" }
+          - { release: "44-1.7", docker: moby, parts: "smoke" }
+          - { release: "45-1.4", docker: ce-selinux, parts: "init" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/build-deb.sh
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ${{ matrix.docker }} install ${{ matrix.parts }}

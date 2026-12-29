@@ -78,6 +78,10 @@ if [ "$from" != 0.1.0 ]; then
   diff <(echo "$old_state"; echo "$plain_state") <(state old; state plain) || fail "hm up without hm build touched a running project"
   docker update --pids-limit 2048 hm-plain >/dev/null; docker stop hm-plain >/dev/null; hm up plain
   [ "$(limit plain)" = 16384 ] || fail "a stopped project starts with the limit $(limit plain)"
+else   # TEMPORARY: what happens to them from 0.1.0
+  for p in plain old; do hm up "$p"; echo "REPORT 0.1.0: hm up $p without hm build, limit $(limit "$p")"; done
+  diff <(echo "$plain_state") <(state plain) && echo "REPORT 0.1.0: plain kept" || echo "REPORT 0.1.0: plain REPLACED"
+  diff <(echo "$old_state") <(state old) && echo "REPORT 0.1.0: old kept" || echo "REPORT 0.1.0: old REPLACED"
 fi
 hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
