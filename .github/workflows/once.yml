@@ -1,0 +1,27 @@
+# TEMPORARY: only on release-026. The Docker of the owner's machine, and the other Ubuntu.
+name: once
+on: { push: { branches: [release-026] } }
+permissions: { contents: read }
+jobs:
+  from-022-docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, docker: 29.10.2 }
+          - { os: ubuntu-26.04, docker: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - if: matrix.docker != ''
+        run: |
+          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+          sudo apt-get remove -y -qq moby-engine moby-cli moby-buildx moby-compose moby-containerd moby-runc >/dev/null 2>&1 || true
+          sudo VERSION=${{ matrix.docker }} sh /tmp/get-docker.sh; sudo systemctl restart docker
+          [ "$(docker version -f '{{.Server.Version}}')" = ${{ matrix.docker }} ]
+      - run: docker version; docker compose version
+      - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
+      - run: packaging/build-deb.sh
+      - run: packaging/upgrade-test.sh 0.2.2
