@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from hmlib import accounts, cli, config, disk, docker, move, old, project, setup
+from hmlib import accounts, cli, config, disk, docker, move, old, project, setup, versions
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import FakeDocker, HmTest
@@ -295,6 +295,7 @@ class Moves(MoveTest):
         p = config.load("app")
         self.assertEqual((p.dir, p.image, p.docker, p.memory, p.ports, p.packages, p.extra),
                          (self.app, "node:24-trixie", True, "12g", [3000, "0.0.0.0:8080:80"], ["redis-server"], {"from": "0.2"}))
+        self.assertEqual((p.made_by, p.version), (versions.own(),) * 2)
         self.assertEqual(self.tree(self.accounts), {
             "claude/default/settings.json": '{"old": 1}', "claude/default/projects/-ws-oauth-token/1.jsonl": "one\ntwo\n", "claude/default/history.jsonl": "old\n",
             "claude/default/latest": "-> /home/dev/.accounts/claude/default/1.txt", "qwen/default/.env": "KEY=k\n", "agy/default/.gemini/antigravity-cli/conversations/a": "a"})

@@ -128,6 +128,7 @@ side_of() { hm ls 2>/dev/null | awk -v p="$1" '/^Old setup/ {old=1} $1 == p {pri
 new_app_works() {
   same "$1: the old containers are the same, and stopped" "$app_ids false false" bash -c "$(declare -f ids); echo \"\$(ids) \$(docker inspect -f '{{.State.Running}}' hm-app hm-app-docker | xargs)\""
   same "$1: it is a new project" new side_of app
+  same "$1: it has the version of this hm, and hm ls says so" "$(cat /usr/share/harness-manager/ID) none" bash -c "hm ls app --json | jq -r '\"\(.build) \(.needs // \"none\")\"'"
   same "$1: in the same folder" "$APP" bash -c "cd '$APP' && hm run -- pwd"
   check "$1: Docker in it" retry 90 hm run app -- docker version
   hd exec -d -u dev -w "$APP" hm-app python3 -m http.server 8125
