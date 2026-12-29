@@ -158,6 +158,24 @@ def _ensure(p):
             address, outside, inside = config.port_parts(port)
             other = f"{'' if address == '127.0.0.1' else address + ':'}{_other(outside)}:{inside}"
             ui.warn(f"Port {port} is not open. {e}\nTo do that: hm set {p.name} port-={inside} port+={other}")
+    if not _running(found):
+        with suppress(HmError):
+            _see_that_it_is_apart(p)
+
+
+# portd.py listens in every project. When hm's firewall rules are there, no other project gets an answer from it.
+KNOCK = 'for a; do timeout 0.5 bash -c "exec 3<>/dev/tcp/$a/19999" & done; for j in $(jobs -p); do wait "$j" && exit 0; done; exit 1'
+
+
+def _see_that_it_is_apart(p):
+    """Another program can remove hm's firewall rules, and everything goes on without them. Only root can look at the rules,
+    so this tries whether the project reaches others that run."""
+    found = {}
+    for name in docker.run(["ps", "--filter", "label=hm.role=project", "--format", "{{.Names}}"], check=False, quiet=True).split():
+        its = (docker.inspect(name) or {}).get("NetworkSettings") if name != p.container and len(found) < 3 else None
+        found |= {name.removeprefix("hm-"): n["IPAddress"] for n in ((its or {}).get("Networks") or {}).values() if n.get("IPAddress")}
+    if found and docker.try_run(plan.exec_args(p, ["bash", "-c", KNOCK, "bash", *found.values()], tty=False, cwd="/", interactive=False))[0] == 0:
+        ui.warn(f"WARNING: {p.name} is not kept apart from your other new projects ({', '.join(found)}). Something removed hm's firewall rules. To put them back: hm setup")
 
 
 def _check_dir(p):

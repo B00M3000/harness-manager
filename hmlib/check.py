@@ -52,7 +52,7 @@ def _service(test, info):
         ui.checked(None, f"hm's Docker still runs version {info.get('ServerVersion')}, and {have} is installed", f"to change to it, run: {restart}")
     said, code = setup._sh("sudo", setup.FIREWALL, "check", check=False)
     for line in said.splitlines() or ["hm's rules" if code == 0 else "hm could not look at it"]:
-        test(code == 0, f"firewall: {line}", f"firewall: {line}", f"try: {restart}")
+        test(code == 0, f"firewall: {line}", f"firewall: {line}", "new projects may reach each other, or have no network. To put hm's rules back, run: hm setup")
     for line in setup._your_rules():
         ui.checked(None, line)
 

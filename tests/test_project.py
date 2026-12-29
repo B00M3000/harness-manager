@@ -1,5 +1,6 @@
 import fcntl
 import os
+import re
 import subprocess
 import stat
 import threading
@@ -174,6 +175,28 @@ class Running(ProjectTest):
         project.ensure_running(self.p)
         self.assertEqual({c["State"] for c in self.docker.containers.values()}, {"running"})
         self.assertEqual(self.docker.find("create") + self.setups(), [])
+
+    def test_says_when_projects_are_not_kept_apart(self):
+        """hm's firewall rules can go away while everything runs. Only root sees them, so a start of a project tries it."""
+        other = Project("other", "", "node", isolated=True)
+        config.save(other)
+        self.made(other)
+        self.made()
+        self.docker.on("container inspect hm-other", out='[{"NetworkSettings": {"Networks": {"hm-other": {"IPAddress": "10.213.1.2"}}}}]')
+        for reached in (True, False):
+            self.docker.on("exec hm-app bash 10.213.1.2", code=0 if reached else 1)
+            self.docker.containers["hm-app"]["State"] = "exited"
+            self.docker.calls.clear()
+            self.err.truncate(0)
+            project.ensure_running(self.p)
+            self.assertEqual([c[-1] for c in self.docker.find("exec")], ["10.213.1.2"])
+            self.assertIs(bool(re.search(r"WARNING: app is not kept apart from .*\(other\)(?s:.*)hm setup", self.err.getvalue())), reached)
+        self.docker.calls.clear()
+        project.ensure_running(self.p)   # it runs already: no command of yours waits for this
+        self.assertEqual(self.docker.find("exec"), [])
+        self.docker.containers["hm-app"]["State"] = "exited"
+        self.docker.on("container inspect hm-other", err="something", code=1)
+        project.ensure_running(self.p)   # a problem with another project does not matter
 
     def test_makes_a_pruned_one_again(self):
         self.made()

@@ -119,7 +119,7 @@ class Machine(HmTest):
             (self.etc / name).write_text(OTHERS if name.startswith("sub") else "")
         self.ran, self.user, self.accepts, self.starts, self.out = [], False, True, True, io.StringIO()
         (self.etc / "os-release").write_text("NAME=Ubuntu\nID=ubuntu\n")
-        self.direct = ""
+        self.direct, self.can_repair = "", True
         self.version, self.active, self.addresses, self.firewall, self.rules = "28.0.4", set(), "", "", ""
         self.service(False)
         for target, name, value in (
@@ -162,11 +162,17 @@ class Machine(HmTest):
         elif args[:2] == ["sh", "-c"] and "--direct" in args[2]:
             code, out = (1, "") if self.direct is None else (0, self.direct)
         elif args[0] == setup.FIREWALL:
+            if args[1] == "up":
+                self.fw_up()
             code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
         elif args[0] not in ("groupadd", "usermod", "curl", "journalctl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
             self.assertTrue(all(a.startswith(str(self.etc)) for a in args[1:] if a.startswith("/")), args)
             return subprocess.run(args, input=input, text=text, stdout=stdout)
         return subprocess.CompletedProcess(argv, code, out)
+
+    def fw_up(self):
+        if self.can_repair:
+            self.firewall = ""
 
     def systemctl(self, verb, *args):
         if verb == "is-active":
@@ -182,7 +188,7 @@ class Machine(HmTest):
                 raise self.starts
             self.service(self.starts)
             if self.starts:
-                self.firewall = ""   # it runs hm-fw up
+                self.fw_up()
         return 0
 
     def files(self):
@@ -309,7 +315,7 @@ class Setup(Machine):
         self.setup("--yes")
 
     def check_text(self):
-        self.out.truncate(0)
+        self.out = io.StringIO()
         self.setup("--check")
         return self.out.getvalue()
 
@@ -364,28 +370,52 @@ class Setup(Machine):
 
     def test_firewall_rules_that_are_gone_come_back(self):
         """Such as after a reload of firewalld with a direct rule, that was added after hm setup."""
-        self.setup("--yes")
-        before = self.files()
-        self.firewall = "nothing leads to the chain HM-FORWARD\n"
-        self.ran.clear()
-        with self.assertRaisesRegex(HmError, "nothing was changed"):
-            self.setup()
-        self.assertRegex(self.out.getvalue(), "(?s)firewall rules are missing.*nothing leads to the chain HM-FORWARD.*hm-docker restarts")
-        self.assertEqual(self.services(), [])
-        self.setup("--yes")
-        self.assertEqual((self.services()[-1], self.firewall, self.files()), ("restart hm-docker", "", before))
+        for prepare in (lambda: None, self.fedora):
+            prepare()
+            self.setup("--yes")
+            before = self.files()
+            self.firewall = "nothing leads to the chain HM-FORWARD\n"
+            self.assertEqual(self.setup("--check"), 1)
+            self.assertRegex(self.out.getvalue(), "nothing leads to the chain HM-FORWARD.*(?s:.*)may reach each other.*run: hm setup")
+            self.ran.clear()
+            self.out = io.StringIO()
+            with self.assertRaisesRegex(HmError, "nothing was changed"):
+                self.setup()
+            self.assertRegex(self.out.getvalue(), "(?s)firewall rules are missing.*nothing leads to the chain HM-FORWARD.*Nothing restarts")
+            self.assertNotIn("up", [c[-1] for c in self.ran])
+            self.assertNotIn("hm is ready", self.out.getvalue())
+            self.setup("--yes")
+            self.assertEqual((self.services(), self.firewall, self.files()), ([], "", before))   # no restart, so no port closes
+            self.assertIn("hm is ready", self.out.getvalue())
+            self.ran.clear()
+            self.setup()   # now there is nothing to do
+            self.assertNotIn("up", [c[-1] for c in self.ran])
         self.assert_machine_untouched()
-        self.ran.clear()
-        self.setup()   # now there is nothing to do
-        self.assertEqual(self.services(), [])
+
+    def test_rules_that_do_not_come_back(self):
+        self.setup("--yes")
+        self.out = io.StringIO()
+        self.firewall, self.can_repair = "the rules in HM-FORWARD are not hm's\n", False
+        with self.assertRaisesRegex(HmError, "could not put its firewall rules back: the rules in HM-FORWARD.*may reach each other"):
+            self.setup("--yes")
+        self.assertNotIn("hm is ready", self.out.getvalue())
 
     def test_rules_that_hm_cannot_look_at(self):
         self.setup("--yes")
-        self.out.truncate(0)
+        self.out = io.StringIO()
         self.firewall = "\n"   # it failed and said nothing, as without a password for sudo
-        with self.assertRaisesRegex(HmError, "could not look at its firewall rules.*Nothing was changed"):
+        with self.assertRaisesRegex(HmError, "could not look at its firewall rules"):
             self.setup("--yes")
         self.assertNotIn("hm is ready", self.out.getvalue())
+
+    def test_a_restart_that_would_stop_projects_says_so(self):
+        self.setup("--yes")
+        self.config.write_text("{}")
+        for on, words in ((True, "Agents go on"), (False, "live-restore off, so this stops your new projects")):
+            self.docker.info["LiveRestoreEnabled"] = on
+            with self.assertRaisesRegex(HmError, "nothing was changed"):
+                self.setup()
+            self.assertRegex(self.out.getvalue(), f"hm-docker restarts. .*{words}")
 
     def test_a_service_without_the_safety_rules_is_not_good(self):
         self.docker.info["LiveRestoreEnabled"] = False
@@ -492,7 +522,7 @@ class Undo(Machine):
 
 class Check(Machine):
     def check(self, code):
-        self.out.truncate(0)
+        self.out = io.StringIO()
         with mock.patch.object(os, "access", return_value=True), mock.patch.object(project, "APPARMOR_PROFILE", "/"):
             real = os.path.exists
             with mock.patch.object(os.path, "exists", lambda path: str(path).startswith("/dev/") or real(path)):
@@ -514,7 +544,7 @@ class Check(Machine):
         self.assertIn("not set up: run: hm setup", self.check(1))
         self.setup("--yes")
         self.firewall = "the rules in HM-FORWARD are not hm's\n"
-        self.assertRegex(self.check(1), "PROBLEM  firewall: the rules .*sudo systemctl restart hm-docker")
+        self.assertRegex(self.check(1), "PROBLEM  firewall: the rules .*may reach each other.*run: hm setup")
         self.firewall = ""
         self.docker.info["LiveRestoreEnabled"] = False
         self.assertIn("PROBLEM  a restart of hm's Docker stops all projects", self.check(1))

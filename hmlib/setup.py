@@ -266,6 +266,8 @@ def setup(argv):
     if lines:
         ui.confirm(lines, args.yes)
         change()
+    _put_rules_back(args.yes)
+    if lines:
         for line in _your_rules():
             ui.note(line)
     waiting = old.names()
@@ -432,23 +434,36 @@ def _has_user():
 
 
 def _missing_rules():
-    """Lines for plan() when something took hm's firewall rules away, such as firewalld after you gave it a direct rule.
-    Everything goes on without them, so nobody would notice that projects can reach each other."""
+    """What is wrong with hm's firewall rules, one line for each thing."""
     said, code = _sh("sudo", FIREWALL, "check", check=False)
     if code == 0:
         return []
     if not said.strip():
-        raise HmError("hm could not look at its firewall rules, so it does not know whether they still keep your new projects apart. Nothing was changed.")
-    return ["Some of hm's firewall rules are missing. They keep your new projects apart, and let them reach the network:", *(f"  {line}" for line in said.splitlines()),
-            f"hm puts them back, with sudo. For that, {SERVICE} restarts. Agents go on, but the ports of your new projects are closed for a few seconds."]
+        raise HmError("hm could not look at its firewall rules, so it does not know whether they still keep your new projects apart. Try again: hm setup")
+    return said.splitlines()
+
+
+def _put_rules_back(yes):
+    """Other programs can remove them, such as firewalld after you gave it a direct rule. Everything goes on without them, so
+    nobody would notice that projects can reach each other. Nothing restarts for this, so no port closes either."""
+    missing = _missing_rules()
+    if not missing:
+        return
+    ui.confirm(["Some of hm's firewall rules are missing. They keep your new projects apart, and let them reach the network:", *(f"  {line}" for line in missing),
+                "Another program removed them. hm puts them back, with sudo. Nothing restarts."], yes)
+    _sh("sudo", FIREWALL, "up", check=False)
+    missing = _missing_rules()
+    if missing:
+        raise HmError(f"hm could not put its firewall rules back: {', '.join(missing)}. Your new projects may reach each other. Until that is solved, stop those that must not: hm stop PROJECT")
 
 
 def plan():
     """Lines that say what change() would do; none when there is nothing to do. Changes nothing."""
     files, new = _files(), not os.path.islink(ENABLED)
     changed = [path for path, now, wanted in files if now != wanted]
-    if not (new or changed or not _has_user()) and _answers():
-        return _missing_rules()
+    info = _answers()
+    if not (new or changed or not _has_user()) and info:
+        return []
     net = _saved_net() or files[2][2].strip().partition("=")[2]
     if not new and not changed:
         return ["hm's Docker service does not answer. hm starts it again, with sudo."]
@@ -471,7 +486,8 @@ def plan():
     lines += [f"Free disk space: {disk.free() / disk.GB:.0f} GB. hm's images take about {disk.IMAGES // disk.GB} GB.", "",
               "The Docker that this machine has does not change or restart. Its containers, images and volumes stay as they are."]
     if not new:
-        lines.append(f"{SERVICE} restarts. Agents go on, but the ports of your new projects are closed for a few seconds.")
+        lines.append(f"{SERVICE} restarts. " + ("Agents go on, but the ports of your new projects are closed for a few seconds." if not info or info.get("LiveRestoreEnabled") else
+                     "Somebody turned its setting live-restore off, so this stops your new projects, with everything that runs in them."))
     return lines
 
 
