@@ -43,6 +43,12 @@ if threads; then fail "3000 threads fit in the old limit, so this would not test
 home="$(basename "$HOME")"; grep -q check_folder "$old/hm" && home=''
 [ -z "$home" ] || { hm up "$HOME" --no-docker; docker exec "hm-$home" sh -c 'echo token > ~/.config/stand-in'; }
 running="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)"
+# A stopped project, and a terminal that is open during the upgrade.
+mkdir -p "$HOME/ws/idle"; hm up "$HOME/ws/idle" --no-docker; docker stop hm-idle >/dev/null
+idle="$(docker inspect -f '{{.Id}} {{.State.FinishedAt}}' hm-idle)"
+mkfifo /tmp/keys; script -qfc "docker exec -it -w $HOME/ws/plain hm-plain bash" /tmp/screen < /tmp/keys >/dev/null & exec 7>/tmp/keys
+screen() { for _ in {1..100}; do ! grep -q "$1" /tmp/screen || return 0; sleep 0.2; done; fail "the open terminal does not show $1: $(tail -c 500 /tmp/screen)"; }
+echo 'mine=$$; echo "terminal-$((1 + 1))"' >&7; screen terminal-2
 
 check() {   # WHEN
   cmp /tmp/before.env "$conf" || fail "settings changed $1"
@@ -60,12 +66,51 @@ if [ "$new" = "$from" ]; then   # between releases, the local build still has th
   dpkg-deb --root-owner-group -b "$latest/pkg" "$latest/harness-manager.deb" >/dev/null
   (cd "$latest" && sha256sum harness-manager.deb > SHA256SUMS)
 fi
-if [ -e "$old/update.sh" ]; then HM_DOWNLOAD_URL="file://$latest" HM_LATEST="$new" hm update --yes
+if [ -e "$old/update.sh" ]; then HM_DOWNLOAD_URL="file://$latest" HM_LATEST="$new" hm update --yes 2>&1 | tee /tmp/update
 else HM_DOWNLOAD_URL="file://$latest" bash install.sh; fi
 [ "$(hm version)" = "$new" ] || fail "the local build is not installed"
 [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)" = "$running" ] || fail "the upgrade touched a running project"
 check "after the upgrade"
 [ "$(state old) $(state plain)" = "$old_state $plain_state" ] || fail "the upgrade touched a session"
+[ "$(docker inspect -f '{{.Id}} {{.State.FinishedAt}}' hm-idle)" = "$idle" ] || fail "the upgrade started a stopped project"
+
+# What is new is in the running projects now, without a restart. With 0.1.0, which has no hm update, hm enter brings it.
+brought() {   # PROJECT
+  local c="hm-$1" d
+  [[ "$(docker exec "$c" cat /opt/hm/additions/record)" = "$new complete "* ]] || fail "$1 did not get what is new: $(docker exec "$c" cat /opt/hm/additions/record; cat "$HOME/.cache/harness-manager/$1.log")"
+  [ "$(docker exec "$c" acpx --version)" = "$(sed -n 's/^ARG ACPX_VERSION=//p' Dockerfile)" ] || fail "no acpx in $1"
+  docker exec "$c" harness agy --version >/dev/null || fail "Antigravity does not start in $1"
+  for d in /etc/claude-code/.claude /home/dev/.agents /home/dev/.accounts/agy/default/.agents; do
+    docker exec "$c" grep -q '^name: hm-agents$' "$d/skills/hm-agents/SKILL.md" || fail "no skill in $d of $1"
+  done
+  [ "$(docker exec "$c" bash -ic 'complete -p acpx' 2>/dev/null)" = 'complete -o default -F _acpx acpx' ] || fail "no Tab completion for acpx in $1"
+  [ "$(limit "$1")" = 16384 ] || fail "the process limit of $1 is $(limit "$1")"
+}
+if [ "$from" = 0.1.0 ]; then for p in old plain bare; do hm enter "$p" -- true </dev/null; done
+else
+  for p in old plain bare; do
+    [ "$(grep -c "^$p has what is new in hm $new now, without a restart\.$" /tmp/update)" = 1 ] || fail "hm update does not say that $p has what is new"
+  done
+  ! grep -qE 'idle|hm-(old|plain|bare)' /tmp/update || fail "hm update names a stopped project or a container"
+fi
+for p in old plain bare; do brought "$p"; done
+diff <(echo "$old_state"; echo "$plain_state"; echo "$bare_state") <(state old; state plain; bare) || fail "what is new was not brought without touching a session"
+echo 'echo "same-$([ "$mine" = "$$" ] && acpx --version)"' >&7; screen "same-$(sed -n 's/^ARG ACPX_VERSION=//p' Dockerfile)"
+threads || fail "3000 threads do not fit in the new limit"
+echo "== the tools give each other work in the running project of $from, and Qwen gets new models"
+for f in acpx-model.py acpx-directions.sh qwen-models-test.py; do docker cp -q "packaging/$f" hm-plain:/tmp/; done
+docker exec -w "$HOME/ws/plain" hm-plain /tmp/acpx-directions.sh nine
+docker exec hm-plain env QWEN=harness QWEN_MODELS=/opt/hm/libexec/qwen-models python3 -W ignore /tmp/qwen-models-test.py
+diff <(echo "$plain_state") <(state plain) || fail "the tools touched the session"
+echo "== a stopped project, and a new container from the old image"
+said="$(hm up "$HOME/ws/idle" 2>&1)" || fail "hm up of the stopped project: $said"
+[[ "$said" = *"idle has what is new in hm $new now"* ]] || fail "hm up of the stopped project said: $said"
+brought idle; hm down idle; hm up "$HOME/ws/idle" --no-docker; brought idle
+[ "$(docker inspect -f '{{index .Config.Labels "harness-manager.version"}}' hm-idle)" = "$from" ] || fail "that was not the old image"
+hm down idle
+echo exit >&7; exec 7>&-
+if [ "$from" != 0.1.0 ]; then docker update --pids-limit 2048 hm-old hm-plain hm-bare >/dev/null; fi   # for the tests of hm up
+
 # hm auth also works in a container that the new version did not build.
 said="$(HM_GIT_TOKEN=stand-in hm auth old gitea http://127.0.0.1:9 2>&1)" && fail "hm auth logged in to nothing"
 [[ "$said" = *"could not reach http://127.0.0.1:9"* ]] || fail "hm auth in the old container: $said"
@@ -112,4 +157,9 @@ if [ -n "$home" ]; then
 fi
 hm down old; hm up old
 check "after hm down and hm up"
+hm down old; hm down plain
+if [ "$from" != 0.1.0 ]; then
+  bases=(); [ "$from" != 0.2.2 ] || bases=(python ubuntu)
+  packaging/additions-test.sh "$old" ${bases[@]+"${bases[@]}"}
+fi
 echo "upgrade test passed: $from to $(hm version)"

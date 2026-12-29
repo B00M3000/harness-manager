@@ -17,6 +17,10 @@ changing how containers, logins or Docker work.
 | `hm` | The CLI on the host. The comment block at the top is also the help text |
 | `init.sh` | `hm init`; sourced by `hm`, so it uses `hm`'s functions and variables |
 | `update.sh` | `hm update`; sourced by `hm`. The new version finishes the upgrade |
+| `additions` | The list of everything that hm brings into running projects of an older hm. A new feature is a few lines here |
+| `additions.sh` | Brings it: which projects, when, what the user reads; sourced by `hm` |
+| `bring` | Runs inside the container, sent by `additions.sh`: puts the files in place, checks them, takes them out again |
+| `acpx-packages` | acpx and what it needs, with checksums, for projects without npm. Made by `packaging/acpx-packages.sh` |
 | `complete.sh` | What Tab suggests; sourced by `hm` |
 | `harness` | Runs inside the container: picks the account, starts the tool |
 | `qwen-models` | Runs inside the container: `harness` starts it before Qwen Code, to add new models of the account's servers (Python) |
@@ -47,6 +51,8 @@ changing how containers, logins or Docker work.
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/qwen-models-test.py` | Tests `qwen-models` with stand-in servers; `smoke-test.sh` runs it with the real Qwen Code too |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release, with `hm update` where that has it; checks nothing is lost |
+| `packaging/additions-test.sh` | What hm brings into running projects when something is in the way: no network, a broken addition, Ctrl-C, several at once. `upgrade-test.sh` runs it |
+| `packaging/acpx-packages.sh` | Writes `acpx-packages` again after a change of `ACPX_VERSION` |
 | `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM, installs the `.rpm` and runs `fedora-test.sh` in it |
 | `packaging/fedora-test.sh` | Tests `hm` on Fedora with SELinux enforcing, and lists what SELinux denied |
 | `packaging/release.sh` | Starts a release: sets the version, commits and pushes `main`. Makes no tag |

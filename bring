@@ -125,7 +125,8 @@ home_back() {   # LIST, on stdin, after "back": what is of no use now
     case "$kind" in
       skill)
         at=~/.agents/skills/"$rest"
-        [ "$(readlink "$at")" != "/opt/hm/skills/$rest" ] || [ -e "$at" ] || rm "$at" ;;
+        [ "$(readlink "$at")" != "/opt/hm/skills/$rest" ] || [ -e "$at" ] \
+          || { rm "$at"; rmdir -p --ignore-fail-on-non-empty ~/.agents/skills 2>/dev/null || true; } ;;
       line)
         [ -e "${rest#. }" ] || ! grep -qxF -- "$rest" ~/.bashrc || {
           grep -vxF -- "$rest" ~/.bashrc > ~/.bashrc.hm-new || true

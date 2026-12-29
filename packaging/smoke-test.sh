@@ -40,6 +40,15 @@ for d in /etc/claude-code/.claude /home/dev/.agents /home/dev/.accounts/agy/defa
   in_c grep -q '^name: hm-agents$' "$d/skills/hm-agents/SKILL.md" || { echo "no skill in $d"; exit 1; }
 done
 
+echo "== a new image has all that running projects of an older hm get"
+share="$(dirname "$(readlink -f "$(command -v hm)")")"; step=(bash -c "$(cat "$share/bring")" bring)
+new="$(tar -c -C "$share" additions acpx-packages $(awk '$2 == "file" {print $4} $2 == "skill" {print "skills/" $3}' "$share/additions") | docker exec -i -u 0 -w / hm-smoke "${step[@]}" unpack)"
+docker exec -u 0 -w / hm-smoke "${step[@]}" put "$new"
+if in_c cat /opt/hm/additions/busy 2>/dev/null; then echo "the image does not have these as the list additions says"; exit 1; fi
+before="$(in_c cat /home/dev/.bashrc)"; docker exec -i -w / hm-smoke "${step[@]}" home < "$share/additions"
+[ "$(in_c cat /home/dev/.bashrc)" = "$before" ] || { echo "a line in .bashrc is missing in the image"; exit 1; }
+[ -z "$(docker exec -i -w / hm-smoke "${step[@]}" check < "$share/additions")" ] || { echo "a check of the list additions fails in a new image"; exit 1; }
+
 echo "== ACP"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 for h in claude@one qwen agy; do

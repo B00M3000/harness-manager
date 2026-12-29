@@ -126,10 +126,24 @@ kept() {   # after "hm down" and "hm up", or a reboot
   serve; answers
   [ ! -f "$state/gitea" ] || in_c git -C demo ls-remote -q || fail "the Git login is gone"
 }
-update() {   # hm update to a made-up release and back, next to a running project
-  local have ids; have="$(hm version)"; ids() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-smoke hm-smoke-docker; }; ids="$(ids)"
-  HM_DOWNLOAD_URL="file://$PWD/dist/test/new" HM_LATEST=99.0.0 hm update --yes
+update() {   # hm update to a made-up release and back, next to running projects
+  local have ids f; have="$(hm version)"; ids() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-smoke hm-smoke-docker; }; ids="$(ids)"
+  # And a running project that the real 0.2.2 made. That had no .rpm, so it runs from its folder.
+  local old="$HOME/hm-0.2.2" q="$HOME/ws/older" was; mkdir -p "$old" "$q"
+  curl -fsSL --retry 5 --retry-all-errors https://github.com/B00M3000/harness-manager/archive/refs/tags/v0.2.2.tar.gz | tar -xz --strip-components=1 -C "$old"
+  docker tag harness-manager:latest hm-kept; "$old/hm" build; "$old/hm" up "$q" --no-docker
+  docker exec -d hm-older sh -c 'echo $$ > /tmp/agent; exec sleep infinity'
+  older() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-older; docker exec hm-older sh -c 'cut -d" " -f1,22 "/proc/$(cat /tmp/agent)/stat"'; }; was="$(older)"
+  HM_DOWNLOAD_URL="file://$PWD/dist/test/new" HM_LATEST=99.0.0 hm update --yes 2>&1 | tee "$state/update"
   [ "$(hm version)" = 99.0.0 ] || fail "not updated"
+  grep -x 'older has what is new in hm 99.0.0 now, without a restart[.]' "$state/update" || fail "the project of 0.2.2 did not get what is new"
+  [ "$(older)" = "$was" ] || fail "the project of 0.2.2 was touched: $was, now $(older)"
+  [ "$(docker exec hm-older cat /sys/fs/cgroup/pids.max)" = 16384 ] || fail "the process limit of the project of 0.2.2"
+  for f in acpx-model.py acpx-directions.sh qwen-models-test.py; do docker cp -q "packaging/$f" hm-older:/tmp/; done
+  docker exec -w "$q" hm-older /tmp/acpx-directions.sh nine
+  docker exec hm-older env QWEN=harness QWEN_MODELS=/opt/hm/libexec/qwen-models python3 -W ignore /tmp/qwen-models-test.py
+  [ "$(older)" = "$was" ] || fail "the tools touched the project of 0.2.2"
+  hm down older; docker tag hm-kept harness-manager:latest
   HM_DOWNLOAD_URL="file://$PWD/dist/test/ok" bash install.sh
   [ "$(hm version)" = "$have" ] || fail "not back at $have"
   [ "$(ids)" = "$ids" ] || fail "the update touched a running project"; ready

@@ -53,7 +53,7 @@ fetch_acpx() {   # [quick]
   while read -r path name v cpu sum; do
     case "$cpu" in any|"$mine") ;; *) continue ;; esac
     file="${name//\//_}-$v.tgz"; acpx_files+=("npm/$file"); sums+="$sum  $file"$'\n'
-    urls+="url=\"${HM_NPM_URL:-https://registry.npmjs.org}/$name/-/${name##*/}-$v.tgz\""$'\n'"output=\"$file\""$'\n'
+    urls+="url=\"https://registry.npmjs.org/$name/-/${name##*/}-$v.tgz\""$'\n'"output=\"$file\""$'\n'
   done < <(grep -v '^#' "$here/acpx-packages")
   mkdir -p "$packages/npm" || return 1
   ! (cd "$packages/npm" && sha512sum --check --status <<<"${sums%$'\n'}" 2>/dev/null) || return 0
@@ -83,7 +83,7 @@ change() {   # puts it in place, checks it, and takes out again what does not wo
   sync_logins "$id" -d
   end="$name has what is new in hm $version now, without a restart."
   for word in $taken; do titles+="${titles:+; }$(sed -n "s/^$word title //p" "$here/additions")"; done
-  [ -z "$titles" ] || end="$name has what is new in hm $version now, without a restart, except what did not work there: $titles. There, hm put back what was there before. Details: $log"
+  [ -z "$titles" ] || end+=" But this did not work there, so hm put back what was there before: $titles. Details: $log"
   [[ "$without" != *acpx* || "$taken" = *acpx* ]] || end+=" Only acpx is missing, because it could not be downloaded. To try again: hm up $name"
   echo "$end"
 }
