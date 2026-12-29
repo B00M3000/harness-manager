@@ -240,3 +240,14 @@ The maintainer considered this and put it off. If it is picked up later, use a s
 apt repository with unattended-upgrades. Never restart containers automatically: that
 cuts off running agents. `hm update`
 (since 0.2.2) is started by hand.
+
+### Which version brings what
+
+Each finished feature gets a version of its own. The numbers move up if a fix comes out in between.
+
+- **0.2.8:** new features reach running projects without a restart; messages between Claude Code accounts.
+- **0.3.0:** the new setup beside 0.2, as a trial version. Each project knows its version.
+- **0.3.1:** the normal version after the trial.
+- **0.3.2:** projects move to a new version by themselves if nothing has to stop.
+- **0.3.3:** `hm board`, a kanban board for you and your agents: work that agents hand over, and what waits for you.
+- **0.4.0:** a terminal interface for everything, with the board in it.
