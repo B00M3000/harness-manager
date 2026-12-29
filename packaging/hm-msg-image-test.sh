@@ -18,7 +18,7 @@ finish() {
 }
 trap finish EXIT
 start() {   # PROJECT NAME ACCOUNT PID [OPTION...]
-  docker exec -d -w "$t/$1" "hm-$1" bash -c 'python3 /tmp/hm-msg-session.py start "$@" > "/tmp/$1.error" 2>&1' start "${@:2}"
+  docker exec -d -e "HM_TEST_FOLDERS=$t/msg-one:$t/msg-two" -w "$t/$1" "hm-$1" bash -c 'python3 /tmp/hm-msg-session.py start "$@" > "/tmp/$1.error" 2>&1' start "${@:2}"
   s "$1" saw "$3" "I am $2" || { in_ "$1" cat "/tmp/$2.error"; fail "$2 did not start"; }
 }
 message() { echo "<cross-session-message from=\"uds:[^\"]+\" from-name=\"$1\"[^>]*>\n$2"; }   # what a model sees of one

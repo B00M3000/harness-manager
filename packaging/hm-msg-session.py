@@ -33,9 +33,12 @@ def start(name, account, wanted, *options):
     except FileNotFoundError:
         known = {}
     known.update(hasCompletedOnboarding=True, theme="dark", bypassPermissionsModeAccepted=True)   # what it asks a person at first
-    known.setdefault("projects", {}).setdefault(os.getcwd(), {}).update(hasTrustDialogAccepted=True, hasCompletedProjectOnboarding=True)
-    with open(folder + "/.claude.json", "w", encoding="utf-8") as f:
+    # A session of this account in the other project writes its own copy over this file. So that one has to have all folders too.
+    for trusted in os.environ.get("HM_TEST_FOLDERS", os.getcwd()).split(":"):
+        known.setdefault("projects", {}).setdefault(trusted, {}).update(hasTrustDialogAccepted=True, hasCompletedProjectOnboarding=True)
+    with open(f"{folder}/.claude.json.{name}", "w", encoding="utf-8") as f:
         json.dump(known, f)
+    os.replace(f"{folder}/.claude.json.{name}", folder + "/.claude.json")
     before = 0
     while before < int(wanted) - 1:   # process IDs count up
         before = os.fork()
