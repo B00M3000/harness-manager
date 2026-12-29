@@ -34,7 +34,7 @@ finish_update() {   # OLD, or nothing if hm was the newest already. Never fails 
   if [ -z "$reached" ] && (join_docker_group update --finish "${1:-$version}"; exit 9) </dev/null; then return; fi
   echo "Your projects, code and logins need no changes for hm $version."
   if [ -z "$reached" ]; then
-    echo "Docker cannot be reached now, so your projects get what is new with their next hm up or hm enter."
+    echo "Docker cannot be reached now, so your projects get what is new with the next hm update or hm enter."
   else
     echo "What is new in hm goes into your running projects now. Nothing is restarted: agents that are running keep what they"
     echo "started with, and new ones get it. A stopped project gets it when you start it."

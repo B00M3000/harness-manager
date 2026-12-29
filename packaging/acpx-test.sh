@@ -195,4 +195,4 @@ done
 wait
 bad=0
 for i in $(seq "$n"); do [ "$(tail -n 1 "$t/$i.out")" = passed ] || { bad=1; echo "case $i:"; cat "$t/$i.out"; }; done
-[ "$bad" = 0 ] && echo "acpx test passed: $n cases"
+[ "$bad" = 0 ] && echo "acpx test passed: $n cases" && packaging/hm-msg-test.py

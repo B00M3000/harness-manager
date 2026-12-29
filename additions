@@ -34,7 +34,13 @@ tools link bin/harness /opt/hm/launch
 tools check d=~/.accounts/claude/default; [ -e $d ] || trap "rmdir $d" EXIT; harness claude --version
 tools check /opt/hm/libexec/claude-worker --version
 
-acpx title acpx, for agents that work together
+# Its instructions and Tab completion come with acpx: they are in the same files. The check does not look for
+# sessions, because that connects to the ones that are running.
+messages title the list of Claude Code sessions, for messages between them
+messages file 755 hm-msg /opt/hm/bin/hm-msg
+messages check hm-msg --help | grep "hm-msg ls"
+
+acpx title acpx, for agents that work together, and the instructions for the agents
 acpx npm-acpx acpx-packages
 acpx file 755 acpx /opt/hm/bin/acpx
 acpx file 644 acpx-completion.bash /opt/hm/acpx-completion.bash

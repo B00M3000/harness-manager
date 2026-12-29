@@ -28,7 +28,7 @@ complete() {   # PROJECT WHEN: all of it is there, once, and nothing is left ove
   for d in /etc/claude-code/.claude /home/dev/.agents; do docker exec "$c" grep -q '^name: hm-agents$' "$d/skills/hm-agents/SKILL.md" || fail "$1 $2: no skill in $d"; done
   [ "$(docker exec "$c" git config --system --get-all credential.helper)" = /opt/hm/libexec/git-login ] || fail "$1 $2: Git's helper"
   [ "$(docker exec "$c" grep -cxF '. /opt/hm/acpx-completion.bash' /home/dev/.bashrc)" = 1 ] || fail "$1 $2: the line in .bashrc"
-  docker exec "$c" sh -c 'test -x /opt/hm/libexec/qwen-models && test -x /opt/hm/libexec/claude-worker && test -x /opt/hm/launch' || fail "$1 $2: a program is missing"
+  docker exec "$c" sh -c 'test -x /opt/hm/libexec/qwen-models && test -x /opt/hm/libexec/claude-worker && test -x /opt/hm/launch && hm-msg ls >/dev/null' || fail "$1 $2: a program is missing"
   docker exec "$c" sh -c '! ls -d /opt/hm/additions/new.* /opt/hm/additions/busy 2>/dev/null' || fail "$1 $2: something is left over"
 }
 same() { [ "$(state "$1")" = "$2" ] || fail "$1 was touched $3: $2, now $(state "$1")"; }
@@ -45,12 +45,12 @@ only_hm() { grep -v '^sudo: unable to resolve host' || true; }   # sudo's own co
 said="$(offline hm up "$HOME/ws/one" 2>&1 | only_hm)" || fail "hm up without network: $said"
 if [ -n "$had_acpx" ]; then complete one "without network"
 else
-  [[ "$said" = *"one has what is new in hm $version now, without a restart. Only acpx is missing, because it could not be downloaded. To try again: hm up one"* ]] || fail "without network, hm up said: $said"
+  [[ "$said" = *"one has what is new in hm $version now, without a restart. Only acpx and the instructions for the agents are missing, because acpx could not be downloaded. To try again: hm update"* ]] || fail "without network, hm up said: $said"
   [ "$(grep -c . <<<"$said")" -le 6 ] || fail "without network, hm up says too much: $said"
   [ "$(record one)" = "$version offline" ] || fail "the record says: $(record one)"
-  docker exec hm-one sh -c '! test -e /opt/hm/bin/acpx && ! test -e /etc/claude-code && harness claude --version && test -x /opt/hm/libexec/qwen-models' || fail "the rest is not there"
+  docker exec hm-one sh -c '! test -e /opt/hm/bin/acpx && ! test -e /etc/claude-code && harness claude --version && test -x /opt/hm/libexec/qwen-models && hm-msg ls' || fail "the rest is not there"
   said="$(offline hm enter one -- echo in 2>&1 | only_hm)" && [ "$said" = in ] || fail "hm enter tries again at once: $said"
-  said="$(hm up "$HOME/ws/one" 2>&1)"; [[ "$said" = *"one has what is new in hm $version now, without a restart."* ]] || fail "with network again: $said"
+  said="$(HM_LATEST="$version" hm update 2>&1)"; [[ "$said" = *"one has what is new in hm $version now, without a restart."* ]] || fail "with network again: $said"
   complete one "with network again"
 fi
 same one "$was" "by hm up"
@@ -65,7 +65,7 @@ echo "== with a damaged download"
 if [ -z "$had_acpx" ]; then
   make damaged; for f in "$cache"/npm/*.tgz; do echo x >> "$f"; done
   bin="$(mktemp -d)"; printf '#!/bin/sh\n%s "$@" || exit; for f in *.tgz; do echo x >> "$f"; done\n' "$(command -v curl)" > "$bin/curl"; chmod +x "$bin/curl"
-  said="$(PATH="$bin:$PATH" hm up "$HOME/ws/damaged" 2>&1)"; [[ "$said" = *"Only acpx is missing"* ]] || fail "a damaged download: $said"
+  said="$(PATH="$bin:$PATH" hm up "$HOME/ws/damaged" 2>&1)"; [[ "$said" = *"Only acpx and the instructions"* ]] || fail "a damaged download: $said"
   [ -z "$(docker exec hm-damaged sh -c 'ls /opt/hm/node/lib/acpx 2>/dev/null')" ] || fail "a damaged download reached the project"
   hm up "$HOME/ws/damaged" >/dev/null 2>&1; complete damaged "after a damaged download"; hm down damaged >/dev/null 2>&1
 fi
@@ -75,15 +75,15 @@ make broken; was="$(state broken)"
 sudo cp -a "$share" /tmp/share; restore() { sudo cp -a /tmp/share/. "$share/"; }
 printf '#!/bin/sh\nexit 3\n' | sudo tee "$share/acpx" >/dev/null
 said="$(hm enter broken -- echo in 2>&1)" || fail "hm enter fails because of an addition: $said"
-[[ "$said" = *"did not work there, so hm put back what was there before: acpx, for agents that work together."*$'\n'in ]] || fail "a broken acpx: $said"
+[[ "$said" = *"did not work there, so hm put back what was there before: acpx, for agents that work together, and the instructions for the agents."*$'\n'in ]] || fail "a broken acpx: $said"
 [ "$(record broken)" = "$version failed" ] || fail "the record says: $(record broken)"
-docker exec hm-broken sh -c 'test -x /opt/hm/libexec/qwen-models && harness claude --version' || fail "the rest is gone too"
+docker exec hm-broken sh -c 'test -x /opt/hm/libexec/qwen-models && harness claude --version && hm-msg ls' || fail "the rest is gone too"
 if [ -n "$had_acpx" ]; then docker exec hm-broken acpx --version || fail "the acpx that was there before is not back"
 else docker exec hm-broken sh -c '! grep acpx-completion ~/.bashrc && ! test -e /opt/hm/bin/acpx && ! test -e /opt/hm/skills' || fail "it was not taken out"; fi
 said="$(hm enter broken -- echo in 2>&1)" && [ "$said" = in ] || fail "hm enter tries again each time: $said"
 restore; hm up "$HOME/ws/broken" >/dev/null 2>&1; complete broken "after the repair"; same broken "$was" "by an addition that did not work"
 make nothing; was="$(state nothing)"
-for f in acpx harness git-login qwen-models; do printf '#!/bin/sh\nexit 3\n' | sudo tee "$share/$f" >/dev/null; done
+for f in acpx harness git-login qwen-models hm-msg; do printf '#!/bin/sh\nexit 3\n' | sudo tee "$share/$f" >/dev/null; done
 hm enter nothing -- true 2>/dev/null || fail "hm enter fails when nothing works"
 diff <(echo "$before") <(files nothing) || fail "the old state is not back"
 restore; same nothing "$was" "when nothing worked"; hm down nothing >/dev/null 2>&1; hm down broken >/dev/null 2>&1

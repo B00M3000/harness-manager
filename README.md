@@ -50,11 +50,11 @@ what is kept and what is not.
 Versions before 0.2.2 do not have it: run the install command once more instead.
 Projects, code and logins from 0.1.0 and later work as they are.
 
-At the end, `hm update` puts what is new in `hm` into every running project, also one that 0.2.2 made: `acpx`, the
+At the end, `hm update` puts what is new in `hm` into every running project, also one that 0.2.2 made: `acpx`, `hm-msg`, the
 model refresh for Qwen, Git logins made with `gh`, `gt` or `fj`, the higher process limit, and what comes later. **Nothing is restarted.** Agents that are running
 go on with what they started with, and new ones get the new things. `hm` checks each of them in the project, and takes out again
 what does not work there. A stopped project gets it when you start it, and `hm enter`, `hm run` and `hm acp` look
-too. `acpx` is downloaded once, about 13 MB from npm; without network the rest comes and `hm up PROJECT` tries it again.
+too. `acpx` is downloaded once, about 13 MB from npm; without network the rest comes and `hm update` tries it again.
 
 What cannot come this way is newer coding tools and a newer base image. They need two more commands:
 
@@ -159,6 +159,23 @@ A name without an account means the `default` one, whoever asks.
   everything, `acpx` refuses to work until that is gone.
 
 The [cheat sheet](docs/cheatsheet.md) has the commands, to follow a worker or use `acpx` yourself.
+
+### Messages between running Claude Code sessions
+
+A worker is a new agent. To reach a Claude Code session that is already open in the same project,
+also under another account, tell yours:
+
+> Tell the session "api" that the column is now called tenant_id, and ask if that breaks something.
+
+Give a session a name with `/rename api`, or start it with `hm run app claude@work --name api`.
+
+- This is Claude Code's own [messaging](https://code.claude.com/docs/en/cross-session-messaging). By itself it
+  finds only sessions of the same account. `hm-msg ls` in the project lists those of all accounts.
+- Messages stay in the project. A message is never your approval, and permission questions still come.
+- If one of the two sessions skips permission questions and the other does not, the one that gets the message
+  asks you before it takes it. That is Claude Code's rule, and `hm` does not change it.
+- Qwen Code and Antigravity cannot send or get such messages. Workers of `acpx` are not listed: agents talk to
+  them with `acpx`.
 
 ## Docker inside
 

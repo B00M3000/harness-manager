@@ -25,7 +25,7 @@ bring_to() {
   [ "$running $project $service" = "true hm-$name agent" ] || return 0   # stopped, or not one of hm's
   [ "$made" != "$version" ] && ! newer "$made" || return 0
   ! settled "$quick" || return 0
-  mkdir -p "$packages" && exec {lock}>"$packages/$name.lock" && flock -w 300 "$lock" || return 0
+  mkdir -p "$packages" && exec {lock}>"$packages/$name.lock" && flock -w "$([ -n "$quick" ] && echo 60 || echo 300)" "$lock" || return 0
   ! settled "$quick" || return 0   # another hm did it in the meantime
 
   : > "$log"
@@ -38,7 +38,7 @@ bring_to() {
   files+=(additions acpx-packages)
   [ ${#acpx_files[@]} = 0 ] || files+=(-C "$packages" "${acpx_files[@]}")
   new="$(tar -c -C "$here" "${files[@]}" | docker exec -i -u 0 -w / "$id" "${step[@]}" unpack 2>>"$log")" && [[ "$new" =~ ^/opt/hm/additions/new[.][A-Za-z0-9]+$ ]] \
-    || { ! still_runs || echo "$name stays as it was: hm could not write into it ($log). To try again: hm up $name"; return 0; }
+    || { ! still_runs || echo "$name stays as it was: hm could not write into it ($log). To try again: hm update"; return 0; }
   # From here on, Ctrl-C or a closed terminal must not stop it halfway. Ignoring the signal is not enough, because
   # the docker command would still end. So this part is a job with a process group of its own.
   trap '' INT TERM HUP QUIT TTOU
@@ -80,7 +80,7 @@ change() {   # puts it in place, checks it, and takes out again what does not wo
     # The next round is without it. Something else can need it, and is then found by the next check.
     if [ -z "$bad" ]; then
       without=everything; as_root keep "$version" failed
-      ! still_runs || echo "$name stays as it was: hm could not bring what is new in $version ($log). To try again: hm up $name"
+      ! still_runs || echo "$name stays as it was: hm could not bring what is new in $version ($log). To try again: hm update"
       return
     fi
     without+=" $bad" taken+=" $bad" state=failed
@@ -90,6 +90,6 @@ change() {   # puts it in place, checks it, and takes out again what does not wo
   end="$name has what is new in hm $version now, without a restart."
   for word in $taken; do titles+="${titles:+; }$(sed -n "s/^$word title //p" "$here/additions")"; done
   [ -z "$titles" ] || end+=" But this did not work there, so hm put back what was there before: $titles. Details: $log"
-  [[ "$without" != *acpx* || "$taken" = *acpx* ]] || end+=" Only acpx is missing, because it could not be downloaded. To try again: hm up $name"
+  [[ "$without" != *acpx* || "$taken" = *acpx* ]] || end+=" Only acpx and the instructions for the agents are missing, because acpx could not be downloaded. To try again: hm update"
   echo "$end"
 }

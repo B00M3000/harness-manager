@@ -34,6 +34,21 @@ hm init "$HOME/ws/plain" --yes --git-name T --git-email t@example.com
 # And one without saved settings, made without Docker.
 mkdir -p "$HOME/ws/bare"; hm up "$HOME/ws/bare" --no-docker
 bare() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-bare; }; bare_state="$(bare)"
+# In that one, a real Claude Code session with a made-up model. It is at work during the whole upgrade: its command
+# waits for a file. Afterwards a new session of another account sends it a message.
+in_bare() { docker exec -w "$HOME/ws/bare" hm-bare "$@"; }
+claude() { in_bare python3 /tmp/hm-msg-session.py "$@" || { in_bare sh -c 'tail -c 3000 /tmp/*.screen /tmp/*.error' >&2; fail "Claude Code: $*"; }; }
+begin() {   # NAME ACCOUNT
+  docker exec -d -w "$HOME/ws/bare" hm-bare sh -c "python3 /tmp/hm-msg-session.py start $1 $2 0 --permission-mode default --allowedTools Bash > /tmp/$1.error 2>&1"
+  claude saw "$2" "I am $1"
+}
+sessions() { in_bare sh -c 'for s in /tmp/cc-socks*/*.sock; do cut -d" " -f1,2,22 "/proc/$(basename "$s" .sock)/stat"; done'; }
+for f in acpx-model.py hm-msg-session.py; do docker cp -q "packaging/$f" hm-bare:/tmp/; done
+in_bare touch /tmp/hm-msg-model.log; docker exec -d hm-bare python3 /tmp/acpx-model.py model 18766 /tmp/hm-msg-model.log
+begin before msg-b
+claude say before 'SHELL while ! test -e /tmp/upgraded; do sleep 1; done; cat /tmp/upgraded'
+claude saw msg-b 'SHELL while'
+claude_state="$(sessions)"; echo "$claude_state"; [ "$(grep -c . <<<"$claude_state")" = 1 ] || fail "not one Claude Code session"
 agent old; agent plain; old_state="$(state old)" plain_state="$(state plain)"; echo "$old_state"; echo "$plain_state"
 [[ "$old_state" = *"process "[0-9]*", started at "[0-9]* ]] || fail "the test does not see the session"
 if grep -q raise_process_limit "$old/hm"; then docker update --pids-limit 2048 hm-old hm-plain hm-bare >/dev/null; fi   # as from an older one
@@ -84,6 +99,8 @@ brought() {   # PROJECT
     docker exec "$c" grep -q '^name: hm-agents$' "$d/skills/hm-agents/SKILL.md" || fail "no skill in $d of $1"
   done
   [ "$(docker exec "$c" bash -ic 'complete -p acpx' 2>/dev/null)" = 'complete -o default -F _acpx acpx' ] || fail "no Tab completion for acpx in $1"
+  [ "$(docker exec "$c" bash -ic 'complete -p hm-msg' 2>/dev/null)" = "complete -W 'ls' hm-msg" ] || fail "no Tab completion for hm-msg in $1"
+  docker exec "$c" hm-msg ls || fail "no hm-msg in $1"
   [ "$(limit "$1")" = 16384 ] || fail "the process limit of $1 is $(limit "$1")"
 }
 if [ "$from" = 0.1.0 ]; then for p in old plain bare; do hm enter "$p" -- true </dev/null; done
@@ -97,6 +114,17 @@ for p in old plain bare; do brought "$p"; done
 diff <(echo "$old_state"; echo "$plain_state"; echo "$bare_state") <(state old; state plain; bare) || fail "what is new was not brought without touching a session"
 echo 'echo "same-$([ "$mine" = "$$" ] && acpx --version)"' >&7; screen "same-$(sed -n 's/^ARG ACPX_VERSION=//p' Dockerfile)"
 threads || fail "3000 threads do not fit in the new limit"
+echo "== the Claude Code session from before the upgrade goes on, and answers a new one of another account"
+[ "$(sessions)" = "$claude_state" ] || fail "the Claude Code session was $claude_state, now $(sessions)"
+in_bare sh -c 'echo went-on-after-it > /tmp/upgraded'; claude saw msg-b went-on-after-it
+begin after msg-a
+claude saw msg-a 'hm-agents[^\n]*running Claude Code session'   # the new one knows of it
+claude say after 'SHELL hm-msg ls'; claude saw msg-a '(?s)^NAME .*before .*msg-b .*uds:/.*SendMessage'
+to="$(in_bare hm-msg ls | grep msg-b | grep -o 'uds:[^ ]*')"
+claude say after "TELL $to are you there REPLY yes, still here"
+claude saw msg-b '<cross-session-message from="uds:[^"]+" from-name="after"[^>]*>\nare you there'
+claude saw msg-a '<cross-session-message from="uds:[^"]+" from-name="before"[^>]*>\nyes, still here'
+grep -qxF "$claude_state" <<<"$(sessions)" || fail "the session from before the upgrade is not the same any more: $(sessions)"
 echo "== the tools give each other work in the running project of $from, and Qwen gets new models"
 for f in acpx-model.py acpx-directions.sh qwen-models-test.py; do docker cp -q "packaging/$f" hm-plain:/tmp/; done
 docker exec -w "$HOME/ws/plain" hm-plain /tmp/acpx-directions.sh nine

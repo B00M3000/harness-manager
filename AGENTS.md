@@ -27,8 +27,9 @@ changing how containers, logins or Docker work.
 | `git-login` | Runs inside the container: Git's credential helper, SSH addresses over HTTPS, and the login step of `hm auth`. `hm` also sends it into older containers |
 | `acpx` | Runs inside the container: the `acpx` command, which starts the real acpx with hm's tools and accounts as agents |
 | `claude-worker` | Runs inside the container: starts Claude Code for a Claude worker, in the mode that asks before changes |
-| `acpx-completion.bash` | Tab completion for `acpx` in a project's shell |
-| `skills/hm-agents/SKILL.md` | Tells the agents how to give each other work with `acpx` |
+| `hm-msg` | Runs inside the container: lists the Claude Code sessions of all accounts in the project, for Claude's own `SendMessage` tool |
+| `acpx-completion.bash` | Tab completion for `acpx` and `hm-msg` in a project's shell |
+| `skills/hm-agents/SKILL.md` | Tells the agents how to give each other work with `acpx`, and messages |
 | `Dockerfile` | `tools` stage (harnesses and Git CLIs in `/opt/hm`), then the project's base image |
 | `compose.yaml` | The project container |
 | `compose.docker.yaml` | Adds the private Docker daemon (the sidecar) |
@@ -45,7 +46,10 @@ changing how containers, logins or Docker work.
 | `packaging/acpx-test.sh` | Tests `acpx` with the real acpx and a made-up agent; needs no Docker |
 | `packaging/acpx-image-test.sh` | Builds the image, runs `acpx-directions.sh` in it, and restarts the container in between |
 | `packaging/acpx-directions.sh` | Runs in the container: every tool gives work to every other, each with its own key, with and without `--approve-all`, and new models for a Qwen worker |
-| `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
+| `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx and hm-msg tests |
+| `packaging/hm-msg-test.py` | Tests `hm-msg` with made-up sessions; needs no Docker. `acpx-test.sh` runs it too |
+| `packaging/hm-msg-image-test.sh` | Real Claude Code sessions of two accounts and two projects send each other messages; `acpx-image-test.sh` runs it at its end |
+| `packaging/hm-msg-session.py` | Runs in the container: such a session in a terminal, for that test |
 | `packaging/install-test.sh` | Tests `install.sh` and `hm update` in a clean container of a given image |
 | `packaging/completion.bash` | The shell's side of Tab completion in bash |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
@@ -87,6 +91,7 @@ Behaviour:
   finds a saved conversation by the exact command.
 - acpx is pinned, because small versions change its command line. Update it only when
   `acpx-test.sh` and `acpx-image-test.sh` pass with the new version, and run `packaging/acpx-packages.sh` with it.
+- `hm-msg` never sends and never trusts a session file alone: the accounts folder is shared by all projects.
 - A worker gets the container's variables, never the caller's: they hold the caller's keys.
 - A worker may change files only if the caller passes `--approve-all`. Never make that
   the default, and never let a worker start workers.
@@ -118,7 +123,7 @@ When you add something:
   `hm update --finish OLD` (after it). Keep both in every version, and test the
   upgrade with `packaging/upgrade-test.sh`.
 
-Keep the code plain Bash with short comments that say why. `acpx` and `qwen-models` are Python,
+Keep the code plain Bash with short comments that say why. `acpx`, `qwen-models` and `hm-msg` are Python,
 with only its standard library.
 
 ## Check your work
@@ -128,12 +133,13 @@ Without Docker, from the repo root:
 ```bash
 for f in hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
 shellcheck -s bash -S error hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}
-python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models packaging/*.py
+python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models hm-msg packaging/*.py
 packaging/docs-test.sh
 packaging/release-test.sh
 packaging/qwen-models-test.py
 packaging/git-login-test.sh   # needs jq and python3
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3
+packaging/hm-msg-test.py
 packaging/build-deb.sh        # needs dpkg-deb and rpmbuild
 ```
 

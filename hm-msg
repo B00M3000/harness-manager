@@ -1,0 +1,111 @@
+#!/usr/bin/python3 -I
+"""hm-msg ls: the running Claude Code sessions of all accounts in this project, each with its address.
+
+Claude Code's own SendMessage tool delivers to such an address, whatever the account, and answers come back.
+Its own list shows only the sessions of one account, so this is the missing half. It sends nothing."""
+import json
+import os
+import re
+import socket
+import stat
+import struct
+import sys
+import unicodedata
+
+SOCKET = re.compile(r".*/cc-socks[^/]*/([0-9]+)\.sock")   # where Claude Code puts its inboxes
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def inboxes():
+    """{process: path}, from the sockets that are open here. All projects share the accounts folder, and two of
+    them can have the same process ID and even the same path. So the files there do not say who is here."""
+    paths = set()
+    for line in read("/proc/net/unix").splitlines()[1:]:
+        field = line.split(None, 7)
+        if len(field) == 8 and int(field[3], 16) & 0x10000:   # it listens
+            paths.add(field[7])
+    found = {}
+    for path in paths:
+        name = SOCKET.fullmatch(path)
+        try:
+            s = os.lstat(path)
+            if not name or not stat.S_ISSOCK(s.st_mode) or s.st_uid != os.getuid():
+                continue
+            with socket.socket(socket.AF_UNIX) as c:   # who really answers there; nothing is sent
+                c.settimeout(2)
+                c.connect(path)
+                pid, uid, _ = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        except OSError:
+            continue
+        if pid == int(name[1]) and uid == os.getuid():
+            found[pid] = path
+    return found
+
+
+def record(folder, pid, path):
+    """What Claude Code wrote about this very process. Another project may have written over the file."""
+    try:
+        r = json.loads(read(f"{folder}/sessions/{pid}.json"))
+        started = read(f"/proc/{pid}/stat").rpartition(")")[2].split()[19]
+        if (r["pid"], r["procStart"], r["messagingSocketPath"]) == (pid, started, path) \
+                and r["pidDomain"].endswith(":" + os.readlink("/proc/self/ns/pid")):
+            return r
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return {}
+
+
+def plain(text, length=80):
+    """Other sessions choose these texts. No control characters, also not the invisible ones, and no two spaces,
+    which would look like the next column."""
+    text = "".join(c if unicodedata.category(c)[0] not in "CZ" or c == " " else "?" for c in re.sub(" +", " ", str(text)))
+    return text if len(text) <= length else text[:length - 3] + "..."
+
+
+def sessions():
+    found = []
+    for pid, path in sorted(inboxes().items()):
+        try:
+            env = dict(v.split("=", 1) for v in read(f"/proc/{pid}/environ").split("\0") if "=" in v)
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            continue
+        if env.get("HM_WORKER"):   # acpx is the way to those
+            continue
+        folder = env.get("CLAUDE_CONFIG_DIR", "?")
+        r = record(folder, pid, path)
+        found.append([plain(r.get("name") or "(name unknown)"), plain(os.path.basename(folder)), plain(r.get("status") or "?", 20),
+                      "uds:" + path, plain(cwd, 200)])
+    return found
+
+
+def ls():
+    if os.environ.get("HM_WORKER"):
+        sys.exit("hm-msg: not available to you, because another agent started you with acpx. Say it in your answer.")
+    mine = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")   # set in the commands of a session
+    found = sessions()
+    others = [s for s in found if s[3] != f"uds:{mine}"]
+    if mine and len(others) == len(found):
+        sys.exit("hm-msg: cannot see the sessions from here. If this runs in a sandbox, run it outside.")
+    if not others:
+        print(f"There is no {'other ' if mine else ''}Claude Code session with an inbox in this project.")
+        return
+    rows = [["NAME", "ACCOUNT", "STATUS", "ADDRESS", "FOLDER"]] + others
+    width = [max(len(r[i]) for r in rows) for i in range(4)] + [0]
+    for r in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(r, width)).rstrip())
+    if mine:
+        print('To send, use your SendMessage tool with the ADDRESS as "to". It changes when that session starts again.')
+
+
+if sys.argv[1:] == ["ls"]:
+    ls()
+elif sys.argv[1:] in (["-h"], ["--help"], ["help"]):
+    print("usage: hm-msg ls   lists the running Claude Code sessions of all accounts in this project.\n"
+          "Tell your Claude Code session to send one of them a message. It finds the address with this command.")
+else:
+    sys.exit("usage: hm-msg ls")

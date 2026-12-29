@@ -11,7 +11,7 @@ root="$tmp/root"; share="$root/usr/share/harness-manager"
 
 # What both packages contain.
 install -d "$root/usr/bin" "$share" "$root/usr/share/doc/harness-manager"
-install -m 755 hm harness git-login claude-worker acpx qwen-models bring "$share/"
+install -m 755 hm harness git-login claude-worker acpx qwen-models hm-msg bring "$share/"
 install -m 644 VERSION additions additions.sh acpx-packages acpx-completion.bash init.sh update.sh complete.sh Dockerfile compose.yaml compose.docker.yaml compose.apparmor.yaml zed-settings.json "$share/"
 install -D -m 644 skills/hm-agents/SKILL.md "$share/skills/hm-agents/SKILL.md"
 install -m 644 README.md LICENSE "$root/usr/share/doc/harness-manager/"

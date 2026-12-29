@@ -50,7 +50,7 @@ if [ $kind = rpm ]; then [ ! -e /etc/apparmor.d/harness-manager ]; else [ -f /et
 # The way a shell finds it. bash-completion comes along with the package.
 bash -c '. /usr/share/bash-completion/bash_completion; _comp_load hm 2>/dev/null || _completion_loader hm; complete -p hm' || fail "Tab completion"
 docker compose version
-for f in complete.sh additions additions.sh bring acpx-packages acpx claude-worker qwen-models acpx-completion.bash skills/hm-agents/SKILL.md; do   # hm or the image needs them
+for f in complete.sh additions additions.sh bring acpx-packages acpx hm-msg claude-worker qwen-models acpx-completion.bash skills/hm-agents/SKILL.md; do   # hm or the image needs them
   [ -r "/usr/share/harness-manager/$f" ] || fail "$f is not in the package"
 done
 id -nG dev | grep -w docker

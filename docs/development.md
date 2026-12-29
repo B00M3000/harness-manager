@@ -7,12 +7,13 @@ No Docker needed:
 ```bash
 for f in hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
 shellcheck -s bash -S error hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}
-python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models packaging/*.py
+python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models hm-msg packaging/*.py
 packaging/docs-test.sh
 packaging/release-test.sh   # needs only git
 packaging/qwen-models-test.py   # QWEN=FILE also tests with the real Qwen Code, FILE is its cli-entry.js
 packaging/git-login-test.sh   # needs jq and python3; TOOLS=DIR uses the real fj and gt in DIR
 packaging/acpx-test.sh        # needs node 22.13 or newer, npm and python3; ACPX=FILE skips the download
+packaging/hm-msg-test.py
 packaging/build-deb.sh   # needs dpkg-deb and rpmbuild: the package rpm on Ubuntu, rpm-build and dpkg on Fedora
 dpkg-deb -c dist/latest/harness-manager.deb
 rpm -qlp dist/latest/harness-manager.rpm
@@ -37,7 +38,7 @@ sudo apt-get install -y ./dist/*.deb
 packaging/install-test.sh ubuntu:24.04   # or fedora:45; in a container, with made-up releases
 packaging/smoke-test.sh
 packaging/init-test.sh
-packaging/acpx-image-test.sh
+packaging/acpx-image-test.sh   # and hm-msg-image-test.sh, which also runs alone after "hm build"
 packaging/upgrade-test.sh 0.2.4   # installs that version first; needs the git tags. Runs additions-test.sh too
 ```
 
@@ -62,7 +63,7 @@ leaves volumes, `~/ws/demo` and some files in `~/.config/harness-manager`. The G
 if `GITHUB_REPO` and `GITHUB_REPO_TOKEN` are set.
 
 `acpx-image-test.sh` uses a project named `agents` and writes made-up accounts into `hm-accounts`.
-It stops if real ones are there.
+It stops if real ones are there. `hm-msg-image-test.sh` uses `msg-one` and `msg-two`.
 
 ## CI
 
@@ -81,8 +82,8 @@ goes to both sides.
 | `install` | same | In clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: `install.sh`, with a damaged download, a missing checksum, a package that cannot be installed, and a second run; Tab completion is found; `hm` without a new login; `hm update`, with the same failures and a new version that refuses; back to an older version; and from the published 0.2.2 to 0.2.5 (`.deb` only) |
 | `fedora` | same | The `.rpm` in a virtual machine with SELinux enforcing: Fedora 44 with its own `moby-engine`, Fedora 45 with Docker from get.docker.com. Image build, `hm init` with options, `hm enter`, tools, ACP, the three tools giving work to each other as in `acpx`, new models for Qwen, Docker inside, ports and the firewall, `hm down` and `hm up`, `hm update` and back next to a running project, and one that 0.2.2 made gets what is new without a restart; a reboot |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
-| `acpx` | same | The `acpx` command with a made-up agent. In the image, the three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container; a Qwen worker gets new models with its own key. A problem with Antigravity is only a warning |
-| `upgrade` | same | A running project from 0.1.0, 0.2.2, 0.2.4, 0.2.5 and 0.2.6 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container; what is new is in the running projects without a restart, next to an agent and an open terminal, and works there (the nine directions of `acpx`, new models for Qwen); a stopped project gets it at its start, and a new container from the old image too; from 0.2.2 on, the same without network, with a damaged download, a broken addition, several `hm` commands at once, Ctrl-C at 13 moments, a killed `hm`, an SSH key of the project, and (0.2.2 only) the Python and Ubuntu bases; `hm up` without `hm build` raises the process limit and touches no container or open session, also for a project without settings; after `hm init` of another project, it asks first; `acpx` and `qwen-models` are there after `hm build` and `hm up`. From 0.2.2 on, the upgrade is `hm update` |
+| `acpx` | same | The `acpx` command with a made-up agent. In the image, the three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container; a Qwen worker gets new models with its own key. Messages between Claude Code sessions of two accounts and two projects. A problem with Antigravity is only a warning |
+| `upgrade` | same | A running project from 0.1.0, 0.2.2, 0.2.4, 0.2.5 and 0.2.6 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container; what is new is in the running projects without a restart, next to an agent, an open terminal and a real Claude Code session that is at work, and works there (the nine directions of `acpx`, new models for Qwen, and a new session of another account sends that Claude Code session a message, which it answers); a stopped project gets it at its start, and a new container from the old image too; from 0.2.2 on, the same without network, with a damaged download, a broken addition, several `hm` commands at once, Ctrl-C at 13 moments, a killed `hm`, an SSH key of the project, and (0.2.2 only) the Python and Ubuntu bases; `hm up` without `hm build` raises the process limit and touches no container or open session, also for a project without settings; after `hm init` of another project, it asks first; `acpx` and `qwen-models` are there after `hm build` and `hm up`. From 0.2.2 on, the upgrade is `hm update` |
 | `release` | `main`, if `VERSION` is new and every job above passed | If the commit is still the newest on `main`: publishes the release, then installs from it |
 
 Forks and other branches never publish.
@@ -169,7 +170,8 @@ publishes the release if the tests pass, so say that in the pull request.
 | Other bases | `preset_image` and the menu in `init.sh` | By tag |
 
 `npm view PACKAGE version` shows the latest npm version. Update Claude Code and its
-ACP adapter together, then let the ACP test confirm that they work.
+ACP adapter together, then let the ACP test confirm that they work. If `hm-msg-image-test.sh` fails
+then, Claude Code changed something that `hm-msg` relies on: see [design](design.md#messages-between-claude-code-sessions).
 
 Docker caches layers, so `gh` is refreshed only when its layer is rebuilt. Users get
 new tools with `hm update`, then running `hm build` and `hm up PROJECT`. What is in the list `additions` reaches

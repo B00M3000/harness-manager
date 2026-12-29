@@ -24,3 +24,4 @@ inside /tmp/acpx-directions.sh busy
 hm down agents; hm up "$p" --no-docker; copy
 inside /tmp/acpx-directions.sh again recreated
 echo "acpx image test passed"
+./hm-msg-image-test.sh

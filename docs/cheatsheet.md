@@ -41,8 +41,12 @@ The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-w
 With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
 `git show | acpx --approve-reads agy -s NAME -f -`.
 
+To reach a Claude Code session that is already open in the project, under any account, tell yours
+"tell the session api that ...". Name a session with `/rename api`. To see who is there: `hm-msg ls` in the
+project. If only one of the two skips permission questions, the one that gets the message asks you first.
+
 "acpx: command not found" means that a project from before 0.2.5 did not get it yet, for example because there was
-no network. Run `hm up app`; it says what happens and restarts nothing if you say no to a new image.
+no network. Run `hm update` again; it restarts nothing. The same goes for "hm-msg: command not found".
 
 "Authentication required" means that nobody has logged in to that account yet: run
 `hm run app claude@work` once and log in. Ignore the hint about `auth`.

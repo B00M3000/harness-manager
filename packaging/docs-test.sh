@@ -17,7 +17,7 @@ for f in *.md docs/*.md; do
   done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^(https?:|#)' || true)
 done
 # Every program and skill is in the file map of AGENTS.md.
-for f in hm harness git-login claude-worker acpx qwen-models additions bring acpx-packages skills/*/SKILL.md ./*.sh ./*.bash packaging/*.{sh,bash,py}; do f="${f#./}"; grep -qF "\`$f\`" AGENTS.md || fail "$f is not in the file map of AGENTS.md"; done
+for f in hm harness git-login claude-worker acpx qwen-models hm-msg additions bring acpx-packages skills/*/SKILL.md ./*.sh ./*.bash packaging/*.{sh,bash,py}; do f="${f#./}"; grep -qF "\`$f\`" AGENTS.md || fail "$f is not in the file map of AGENTS.md"; done
 # A running project gets the same acpx as the image, and every file in the list is in the packages.
 [ "$(sed -n 's/^ARG ACPX_VERSION=//p' Dockerfile)" = "$(sed -n '1s/^# acpx \([^ ]*\) .*/\1/p' acpx-packages)" ] || fail "run packaging/acpx-packages.sh: the Dockerfile has another acpx than acpx-packages"
 for f in $(awk '$2 == "file" {print $4} $2 == "skill" {print "skills/" $3}' additions); do
