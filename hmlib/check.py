@@ -60,7 +60,7 @@ def _service(test, info):
 def _network(test):
     trouble = setup._host_problem() if setup._systemd() else ""
     if trouble:
-        test(False, "", trouble, "projects may have no network")
+        test(False, "", trouble, "until that is solved, projects may reach each other, or have no network")
     net = setup._saved_net()
     if net:
         clash = [str(n) for n in setup._others() if n.overlaps(ipaddress.ip_network(f"{net}.0.0/16"))]

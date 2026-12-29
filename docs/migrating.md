@@ -70,6 +70,7 @@ restarts the containers of your old projects, so do that when no agent works.
 On Fedora, it also stops if firewalld has direct rules, or `FirewallBackend=iptables` in `/etc/firewalld/firewalld.conf`. A
 reload of firewalld would then remove the rules that keep new projects apart. Rich rules and policies do the same as direct rules
 and are fine. SELinux and firewalld stay on. `hm` adds one zone to firewalld and does not reload it, so your old projects and your rules do not notice.
+New projects, also isolated ones, reach services of this machine that firewalld hides from your network.
 
 ## 2. Try it with a second clone
 

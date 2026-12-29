@@ -171,7 +171,7 @@ new_side() {
 }
 
 side() {
-  local variant n
+  local variant n ip
   unset DOCKER_HOST
   choose "$@"
   if [ "$variant" = ufw ]; then sudo ufw allow 22/tcp; sudo ufw --force enable; fi
@@ -230,6 +230,13 @@ side() {
 
   phase use
   new_works "in use"; apart "in use"; old_works "in use"
+  if [ "$variant" = ufw ]; then   # firewalld on Fedora does not do this, and the README says so
+    python3 -m http.server 7009 -d "$NEW" >/dev/null 2>&1 & n=$!
+    ip="$(hd inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' hm-new)"
+    same "a service of this machine" new curl -fsS --retry 5 --retry-all-errors -m 3 "http://$ip:7009/new.txt"
+    fails "ufw hides it from new projects" hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"
+    kill $n
+  fi
   check "hm run new claude" bash -c "hm run --new new claude --version | grep '[0-9]'"
   check "ACP in the new project" acp new claude
   check "a DOCKER_HOST of yours does not matter" env DOCKER_HOST=tcp://127.0.0.1:1 hm run new -- true

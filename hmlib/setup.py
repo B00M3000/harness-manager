@@ -431,12 +431,24 @@ def _has_user():
         return False
 
 
+def _missing_rules():
+    """Lines for plan() when something took hm's firewall rules away, such as firewalld after you gave it a direct rule.
+    Everything goes on without them, so nobody would notice that projects can reach each other."""
+    said, code = _sh("sudo", FIREWALL, "check", check=False)
+    if code == 0:
+        return []
+    if not said.strip():
+        raise HmError("hm could not look at its firewall rules, so it does not know whether they still keep your new projects apart. Nothing was changed.")
+    return ["Some of hm's firewall rules are missing. They keep your new projects apart, and let them reach the network:", *(f"  {line}" for line in said.splitlines()),
+            f"hm puts them back, with sudo. For that, {SERVICE} restarts. Agents go on, but the ports of your new projects are closed for a few seconds."]
+
+
 def plan():
     """Lines that say what change() would do; none when there is nothing to do. Changes nothing."""
     files, new = _files(), not os.path.islink(ENABLED)
     changed = [path for path, now, wanted in files if now != wanted]
     if not (new or changed or not _has_user()) and _answers():
-        return []
+        return _missing_rules()
     net = _saved_net() or files[2][2].strip().partition("=")[2]
     if not new and not changed:
         return ["hm's Docker service does not answer. hm starts it again, with sudo."]
@@ -450,7 +462,8 @@ def plan():
     lines += [f"  The network range {net}.0.0/16 for projects, with firewall rules of its own (the chain HM-FORWARD)",
               f"  Settings in {os.path.dirname(CONFIG)}"]
     if _fedora() and shutil.which("firewall-cmd"):
-        lines.append(f"  A zone for firewalld, hm-projects, in {FIREWALLD}/zones/hm-projects.xml, so that projects reach the network. Until firewalld reloads or restarts "
+        lines.append(f"  A zone for firewalld, hm-projects, in {FIREWALLD}/zones/hm-projects.xml, so that projects reach the network. They also reach services of this machine "
+                     "that firewalld hides from your network. Until firewalld reloads or restarts "
                      "by itself, its zone trusted lets them through, without a change in your files. hm does not reload it. Your zones and rules stay")
     copied = [key for key in COPIED if _theirs().get(key)]
     if copied:   # not the values: the address of a proxy can hold a password

@@ -111,7 +111,7 @@ The token is read-only except in `release`.
 | `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04: from 0.2.2 and from `newest`, each also with `current`, from 0.2.4 on 24.04, with `boot` on both, and with `ufw` on 24.04 |
 | `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, from 0.2.2 and `newest`; with `current` from 0.2.4 and `newest`; and on 26.04 with `current`, from 0.2.2 and `newest` |
 | `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: also a missing checksum, a package that cannot be installed, both ways between 0.2 and 0.3, and `hm update` from the published 0.2.2, 0.2.3 and 0.2.4 (`.deb` only) |
-| `fedora` | `fedora-vm.sh` on Fedora 44 and 45. `life`, on both with Fedora's `moby-engine` and with Docker from get.docker.com: new projects beside one of 0.2, with firewall rules of the owner, while firewalld is reloaded and restarted, each Docker restarts and the machine reboots; then undo. `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's |
+| `fedora` | `fedora-vm.sh` on Fedora 44 and 45. `life`, on both with Fedora's `moby-engine` and with Docker from get.docker.com: new projects beside one of 0.2, with firewall rules of the owner, while firewalld is reloaded, restarted and given a direct rule, each Docker restarts and the machine reboots; then undo. `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's |
 | `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.

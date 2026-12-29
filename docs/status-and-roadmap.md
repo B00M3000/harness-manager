@@ -82,6 +82,8 @@ all the time, and the firewall had a zone, saved rules and an unsaved rule of th
 - A port that is open to the network answered from outside only after `firewall-cmd --add-port`
 - The SELinux labels of the project folder stayed, and files that were moved into it could be read. In these tests SELinux denied
   nothing to new projects or to `hm-docker`
+- With a direct rule added after `hm setup`, a reload removed `hm`'s rules. Once it was gone, `hm setup` put them back, and changed nothing else
+- An isolated project reached a service of the machine that firewalld hides from the network. On Ubuntu, ufw hid one from new projects
 - `hm setup` refused direct rules, and `dnf` could not put 0.2 back while `hm-docker` was on
 - The sections `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's
 
@@ -154,8 +156,10 @@ a new one without saying so; Antigravity cannot ask the coordinator multiple-cho
 - The old containers and volumes of a project that moved stay. There is no command yet that removes them.
 - `hm` does not work with Docker's nftables rules, or with Docker older than 28. With firewalld and SELinux it works only on
   Fedora, and not when firewalld has direct rules or uses iptables. Did you add a direct rule after `hm setup`? Then the next reload
-  of firewalld removes `hm`'s rules. `hm setup --check` names it, and `hm setup` puts them back once the direct rule is gone.
-- **On Fedora, SELinux does not hold back what is in a new project.** The user namespace and seccomp do, as on Ubuntu. Projects of
+  of firewalld removes `hm`'s rules. New projects may reach each other
+  then. `hm setup --check` names it, and `hm setup` puts them back once the direct rule is gone.
+- **On Fedora, SELinux does not hold back what is in a new project.** The user namespace and seccomp do, as on Ubuntu. But there, a project
+  without Docker inside also has Docker's AppArmor profile, and on Fedora nothing takes its place. Projects of
   0.2 with Fedora's own Docker do have that extra protection. It could come later for isolated projects, which share no folder.
 - Rules of yours in the firewall chain `DOCKER-USER` count for old projects and other containers, but not for new projects.
 - A new project can reach every port of containers in a Docker network whose bridge you gave a name of your own
@@ -183,7 +187,7 @@ limits below, but not the others.
 - **An escape from a normal project's `dev` user lands as you.** From root, or from an isolated
   project, it lands as an unused user.
 - **No outbound firewall.** An agent can send anything it can read to any server, and reach services
-  on the VM and your local network.
+  on the VM and your local network. On Fedora that includes services that firewalld hides from the network.
 - **The `docker` group equals root** on the VM, and `hm setup` adds you to it.
 - **Tools are not pinned**, so `hm update tools` trusts whatever is current.
 

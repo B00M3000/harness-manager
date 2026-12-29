@@ -202,7 +202,7 @@ jobs:
       - run: |
           case "$WHAT" in
             life) packaging/fedora-vm.sh $MACHINE old build project mine new setup beside enter tools acp inner port newport \
-                    reload olddocker downup moved reboot kept keptnew undo back ;;
+                    reload direct olddocker downup moved reboot kept keptnew undo back ;;
             *) packaging/fedora-vm.sh $MACHINE "it $WHAT" ;;
           esac
         env:

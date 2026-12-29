@@ -181,6 +181,8 @@ class Machine(HmTest):
             if isinstance(self.starts, BaseException):
                 raise self.starts
             self.service(self.starts)
+            if self.starts:
+                self.firewall = ""   # it runs hm-fw up
         return 0
 
     def files(self):
@@ -283,7 +285,7 @@ class Setup(Machine):
     def test_fedora(self):
         self.fedora()
         self.setup("--yes")
-        self.assertRegex(self.out.getvalue(), r"A zone for firewalld, hm-projects, in .*Your zones and rules stay")
+        self.assertRegex(self.out.getvalue(), r"A zone for firewalld, hm-projects, in .*reach services of this machine that firewalld hides from your network.*Your zones and rules stay")
         self.assertNotIn("--reload", str(self.ran))   # it would drop what the owner has not saved
         self.assertEqual([c for c in self.services() if "firewalld" in c], [])
         self.setup("--undo", "--yes")
@@ -298,7 +300,7 @@ class Setup(Machine):
             with self.assertRaisesRegex(HmError, f"firewalld {words}.*removes hm's firewall rules.*Nothing was changed"):
                 self.setup("--yes")
             self.assertEqual((self.services(), self.user), ([], False))
-            self.assertIn(f"PROBLEM  firewalld {words}", self.check_text())
+            self.assertRegex(self.check_text(), f"PROBLEM  firewalld {words}.*projects may reach each other")
         self.assertEqual({k: v for k, v in self.files().items() if k in before and k != "os-release"}, {k: v for k, v in before.items() if k != "os-release"})
         self.direct = None
         with self.assertRaisesRegex(HmError, "firewalld does not answer.*Nothing was changed"):
@@ -359,6 +361,31 @@ class Setup(Machine):
         self.setup("--yes")
         self.assertIn("hm starts it again", self.out.getvalue())
         self.assertEqual(self.services()[-1], "restart hm-docker")
+
+    def test_firewall_rules_that_are_gone_come_back(self):
+        """Such as after a reload of firewalld with a direct rule, that was added after hm setup."""
+        self.setup("--yes")
+        before = self.files()
+        self.firewall = "nothing leads to the chain HM-FORWARD\n"
+        self.ran.clear()
+        with self.assertRaisesRegex(HmError, "nothing was changed"):
+            self.setup()
+        self.assertRegex(self.out.getvalue(), "(?s)firewall rules are missing.*nothing leads to the chain HM-FORWARD.*hm-docker restarts")
+        self.assertEqual(self.services(), [])
+        self.setup("--yes")
+        self.assertEqual((self.services()[-1], self.firewall, self.files()), ("restart hm-docker", "", before))
+        self.assert_machine_untouched()
+        self.ran.clear()
+        self.setup()   # now there is nothing to do
+        self.assertEqual(self.services(), [])
+
+    def test_rules_that_hm_cannot_look_at(self):
+        self.setup("--yes")
+        self.out.truncate(0)
+        self.firewall = "\n"   # it failed and said nothing, as without a password for sudo
+        with self.assertRaisesRegex(HmError, "could not look at its firewall rules.*Nothing was changed"):
+            self.setup("--yes")
+        self.assertNotIn("hm is ready", self.out.getvalue())
 
     def test_a_service_without_the_safety_rules_is_not_good(self):
         self.docker.info["LiveRestoreEnabled"] = False

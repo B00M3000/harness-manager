@@ -99,7 +99,7 @@ beside() {   # new projects next to the old one
   [ "$(ls -Z "$n/made/file" | cut -d: -f3)" = "$(ls -Zd "$n" | cut -d: -f3)" ] || fail "a file from inside has another label than the folder"
   echo moved > "$HOME/moved3"; mv "$HOME/moved3" "$n/"; [ "$(hm run new -- cat moved3)" = moved ] || fail "a moved file"
   ps -eZ | grep -E 'dockerd|containerd|docker-proxy|portd|sleep' | sort -u -k1,1 -k5,5 || true
-  works "beside the old one"
+  works "beside the old one"; hidden
 }
 address() { "${@:2}" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "hm-$1" | cut -d' ' -f1; }
 reaches() { "${@:3}" timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }   # ADDRESS PORT PREFIX...
@@ -138,6 +138,26 @@ reload() {   # what happens to firewalld in its life. Nobody runs hm in between
     [ "$(ids)" = "$before" ] || fail "$how restarted a project"
   done
   machine > "$state/machine"; ready
+}
+direct() {   # the owner adds a direct rule after hm setup. firewalld then removes hm's rules, and hm setup puts them back
+  local before rule="ipv4 filter INPUT 0 -p tcp --dport 7003 -j DROP"; before="$(ids)"
+  sudo firewall-cmd -q --permanent --direct --add-rule $rule; sudo firewall-cmd -q --reload; sleep 8
+  ! sudo /usr/share/harness-manager/hm-fw check || fail "hm's rules are still there, so this tests nothing"
+  says_no "firewalld has direct rules.*projects may reach each other" hm setup --check
+  says_no "firewalld has direct rules.*Nothing was changed" hm setup --yes
+  sudo firewall-cmd -q --direct --remove-rule $rule; sudo firewall-cmd -q --permanent --direct --remove-rule $rule
+  sudo rm -f /etc/firewalld/direct.xml /etc/firewalld/direct.xml.old
+  says_no "nothing leads to the chain HM-FORWARD" hm setup --check
+  machine > "$state/machine"; hm setup --yes; untouched "hm setup after a direct rule"
+  works "hm setup after a direct rule"; serve; answers; hm setup --check
+  [ "$(ids)" = "$before" ] || fail "a project restarted"
+}
+hidden() {   # what the documents say: firewalld hides a service of this machine from the network, but not from projects
+  local gateway server; gateway="$(hm_docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' hm-iso)"
+  python3 -m http.server 7009 -d "$HOME/ws/new" >/dev/null 2>&1 & server=$!; sleep 2
+  ! sudo firewall-cmd --query-port=7009/tcp || fail "port 7009 is open to the network"
+  reaches "$gateway" 7009 hm run iso -- || fail "an isolated project does not reach a service of this machine. The documents say that it does"
+  kill $server; echo "an isolated project reaches a service that firewalld hides from the network"
 }
 olddocker() {   # the machine's Docker restarts. That ends what is in it, and nothing new
   local before; before="$(hm_docker inspect -f '{{.State.StartedAt}}' hm-new hm-iso)"
@@ -247,7 +267,7 @@ denials() {   # what is new in the audit log since the last time, each kind once
   echo "$(($(wc -l < "$all.new") - n)) new"; mv "$all.new" "$all"
 }
 case "${1:-}" in
-  prepare|old|build|project|mine|new|setup|beside|reload|olddocker|newport|undo|enter|moved|tools|acp|inner|port|downup|kept|keptnew|back|denials) "$@" ;;
+  prepare|old|build|project|mine|new|setup|beside|reload|direct|olddocker|newport|undo|enter|moved|tools|acp|inner|port|downup|kept|keptnew|back|denials) "$@" ;;
   it) shift; HM_THROWAWAY=1 packaging/it.sh "$@" ;;
   break-out) HM_THROWAWAY=1 packaging/break-out.sh ;;
   *) echo "no part called ${1:-}" >&2; exit 1 ;;

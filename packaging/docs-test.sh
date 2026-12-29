@@ -39,6 +39,10 @@ for f in *.md docs/*.md; do
     elif [[ "$link" == *.md#* || "$link" == \#* ]] && ! grep -qxF -- "${link#*#}" <<<"$(anchors "$to")"; then fail "$f links to $link, but there is no such heading"; fi
   done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^https?:' || true)
 done
+# Every document names the same systems for the trial.
+while IFS= read -r line; do
+  [[ "$line" == *"Ubuntu 24.04 and 26.04, and Fedora 44 and 45"* ]] || fail "not the systems of the trial: $line"
+done < <(grep -n 'trial version first, for' README.md docs/*.md)
 # Every program and skill is in the file map of AGENTS.md.
 for f in hm install.sh packaging/* hmlib/*.py guest/* guest/skills/*/SKILL.md completion/*; do
   [ -f "$f" ] && [ "$f" != hmlib/__init__.py ] || continue

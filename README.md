@@ -34,6 +34,8 @@ one `hm` user.
 **On Fedora**, leave SELinux and firewalld on. `hm setup` adds a zone of its own to firewalld, `hm-projects`, and never
 reloads it. Your zones, rules and the labels of your files stay as they are. Fedora's own Docker (`moby-engine`) and the one from
 Docker both work. `hm setup` stops without a change if firewalld has direct rules or uses its old iptables backend.
+New projects, also isolated ones, are less closed off than on Ubuntu: they reach services of this machine that firewalld hides from your
+network (ufw hides them from projects too), and one without Docker inside has no AppArmor profile, and no SELinux in its place.
 With Fedora's own Docker, an agent cannot read a file that you *moved* into a project of 0.2, only copied ones:
 `chcon -R --reference=. .` in the project folder corrects that. New projects do not have this problem.
 
@@ -41,7 +43,7 @@ The installer checks the download, and installs the `.deb` on Ubuntu or the `.rp
 the package from the releases page, and install it with `sudo apt install ./FILE` or `sudo dnf install ./FILE`. Releases
 up to 0.2.5 have no `.rpm`.
 
-**0.3 is a trial version at first.** Until the normal 0.3.0, the command above installs 0.2. The one for the
+**0.3 is a trial version at first.** Until 0.3 is a normal release, the command above installs 0.2. The one for the
 trial is under [Coming from 0.2](#coming-from-02), also if you never had 0.2.
 
 ### Update
@@ -248,7 +250,8 @@ so you log in again there. Get changes out with `git push`. **`hm rm` deletes th
 is nowhere else.
 
 This lowers the risk; it does not remove it. The project shares the kernel, can reach the
-internet and your local network, and can use every login you give it.
+internet, your local network and services of this machine, and can use every login you give it. On Fedora
+firewalld does not hide such services from it.
 
 ## Editors
 
@@ -260,7 +263,7 @@ Zed and other editors that speak ACP (Agent Client Protocol) can use the tools i
 0.3 works differently inside. It runs next to your 0.2 projects, and one `hm` command works for both.
 **Read [docs/migrating.md](docs/migrating.md) first.** It has every step; `hm help migrate` prints it too.
 
-0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04, which `hm update` does not offer. So name its number, here `0.3.0`:
+0.3 comes out as a trial version first, for Ubuntu 24.04 and 26.04, and Fedora 44 and 45. `hm update` does not offer it, so name its number, here `0.3.0`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/v0.3.0/install.sh | HM_INSTALL_VERSION=0.3.0 bash

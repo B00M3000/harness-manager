@@ -463,11 +463,15 @@ firewalld has its own nftables table. It refuses what no zone of it allows, even
 - **Refused:** direct rules, and `FirewallBackend=iptables`. In both cases a reload of firewalld empties iptables. Docker writes
   its rules again, but `hm`'s would be gone, and projects could reach each other.
 - **Ports** of new projects go through `docker-proxy`, a program on the machine. So firewalld counts for them, as ufw does.
-- Like containers of the machine's Docker, projects can reach servers of the machine that firewalld hides from the network.
+- **Less closed than Ubuntu with ufw:** the target `ACCEPT` also counts for the machine itself. So projects, also isolated ones, reach
+  servers of the machine that firewalld hides from the network, like containers of the machine's Docker. A policy of `hm`'s own that
+  refuses them could come later.
+- **`hm setup` looks at `hm`'s rules each time**, and puts them back when something removed them, such as firewalld after a direct rule.
 - **`hm setup --undo`** removes the zone file and the entry in `trusted`. In memory, the empty zone stays until the next reload.
 
 **SELinux stays enforcing, but does not hold back what is in a new project.** `hm-docker` runs without Docker's option
-`selinux-enabled`, as Docker's own packages do. The user namespace and seccomp hold projects back, as on Ubuntu. In return,
+`selinux-enabled`, as Docker's own packages do. The user namespace and seccomp hold projects back, as on Ubuntu. There, a project
+without Docker inside also has Docker's own AppArmor profile, and on Fedora nothing takes its place. In return,
 no label of a file changes, other programs keep their access, and files that were moved into the folder can be read.
 
 - **Rejected:** Docker's `:z` and `:Z`. They change the label of every file in the project folder, and other confined programs
