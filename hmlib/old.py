@@ -3,10 +3,12 @@ unchanged scripts of 0.2, in the folder v02 of the package. So one hm works for 
 commands: what 0.2 calls differently is translated here. The old commands for new projects are in oldcommands.py.
 
 This is asked before anything else, and it never needs hm's own Docker: old projects have to work before
-hm setup, and while the new service is down. Nothing in here changes an old project. move.py does, for one
-project at a time and only after you said yes."""
+hm setup, and while the new service is down. Nothing in here changes an old project by itself. The scripts of 0.2 do,
+when you give a command: they also bring what is new in 0.2 into a running project, without a restart. And move.py
+does, for one project at a time and only after you said yes."""
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -16,6 +18,7 @@ from .errors import HmError
 
 V02 = Path(__file__).resolve().parent.parent / "v02" / "hm"
 execv = os.execv
+runner = subprocess.run
 PASSED_ON = ("up", "down", "build", "run", "acp", "auth", "enter", "shell", "accounts", "config")   # 0.2 has these
 TRANSLATED = ("window", "git", "stop", "rm", "set")   # and not these. For some of them it has another name
 GIT = ("github", "gitea", "forgejo")
@@ -295,6 +298,16 @@ def route(argv):
     sys.stdout.flush()
     sys.stderr.flush()
     execv(str(V02), [str(V02), command, *([name] if name else []), *args])
+
+
+def bring_new():
+    """What is new in 0.2 goes into every old project that runs, in the same container. The scripts of 0.2 do that with
+    each command for one project. When it did not work, such as without network, they say: To try again: hm update. So
+    this is only for hm update when you typed it and it has nothing to install, and never for --plan or --finish."""
+    if V02.is_file() and any(its.state == "running" for its in containers().values()):
+        ui.out(f"Those that run now get what is new in hm {scripts()} if it is missing, without a restart.")
+        # What it says about a project goes to stderr. The rest is about hm 0.2 itself, and would confuse here.
+        runner([str(V02), "update", "--finish", scripts()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
 def can_move(name):

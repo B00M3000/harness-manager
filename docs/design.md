@@ -305,6 +305,44 @@ background process per conversation until 5 minutes after its last job.
   Antigravity account. **Rejected:** lines in `CLAUDE.md` or `AGENTS.md`, which cost tokens in every
   turn and belong to the user.
 
+## Messages between Claude Code sessions
+
+Each Claude Code session has an inbox, a socket in `/tmp/cc-socks`. Claude's `SendMessage` tool takes the
+address of one, `uds:PATH`, also of a session with another `CLAUDE_CONFIG_DIR`, and the answer comes
+back the same way. But `ListAgents` and names know only the caller's account. So `hm-msg ls` only
+lists, and Claude Code sends. Then its own rules hold: it names the sender and says whether that session skips permission
+questions, the receiver checks who is connected, holds the message for its user if the two do not match, and
+the sender hears of that.
+
+- **Rejected:** a `send` command. The form of a message is not documented, and a message from
+  another program lacks what the receiver goes by. **Rejected:** an MCP server, which costs context in every session.
+- **Who is here:** all projects but the isolated ones share the accounts folder, so its session files also come from other
+  containers. Two containers can have the same process ID, the same socket path and the same file,
+  and the later one overwrites it. So `hm-msg` starts from the sockets that are open in this
+  container, and asks the kernel which process answers there. The file only adds the name and the status, if it is
+  about that very process: same PID namespace, start time and socket. Else the name is unknown, and the address still works.
+- **Not documented:** the folder `cc-socks`, and those fields of the session file. `SendMessage` with a `uds:` address
+  is what Claude Code uses for replies, but its documentation does not promise it for a first message.
+  `packaging/messages.sh` does all of it with the newest Claude Code, and fails if a new version changes it.
+- **Workers of `acpx`** have an inbox too, but are not listed, and get no list: `acpx` is the way to them. That is
+  a guard, not a barrier.
+
+## What is new in 0.2 reaches old projects
+
+Agents run in a project for days, and in 0.2 a new image needs a new container, which ends them. So since 0.2.8 its scripts bring
+everything that needs no restart into the running container of an older 0.2. They are in the package, so an old project beside 0.3 gets it too:
+with `hm up`, and with `hm run`, `hm enter` and `hm acp` if it is missing. How they do it is in `docs/design.md` of 0.2.8. What matters here:
+
+- **When:** only with a command that you give for that project, or `hm update` (below). The install of 0.3 and `hm setup` bring nothing.
+- **What is still there after it:** the container, the agents in it with what they started with, and its old files in `/opt/hm/additions/before`.
+  What was brought is in the container, so after `hm down` and `hm up` it comes again.
+- **To try again**, those scripts name `hm update`. So when you type that and there is no newer `hm`, it lets them
+  look at every old project that runs. `--plan` and `--finish`, which an older `hm` runs around the install, do not. **Rejected:** naming
+  `hm up` instead. It also makes a container again if its settings have changed.
+- **A move** takes the home folder, the accounts and the Git logins, not what was brought: a new project has all of that already.
+  The conversations of `acpx` workers are in the home folder, so they come along, also those of a project that got `acpx` this way.
+- **`hm ls`** shows the 0.2 that made an old project, also after it got something newer. That needs no look into the project.
+
 ## Git logins
 
 They are in the project's home volume, below `/home/dev/.config`.

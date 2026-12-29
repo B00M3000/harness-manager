@@ -3,6 +3,7 @@
 Only the new version knows what it needs. So hm unpacks it and runs its `hm update --plan OLD` before
 the install, which changes nothing and fails when something is in the way. After the install it runs
 `hm update --finish OLD`. Neither of them touches a project: those of hm 0.2 go on in the old setup.
+Only when there is nothing to install, those that run get what the newest 0.2 has for them, without a restart.
 Moving one of those is `hm update PROJECT`, in move.py.
 Version 0.2.2 calls both, so every later version must keep them, and also: the names of the release
 files, /usr/share/harness-manager/hm in the package, and "## X.Y.Z" headings in CHANGELOG.md."""
@@ -256,7 +257,7 @@ def lock():
 
 def parser():
     ap = ui.Parser(prog="hm update", usage=("hm update [--check] [--yes]", "hm update tools [NAME...]", "hm update PROJECT [--yes] [--stop-running]", "hm update --undo PROJECT [--yes]"),
-                   description="Installs the newest hm. It shows what is new and asks first. No project restarts. With 'tools' it updates the coding tools "
+                   description="Installs the newest hm. It shows what is new and asks first. No project restarts. If you have the newest one, running projects of hm 0.2 get what is new in 0.2. With 'tools' it updates the coding tools "
                    "and Git CLIs instead, for all projects. With a project of hm 0.2 it moves that one to the new setup: it shows what comes along, and asks.",
                    examples=(("hm update --check", "is there a new version?"), ("hm update tools", "the newest Claude Code and the others"),
                              ("hm update tools claude@2.1.350", "one tool, in one version"), ("hm update app", "moves the project app of hm 0.2"),
@@ -319,3 +320,4 @@ def update(argv):
     show(f"hm {have} is the newest version." if new == have else f"You have hm {have}. The newest normal release is {new}, so there is nothing to install.")
     if not args.check:
         show(*next_steps())
+        old.bring_new()

@@ -12,7 +12,7 @@ root="$tmp/root"; share="$root/usr/share/harness-manager"
 # has a newer one than this cannot install the package. After a release of 0.2 this line is the ONLY one to change:
 # the package, its checks and all tests read it from here. "it.sh side" and "it.sh move" have to pass then.
 # v02=vNUMBER=COMMIT tests with a 0.2 before its release. Nothing with that in it can be released (publish.sh).
-v02=v0.2.7
+v02=v0.2.8=b203ad2c1e75adf497f918e78e05995e48dc3783
 from="refs/tags/$v02"; case "$v02" in *=*) from="${v02#*=}" v02="${v02%%=*}" ;; esac
 git rev-parse -q --verify "$from^{commit}" >/dev/null \
   || { echo "$from is missing, and the package contains the scripts of $v02. Get it with: git fetch --tags origin" >&2; exit 1; }
@@ -120,7 +120,7 @@ License: MIT
 URL: $url
 BuildArch: noarch
 AutoReqProv: no
-Requires: bash, python3 >= 3.12, curl, ca-certificates, /usr/bin/gpg, iproute, iptables, bash-completion, cpio, findutils, gawk
+Requires: bash, python3 >= 3.12, curl, ca-certificates, /usr/bin/gpg, iproute, iptables, bash-completion, cpio, findutils, gawk, tar, util-linux-core
 %description
 $about
 %install

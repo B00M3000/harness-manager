@@ -6,8 +6,9 @@
   acpx-model.py agent STORE --acp TOOL@ACCOUNT                a made-up ACP agent, for the test without tools
 
 In a prompt, "SHELL command" makes the model run that command with the tool's shell ("OUTSIDE command": outside of
-Antigravity's sandbox), and "WRITE file" makes it
-write a file with the tool's own function. Otherwise it answers "MODEL-SAYS ok"."""
+Antigravity's sandbox), and "WRITE file" makes it write a file with the tool's own function. "TELL ADDRESS text"
+sends a message with Claude Code's own function, and "REPLY text" in a message answers it. Otherwise it answers
+"MODEL-SAYS ok"."""
 import json
 import os
 import re
@@ -30,6 +31,9 @@ def decide(prompt, result, tools):
         return "MODEL-SAYS got: " + result[:600]
     shell = re.findall(r"(?:SHELL|OUTSIDE) (.+)", prompt)
     write = re.findall(r"WRITE (\S+)", prompt)
+    tell = re.search(r"TELL (\S+) (.+)", prompt) or re.search(r'<cross-session-message from="([^"]+)"[^>]*>\n.*REPLY (.+)', prompt)
+    if tell and "SendMessage" in tools:
+        return "SendMessage", {"to": tell[1], "message": tell[2], "summary": "s"}
     if shell and "Bash" in tools:
         return "Bash", {"command": shell[-1], "description": "d"}
     if shell and "run_shell_command" in tools:

@@ -90,6 +90,35 @@ What works differently in new projects:
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
 
+## 0.2.8 - not released yet
+
+- **New things reach running projects without a restart**, also those that 0.2.2 made. At its end, `hm update` puts
+  `acpx`, `hm-msg` (below), the model refresh for Qwen Code, Git logins made with `gh`, `gt` or `fj`, the agents' instructions and the
+  higher process limit into each running project. It is still the same container, and agents that are running go on.
+  They keep what they started with; new ones get the new things. A stopped project gets them at its next start, and
+  `hm up`, `hm enter`, `hm run` and `hm acp` bring them if they are missing.
+- `hm` checks each addition in the project. What does not work there is taken out again, and `hm` says so. `acpx`
+  is downloaded from npm once for all projects, about 13 MB, and its checksums are checked. Without network the rest comes, and
+  `hm update` tries again.
+- `hm build` and `hm up` are now needed only for newer coding tools or a newer base image. They still
+  restart the project.
+- A project that has an SSH key of its own keeps its SSH addresses when `hm up` finds older Git logins.
+- **Messages between Claude Code sessions** that are open in the same project, also under different accounts. Say
+  "tell the session api that ...". Claude Code could do this only inside one account. The new command `hm-msg ls`
+  in the project lists the sessions of all accounts. If only one of the two skips permission questions, the one
+  that gets the message asks you first. Sessions that are open during the upgrade can get messages and answer them.
+
+## 0.2.7 - 2026-12-29
+
+- `hm up` asks before it makes the container of a running project again because its image has changed.
+  That ends the agents in it. Not only `hm build` changes the image: `hm init` of another project does it
+  too, after an update. If you say no, the project goes on and still gets the higher process limit. Without a
+  terminal, `hm up` does not ask and restarts it, as before, but says so.
+- After `hm update`, run `hm up PROJECT` for each running project first, before `hm build` or `hm init`.
+  `hm update` and `hm up` now say this, and `hm up` says when it has raised the limit.
+- `hm up FOLDER` without `--no-docker` no longer restarts a project that was made with it and has no saved
+  settings. To give such a project its own Docker, run `hm down PROJECT` first.
+
 ## 0.2.6 - 2026-12-29
 
 - Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and

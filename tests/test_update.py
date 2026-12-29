@@ -347,6 +347,35 @@ class ProjectsTest(UpdateTest):
         self.assertEqual({c[0] for c in self.old_docker.calls}, {"ps"})
         self.assertEqual((self.docker.calls, self.ran), ([], []))
 
+    def test_running_old_projects_get_what_is_new_in_0_2(self):
+        """Only when somebody typed hm update and there is nothing to install. The scripts of 0.2 do it."""
+        self.release = "0.3.0"
+        scripts = self.home / "v02"
+        scripts.mkdir()
+        (scripts / "VERSION").write_text("0.2.8\n")
+        self.old_project()
+
+        def state(word):
+            self.old_docker.on("ps -a", out=f"hm-app\t{word}\thm-app\tUp 3 hours\t0.2.4\n")
+        state("running")
+        with mock.patch.object(old, "V02", scripts / "hm"), mock.patch.object(old, "runner") as runner:
+            self.hm()
+            runner.assert_not_called()   # not from the package
+            (scripts / "hm").touch()
+            for args in (["--check"], ["--plan", "0.2.4"], ["--finish", "0.2.4"], ["--finish"]):
+                self.assertNotIn("hm 0.2.8", self.hm(*args)[0])
+            state("exited")
+            self.hm()
+            runner.assert_not_called()
+            state("running")
+            text, end = self.hm("--yes")
+            self.assertEqual(end, 0)
+            self.assertIn("get what is new in hm 0.2.8 if it is missing, without a restart", text)
+            runner.assert_called_once_with([str(scripts / "hm"), "update", "--finish", "0.2.8"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            self.release = "0.5.0"   # an install, and then the new hm runs --finish
+            self.hm("--yes")
+            runner.assert_called_once()
+
     def test_a_newer_0_2_than_the_scripts_in_the_package(self):
         """Its projects would silently go back to older commands."""
         scripts = self.home / "v02"

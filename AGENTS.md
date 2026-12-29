@@ -37,8 +37,9 @@ changing how containers, logins or Docker work.
 | `guest/launch`, `guest/tools/*.json` | Starts a tool under an account; one file per tool |
 | `guest/qwen-models` | `launch` starts it before Qwen Code, to add new models of the account's servers |
 | `guest/acpx`, `claude-worker` | The `acpx` command: starts the real acpx with hm's tools and accounts as agents; the Claude Code of a Claude worker, in the mode that asks before changes |
-| `guest/acpx-completion.bash` | The Tab key for `acpx` in a project's shell |
-| `guest/skills/hm-agents/SKILL.md` | Tells the agents how to give each other work with `acpx` |
+| `guest/hm-msg` | `hm-msg ls`: the running Claude Code sessions of all accounts in the project, for messages between them |
+| `guest/acpx-completion.bash` | The Tab key for `acpx` and `hm-msg` in a project's shell |
+| `guest/skills/hm-agents/SKILL.md` | Tells the agents how to give each other work with `acpx`, and how to send messages |
 | `guest/git-login` | Git's credential helper, SSH addresses over HTTPS, and the login step of `hm git` |
 | `guest/window`, `manager.py`, `tmux.conf` | The workspace and its chooser |
 | `guest/bar`, `usage.py` | What the two lines at the bottom show; collects usage |
@@ -61,7 +62,8 @@ changing how containers, logins or Docker work.
 | `packaging/move.sh` | Its section `move`: a real 0.2 project moves and comes back, while another one notices nothing |
 | `packaging/acpx-test.sh` | Tests `guest/acpx` with the real acpx and a made-up agent; needs no Docker |
 | `packaging/acpx-directions.sh` | Runs in a project, for `it.sh`: every tool gives work to every other, each with its own key |
-| `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests |
+| `packaging/acpx-model.py` | The made-up model, editor and agent for the acpx tests and `messages.sh` |
+| `packaging/messages.sh`, `hm-msg-session.py` | Part of the section `agents`: messages between real Claude Code sessions of two accounts; runs in the project and is the terminal of such a session |
 | `packaging/break-out.sh` | Optional: acts as a hostile agent and tries to get out of a project |
 | `packaging/install-test.sh` | Tests `install.sh`, both packages and `hm update` in a clean container of a given image |
 | `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM and runs `fedora-test.sh` in it |
@@ -87,7 +89,9 @@ Docker, with settings in `~/.config/harness-manager/NAME.env`.
 
 **The first rule: nothing may stop, restart, change or hide projects of hm 0.2, their containers, volumes,
 networks and `.env` files, or the machine's own Docker.** Reach that Docker only through `docker.old_try`, and
-only to look. `packaging/it.sh side` tests this. The one exception is `hmlib/move.py`: after a yes it may stop
+only to look. `packaging/it.sh side` tests this. A command that a user gives for such a project goes to the scripts of 0.2 in
+the package. Those bring what is new in 0.2 into a running project, in the same container and without a restart. The install of 0.3
+and `hm setup` must never start that. The one exception to `old_try` is `hmlib/move.py`: after a yes it may stop
 and start the two containers of that one project, with `docker.old_change`. It removes nothing, except
 the container of a private Docker that cannot start, which it makes again with the files of 0.2, and its own short-lived containers that read a volume. Volumes are never touched.
 Once it began to stop something, no signal and no closed terminal may keep it from starting that again
@@ -174,7 +178,7 @@ When you add something:
   name to `ALL_TOOLS` in `hmlib/config.py`; one with accounts also to `TOOLS`.
 - **A new release of 0.2:** write it into `v02` in `packaging/build-deb.sh` at once, and nothing else. The package has its
   scripts, for old projects, and refuses to replace a newer 0.2. The `unit` job fails until then. To test before that
-  release, `v02=v0.2.7=COMMIT` takes them from a commit. `release.sh` and `publish.sh` refuse to release that.
+  release, `v02=v0.2.8=COMMIT` takes them from a commit. `release.sh` and `publish.sh` refuse to release that.
 - **A file:** put it in `hmlib/` or `guest/`. The packages take both folders whole. Scripts
   need their executable bit.
 - **User-visible changes:** update `README.md`, `docs/cheatsheet.md` and `## Unreleased` in

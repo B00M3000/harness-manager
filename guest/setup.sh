@@ -182,6 +182,7 @@ link_tools() {
   local t
   for t in claude qwen agy gh gt; do link "$t" /opt/hm/launch; done
   link acpx /opt/hm/acpx
+  link hm-msg /opt/hm/hm-msg
   # Without the link, what looks for fj does not find one that cannot start.
   if new_glibc; then link fj /opt/hm/launch
   else say "fj is left out: it needs glibc 2.39 or newer, as in Debian 13 or Ubuntu 24.04. Git works without it."; fi

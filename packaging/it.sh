@@ -83,6 +83,9 @@ acp() {     # PROJECT TOOL: only JSON may come out
   if grep '"protocolVersion":1' <<<"$out" >/dev/null && ! grep -v '^{' <<<"$out"; then echo "answered"; return; fi
   echo "stdout: $out"; echo "stderr: $(tail -n 20 "$t/acp-$2.err")"; return 1
 }
+hm_msg() {   # PROJECT: its unit tests with the one in the project, which finds sessions by what Docker shows a project of itself
+  docker cp -q tests/test_hm_msg.py "hm-$1:/tmp/"; check "hm-msg in $1" hm run "$1" -- env HM_MSG=/opt/hm/hm-msg python3 -W ignore /tmp/test_hm_msg.py
+}
 bridge_ip() { ip="$(env -u DOCKER_HOST docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"; }
 install_hm() {
   check "install the package" add_package ./dist/harness-manager[-_]*."$pkg"
@@ -189,6 +192,7 @@ C
     for p in $(grep -lzx "HOME=/home/dev/.accounts/agy/default" /proc/[0-9]*/environ 2>/dev/null); do grep -zx "GIT_CONFIG_GLOBAL=/home/dev/.config/git/config" $p && exit; done; exit 1'
   wait
   for b in claude@one claude@two qwen agy; do check "ACP initialize: $b" bash -c "cat '$t/out-$b'; exit \$(cat '$t/rc-$b')"; done
+  hm_msg proj
   same "account folders are private" 700 stat -c %a "$HOME/.local/share/harness-manager/accounts/claude/one"
   check "hm account ls" bash -c "hm account ls | grep claude@two"
   echo '{"claudeAiOauth":{"accessToken":"stand-in"}}' > "$HOME/.local/share/harness-manager/accounts/claude/one/.credentials.json"
@@ -424,6 +428,7 @@ isolated() {
   check "an account of its own" hm run --new iso claude@own --version
   check "its login stays there" test ! -e "$HOME/.local/share/harness-manager/accounts/claude/own"
   check "ACP" acp iso claude@own
+  hm_msg iso
   check "hm ls --isolated" bash -c "hm ls --isolated | grep iso"
   refuses "no sudo without Docker inside" "." hm run iso -- sudo -n true
   check "no-new-privileges" bash -c "docker inspect -f '{{.HostConfig.SecurityOpt}}' hm-iso | grep no-new-privileges"
@@ -724,6 +729,7 @@ agents() {   # [isolated]: every tool gives work to every other
   sudo ln -sfn /usr/share/zoneinfo/UTC /etc/localtime
   check "the time zone in hm window: $zone" term 100x30 "hm window $p -n zone" 'wait=Start' 'send=s' 'wait=\$ ' 'send=echo zone=${TZ-none}.\r' "wait=zone=$zone\."
   unserve "$p"
+  . packaging/messages.sh; messages "$@"
 }
 
 agents_restart() {   # conversations go on, also those of workers that were busy

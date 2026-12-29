@@ -22,7 +22,7 @@ from hmlib import config
 
 GUEST = Path(__file__).resolve().parent.parent / "guest"
 BASH = ("boot.sh", "setup.sh", "update-tools.sh", "claude-worker")
-PYTHON = ("launch", "portd.py", "acpx", "qwen-models")
+PYTHON = ("launch", "portd.py", "acpx", "hm-msg", "qwen-models")
 
 
 def script(path, text):
@@ -629,7 +629,7 @@ class Setup(TempTest):
         for _ in range(2):
             self.run_setup("link_tools")
             links = {f.name: os.readlink(f) for f in (self.t / "bin").iterdir()}
-            self.assertEqual(links, {**{t: "/opt/hm/launch" for t in ("claude", "qwen", "agy", "gh", "gt", "fj")}, "acpx": "/opt/hm/acpx",
+            self.assertEqual(links, {**{t: "/opt/hm/launch" for t in ("claude", "qwen", "agy", "gh", "gt", "fj")}, "acpx": "/opt/hm/acpx", "hm-msg": "/opt/hm/hm-msg",
                                      "docker": f"{self.t}/tools/docker/current/bin/docker",
                                      "node": f"{self.t}/tools/node/current/bin/node", "npx": f"{self.t}/tools/node/current/bin/npx"})
             self.assertEqual(os.readlink(self.t / "libexec/cli-plugins"), f"{self.t}/tools/docker/current/cli-plugins")
