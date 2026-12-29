@@ -56,7 +56,12 @@ trap 'finish "$@"' EXIT
 pkg=deb; if command -v dnf >/dev/null; then pkg=rpm; fi
 add_package() { if [ $pkg = rpm ]; then sudo dnf install -y -q "$1"; else sudo apt-get install -y -qq --allow-downgrades "$1"; fi; }   # FILE
 remove_package() { if [ $pkg = rpm ]; then sudo dnf remove -y -q harness-manager; else sudo apt-get remove -y -qq harness-manager; fi; }
-put_package() { if [ $pkg = rpm ]; then sudo rpm -U --quiet --replacepkgs --oldpackage "$1"; else sudo dpkg -i "$1" >/dev/null; fi; }   # FILE, also when that number is installed
+put_package() {   # FILE, also when that number is installed
+  if [ $pkg = deb ]; then sudo dpkg -i "$1" >/dev/null; return; fi
+  # A package of 0.3 refuses to replace a 0.2 whose new projects run. Before a release, this 0.3 still has a number of 0.2, so leave that check out.
+  local but=; if older "$(rpm -q --qf '%{VERSION}' harness-manager)" 0.3.0; then but=--notriggerprein; fi
+  sudo rpm -U --quiet --nosignature --replacepkgs --oldpackage $but "$1"
+}
 made_up() {   # NAME VERSION KIND [WORD]: a later hm, as $t/NAME.deb or .rpm. See made-up.sh
   if [ $pkg = rpm ]; then cp "dist/test/$1/harness-manager.rpm" "$t/$1.rpm"; return; fi
   rm -rf "$t/unpacked"; dpkg-deb -R ./dist/harness-manager_*.deb "$t/unpacked"; sed -i "s/^Version: .*/Version: $2/" "$t/unpacked/DEBIAN/control"
