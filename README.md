@@ -171,7 +171,8 @@ Give a session a name with `/rename api`, or start it with `hm run app claude@wo
 - Messages stay in the project. A message is never your approval, and permission questions still come.
 - If one of the two sessions skips permission questions and the other does not, the one that gets the message
   asks you before it takes it. That is Claude Code's rule, and `hm` does not change it.
-- Qwen Code, Antigravity and workers of `acpx` cannot get such messages.
+- Qwen Code and Antigravity cannot send or get such messages. Workers of `acpx` are not listed: agents talk to
+  them with `acpx`.
 
 ## Docker inside
 

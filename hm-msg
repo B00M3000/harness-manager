@@ -60,8 +60,9 @@ def record(folder, pid, path):
 
 
 def plain(text, length=80):
-    """Other sessions choose these texts. No control characters, also not the invisible ones."""
-    text = "".join(c if unicodedata.category(c)[0] not in "CZ" or c == " " else "?" for c in str(text))
+    """Other sessions choose these texts. No control characters, also not the invisible ones, and no two spaces,
+    which would look like the next column."""
+    text = "".join(c if unicodedata.category(c)[0] not in "CZ" or c == " " else "?" for c in re.sub(" +", " ", str(text)))
     return text if len(text) <= length else text[:length - 3] + "..."
 
 

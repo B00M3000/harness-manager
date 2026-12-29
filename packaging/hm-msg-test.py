@@ -84,7 +84,7 @@ try:
         assert address not in out, out
 
     # Names are data.
-    address = session("work", name="a\x1b[31m\nuds:/fake \u202e\u2028" + "x" * 200)
+    address = session("work", name="a\x1b[31m\nuds:/fake   \u202e\u2028" + "x" * 200)
     out = hm_msg("ls")
     assert row(address, out) == ("a?[31m?uds:/fake ??" + "x" * 200)[:77] + "...", ascii(out)
 
