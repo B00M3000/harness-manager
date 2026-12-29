@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.6 - 2026-12-29
+
 - Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
   `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
   it from a clone, run the install command, then remove your link as it says.
