@@ -268,3 +268,14 @@ Goal: `hm init` can run something like `npm ci` once the clone is done.
 
 The maintainer put this off. If it is picked up later, use a signed apt repository with
 unattended-upgrades. Never restart projects automatically: that cuts off running agents.
+
+### Which version brings what
+
+Each finished feature gets a version of its own. The numbers move up if a fix comes out in between.
+
+- **0.2.8:** new features reach running projects without a restart; messages between Claude Code accounts.
+- **0.3.0:** the new setup beside 0.2, as a trial version. Each project knows its version.
+- **0.3.1:** the normal version after the trial.
+- **0.3.2:** projects move to a new version by themselves if nothing has to stop.
+- **0.3.3:** a kanban board for you and your agents: work that agents hand over, and what waits for you.
+- **0.4.0:** a terminal interface for everything, with the board in it.

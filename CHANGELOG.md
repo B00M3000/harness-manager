@@ -91,7 +91,7 @@ What works differently in new projects:
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
 
-## 0.2.8 - not released yet
+## 0.2.8 - 2026-12-29
 
 - **New things reach running projects without a restart**, also those that 0.2.2 made. At its end, `hm update` puts
   `acpx`, `hm-msg` (below), the model refresh for Qwen Code, Git logins made with `gh`, `gt` or `fj`, the agents' instructions and the

@@ -269,8 +269,8 @@ and keep the added calls few.
   of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it.
 - **Release tags are made by GitHub**, so they are not in your clone until you run
   `git fetch --tags`. `release.sh` does that itself.
-- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. `v02=v0.2.8=COMMIT` tests with
-  one that is not released yet: the package then calls it 0.2.8. `CHANGELOG.md` has its notes under `## 0.2.8 - not released yet` until then. The `unit` job fails as soon as the tag exists, until the line names it.
+- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. `v02=v0.2.9=COMMIT` tests with
+  one that is not released yet: the package then calls it 0.2.9. `CHANGELOG.md` has its notes under `## 0.2.9 - not released yet` until then. The `unit` job fails as soon as the tag exists, until the line names it.
 - **Testing `gh` on your own machine:** `gh` finds your real login through
   `XDG_CONFIG_HOME` and the desktop keyring even if you change `HOME`, and its credential
   helper prints that token. Unset the first and `DBUS_SESSION_BUS_ADDRESS`.
