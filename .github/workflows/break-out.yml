@@ -1,6 +1,6 @@
 name: break-out
 # An optional extra: acts as a hostile agent and tries to get out of throwaway containers on
-# GitHub's test machines. package.yml, which publishes releases, does not know about it.
+# GitHub's test machines. It is for hm 0.3. next.yml, which publishes it, does not know about it.
 on:
   workflow_dispatch:         # GitHub offers this only once the file is on the default branch
   push:
