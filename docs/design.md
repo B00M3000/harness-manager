@@ -326,7 +326,10 @@ the sender hears of that.
   is what Claude Code uses for replies, but its documentation does not promise it for a first message.
   `packaging/messages.sh` does all of it with the newest Claude Code, and fails if a new version changes it.
 - **Workers of `acpx`** have an inbox too, but are not listed, and get no list: `acpx` is the way to them. That is
-  a guard, not a barrier.
+  a guard, not a barrier. `claude-worker` also takes `SendMessage` and `ListAgents` away from a worker's Claude. Claude does
+  not ask before it sends, so a worker that may only read could have a session that runs commands without asking change
+  files for it. With `--approve-all` a worker has a shell, and this stops nothing. Its own subagents still
+  work, but it cannot continue one that has finished.
 
 ## What is new in 0.2 reaches old projects
 

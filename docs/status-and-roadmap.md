@@ -74,7 +74,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
   each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
   and address, also when the project's `.env` has another key. No tool can make a file without `--approve-all`,
-  and each can with it. Conversations go on after a restart and in a new container, also when a worker was
+  and each can with it. Without it, a Claude worker cannot have another session make one either. Conversations go on after a restart and in a new container, also when a worker was
   busy. A problem with Antigravity is only a warning, because it is not pinned
 - Messages between Claude Code sessions, with the real Claude Code and a made-up model, in normal and in isolated projects: two accounts, idle and busy,
   with the answer; to an editor's session; a session that skips permission questions holds the message; workers of `acpx` get no list. A session of another

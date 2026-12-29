@@ -178,7 +178,7 @@ A name without an account means the `default` one, whoever asks.
   `--approve-all`. You see it in the command. Without it, a worker asks before it changes
   something, and is refused. Commands that an account's own settings always allow stay
   allowed.
-- A worker cannot start workers of its own.
+- A worker cannot start workers of its own, and a Claude worker has no tools to send messages to your other sessions.
 - Each worker uses its own account's login and limits, and 150 to 400 MB of memory. It does not
   report how much of the limits it used, see [Usage](#hm-window). Keys and
   other variables of the agent that asks, or of your shell, do not reach it. It
