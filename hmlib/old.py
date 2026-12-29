@@ -354,6 +354,21 @@ def check_folder(folder):
 def check_name(name):
     if is_old(name):
         raise HmError(f"{name} is a project of your old setup (hm 0.2). {_second_clone(name)}")
+    if is_name(name) and not is_new(name) and _left_behind(name):
+        raise HmError(f"{name} was a project of your old setup (hm 0.2), and its logins and data are still there. To go on with them: "
+                      f"{V02} init FOLDER --name {name}\nFor a new project, pick another name with --name.")
+
+
+def _left_behind(name):
+    """hm down of 0.2 removes the containers. Without a settings file, only the volumes still show that there was a project.
+    A new one with its name would look like the old one without its logins. hm up of 0.2.6 even says to use that name,
+    with hm init, when the project has to leave your home folder."""
+    volume = f"hm-{name}_git-auth"
+    try:
+        code, out = docker.old_try(["inspect", "--type", "volume", "-f", "{{.Name}}", volume])
+    except HmError:   # there is no Docker
+        return False
+    return code == 0 and out.strip() == volume
 
 
 def ports():

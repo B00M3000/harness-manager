@@ -380,6 +380,21 @@ class Apart(OldTest):
                 initcmd.check_new_name(name, False)
         self.assertIn("old setup", self.hm("up", self.folder("elsewhere/app"))[0])
 
+    def test_only_its_data_is_left(self):
+        """After hm down of a project without a settings file, such as one that has to leave the home folder"""
+        self.made(("hm-app", "running"))
+        self.old_docker.on("inspect --type volume -f hm-db_git-auth", out="hm-db_git-auth\n")
+        for argv in (["init", self.folder("elsewhere/db"), "--yes", "--name", "db"], ["up", self.db]):
+            with self.subTest(argv):
+                self.assertRegex(self.hm(*argv)[0], f"db was a project of your old setup.*still there(?s:.*){self.v02} init FOLDER --name db(?s:.*)another name")
+        self.assertEqual((self.docker.find("create"), config.exists("db")), ([], False))
+        initcmd.check_new_name("other", False)
+        self.old_docker.on("inspect --type volume", err="Cannot connect", code=1)
+        initcmd.check_new_name("db", False)
+        config.save(Project("db", self.db, "node:24-trixie"))
+        with self.assertRaisesRegex(HmError, "already a project 'db'"):
+            initcmd.check_new_name("db", False)
+
     def test_docker_host_with_hms_own_docker(self):
         for value, kept in (("unix:///run/hm-docker.sock", False), ("unix:///var/run/hm-docker.sock", os.path.realpath("/var/run") != "/run"),
                             ("tcp://127.0.0.1:1", True), ("", True)):

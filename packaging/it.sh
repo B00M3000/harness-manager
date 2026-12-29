@@ -140,6 +140,11 @@ C
   (cd "$t/www" && exec python3 -m http.server 3999 --bind "$ip") >/dev/null 2>&1 & n=$!
   same "a server of the machine, at $ip" "from the machine" hm run proj -- curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "http://$ip:3999/"
   kill "$n"
+  # One limit for a project and its Docker together: what runs in a container in it counts too. hm 0.2 had 2048.
+  same "16384 processes and threads" 16384 hm run proj -- cat /sys/fs/cgroup/pids.max
+  check "3000 processes in a container in it" hm run proj -- docker run -d --rm --name crowd busybox sh -c 'i=0; while [ $i -lt 3000 ]; do sleep 300 & i=$((i+1)); done; wait'
+  check "count in the project" retry 60 bash -c 'n="$(docker exec hm-proj cat /sys/fs/cgroup/pids.current)"; echo "$n"; [ "$n" -gt 3000 ]'
+  check "and end with that container" hm run proj -- docker rm -f crowd
   same "nested memory limit" 67108864 hm run proj -- docker run --rm --memory 64m busybox cat /sys/fs/cgroup/memory.max
   same "nested container writes to the project" n hm run proj -- sh -c 'docker run --rm -v "$PWD:/app" busybox sh -c "echo n > /app/nested.txt" && cat nested.txt'
   # Without the project's own /sys it does not start. The documents say so.
@@ -249,6 +254,11 @@ C
   check "hm stop" hm stop proj --yes
   same "stopped" false facts proj '{{.State.Running}}'
   same "hm run starts it" up hm run proj -- echo up
+  same "with the same process limit" 16384 hm run proj -- cat /sys/fs/cgroup/pids.max
+  # At the limit, its Docker cannot go around it. A low one, so this needs no 16384 processes, and here, because nothing after it needs that Docker.
+  check "Docker inside is ready" docker_ready proj
+  docker update --pids-limit $(($(docker exec hm-proj cat /sys/fs/cgroup/pids.current) + 200)) hm-proj >/dev/null
+  refuses "the limit holds for a container in it" "can't fork|temporarily unavailable" hm run proj -- docker run --rm busybox sh -c 'i=0; while [ $i -lt 1000 ]; do sleep 60 & i=$((i+1)); done; echo all of them'
   refuses "hm rm asks" "nothing was changed" hm rm proj
   check "hm rm" hm rm proj --yes
   check "hm rm keeps your folder" test -f "$P/dev.txt"

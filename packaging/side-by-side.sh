@@ -10,6 +10,10 @@ py() { python3 "$repo/packaging/side-by-side.py" "$@"; }
 in_lan() { sudo ip netns exec lan "$@"; }      # another machine in the network
 phase() { echo "$(date +%s.%N) $1" >> "$t/w/phases"; echo "=== $1"; }
 fails() { local text="$1"; shift; refuses "$text" "." "$@"; }
+limit() { docker exec "hm-$1" cat /sys/fs/cgroup/pids.max; }   # processes and threads of an old project
+threads() {   # 3000 at once, which the limit from before 0.2.6 does not allow. Not in "old": its probes would fail too
+  docker exec "hm-$1" python3 -c 'import threading as t; t.stack_size(65536); e = t.Event(); a = [t.Thread(target=e.wait, daemon=True) for _ in range(3000)]; [x.start() for x in a]; e.set(); print("fit")'
+}
 
 choose() {   # the words after "side" or "move". Leaves ufw or boot in $variant
   local word; variant=
@@ -117,6 +121,7 @@ old_works() {   # through the new hm
   check "$1: hm config, hm accounts" bash -c "hm config old | grep PROJECT_DIR && hm accounts old | grep claude"
   check "$1: hm up leaves a running project alone" hm up old
   check "$1: hm up without a settings file" hm up "$HOME/ws/bare" --no-docker
+  same "$1: after hm up, 16384 processes in the same container" "16384 16384" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit bare)\""
   same "$1: a project called tools" up hm run tools -- echo up
   hm ls > "$t/ls" 2>&1; cat "$t/ls"
   check "$1: hm ls has them all" bash -c "sed -n '/^Old setup (0.2)/,\$p' '$t/ls' | grep -c -E '^(old|tools|bare) +running' | grep -x 3"
@@ -170,12 +175,29 @@ new_side() {
   agent
 }
 
+leave_home() {   # until 0.2.6, hm up took the home folder. What hm says now has to keep the logins of that project, also with hm 0.3
+  local n; n="$(basename "$HOME")"
+  check "a project in the home folder, as $old_tag allowed" hm up "$HOME" --no-docker
+  docker exec "hm-$n" sh -c 'echo token > ~/.config/stand-in'
+  check "the new hm" add_package "$t/new/harness-manager.$pkg"; check "hm setup" hm setup --yes
+  same "its project goes on" token hm run "$n" -- sh -c 'cat ~/.config/stand-in'
+  refuses "hm up says how to move it" "hm init '$HOME/ws/$n' --name $n" hm up "$HOME"
+  same "and leaves it running" true docker inspect -f '{{.State.Running}}' "hm-$n"
+  check "first step" hm down "$n"
+  refuses "hm init makes no empty project in its place" "v02/hm init FOLDER --name $n" hm init "$HOME/ws/$n" --name "$n" --yes
+  check "but the scripts of 0.2 go on with it" /usr/share/harness-manager/v02/hm init "$HOME/ws/$n" --name "$n" --yes --no-docker
+  same "with its logins, in the new folder" "$HOME/ws/$n token" hm run "$n" -- sh -c 'echo "$PWD $(cat ~/.config/stand-in)"'
+}
+
 side() {
-  local variant n ip policy
+  local variant n ip policy was=16384
   unset DOCKER_HOST
   choose "$@"
   if [ "$variant" = ufw ]; then sudo ufw allow 22/tcp; sudo ufw --force enable; fi
   old_side; new_package
+  if older "$old_tag" 0.2.6; then was=2048; fi
+  same "$old_tag gives a project $was processes" "$was $was $was" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit tools) \$(limit bare)\""
+  if [ $was = 2048 ]; then fails "3000 threads do not fit" threads tools; else same "3000 threads fit" fit threads tools; fi
   note machine "$(iptables -V), $(df -h --output=avail / | tail -n 1 | xargs) free, ufw $(sudo ufw status 2>/dev/null | head -n 1)"
   if [ "$variant" = boot ]; then side_boot; return; fi
   watch_old; editor
@@ -187,8 +209,10 @@ side() {
   check "hm update of $old_tag installs it" new_update
   same "the new hm" 99.0.0 hm version
   untouched "after the install"
+  same "after the install: also the process limit" "$was $was" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit bare)\""
   phase without-setup
   old_works "before hm setup"
+  check "hm up of a third one" hm up tools; same "then 3000 threads fit" fit threads tools
   same "hm acp says the same as with $old_tag, and nothing else" "$(cat "$t/first")" first_answer
   refuses "a new project needs hm setup" "hm setup" hm init "$NEW" --yes
   refuses "hm setup asks" "nothing was changed" hm setup
@@ -307,6 +331,7 @@ side() {
   same "it is $old_tag" "$old_tag" hm version
   check "it works with the old project" hm enter old -- docker version
   check "and leaves it running" hm up old
+  same "with the higher process limit" 16384 limit old
   untouched "with $old_tag again"
   check "every firewall rule is as in the beginning" diff "$t/rules-all" <(rules)
   check "the guide removes the rest of the trial" guide userdel
@@ -328,6 +353,7 @@ side() {
   same "the new setting counts" 3221225472 docker inspect -f '{{.HostConfig.Memory}}' hm-old
   refuses "it makes the container again" "No such file" docker exec hm-old ls /opt/by-hand
   check "the data of its Docker stays" retry 90 docker exec hm-old docker volume inspect kept
+  if older "$old_tag" 0.2.6; then leave_home; fi
 }
 
 side_boot() {   # what also interrupts the old side: Docker's own restarts and updates, and a start of the machine
