@@ -1,0 +1,34 @@
+# TEMPORARY: each job puts one old part back. The new tests have to fail then, with the words in "says".
+name: before
+on: { push: { branches: [release-028] } }
+permissions: { contents: read }
+jobs:
+  old:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: check, test: packaging/upgrade-test.sh 0.2.7, says: "FAILED: a broken harness and a full disk" }
+          - { part: keep, test: packaging/upgrade-test.sh 0.2.7, says: "FAILED: hm says that it stays as it was, but it does not" }
+          - { part: additions.sh, test: packaging/upgrade-test.sh 0.2.7, says: "FAILED: hm update does not say once" }
+          - { part: claude-worker, test: packaging/hm-msg-image-test.sh, says: "a model got: " }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - run: |
+          case "${{ matrix.part }}" in
+            check) git show b203ad2:bring > bring ;;
+            keep) line='  [ ! -e "$d/busy" ] || mv "$d/busy" "$d/before/list"'
+              grep -vxF "$line" bring | awk -v l="$line" '{print} /^keep\(\)/ {print l}' > new; cat new > bring; rm new ;;
+            *) git show "b203ad2:${{ matrix.part }}" > "${{ matrix.part }}" ;;
+          esac
+          git diff; [ -n "$(git diff --name-only)" ]
+      - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
+      - run: packaging/build-deb.sh
+      - if: matrix.part == 'claude-worker'
+        run: sudo apt-get install -y -qq ./dist/latest/harness-manager.deb >/dev/null && hm build >/dev/null
+      - run: |
+          ! ${{ matrix.test }} > /tmp/out 2>&1 || { tail -5 /tmp/out; echo "passed with the old part"; exit 1; }
+          tail -n 40 /tmp/out; grep -F "${{ matrix.says }}" /tmp/out
