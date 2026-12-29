@@ -491,6 +491,15 @@ class OldCommands(CliTest):
         self.assertIn("No project or folder", self.hm("up", "nope", code=1))
         self.assertIn("home", self.hm("up", str(self.home), code=1))
 
+    def test_up_before_hm_setup(self):
+        """Nothing is left of the project: hm ls, stop and rm would ask a Docker for it that is not there."""
+        folder = self.folder("ws/fresh")
+        for answer in ({"code": 1}, {"out": '{"SecurityOptions": ["name=seccomp"]}'}):
+            with self.subTest(answer):
+                self.docker.on("info", **answer)
+                self.assertIn("Run: hm setup", self.hm("up", folder, code=1).replace("run: hm setup", "Run: hm setup"))
+                self.assertFalse(config.settings_file("fresh").exists())
+
     def test_down_build_accounts_config(self):
         self.hm("down", "app", "--yes")
         self.assertEqual(self.docker.containers["hm-app"]["State"], "exited")

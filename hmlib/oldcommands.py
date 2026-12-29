@@ -4,7 +4,7 @@ Here they are about new projects. Those for a project of hm 0.2 go to its own sc
 import json
 import os
 
-from . import config, old, project, ui
+from . import config, docker, old, project, ui
 from .errors import HmError
 
 
@@ -26,6 +26,8 @@ def up(argv):
             old.check_name(name)
             if config.exists(name):
                 raise HmError(f"There is already a project called {name}. Use: hm init {folder} --name OTHER-NAME")
+            if not docker.remapped(docker.info()):   # before anything is saved, as hm init does
+                raise HmError("Docker is not ready for hm yet. Run: hm setup")
             p = config.Project(name, folder, config.PRESETS["node"], docker=not a.no_docker)
             config.save(p)
             project.create(p)
