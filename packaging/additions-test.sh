@@ -54,8 +54,9 @@ fi
 same one "$was" "by hm up"
 said="$(hm enter one -- echo in 2>&1)" && [ "$said" = in ] || fail "hm enter does it again: $said"
 
-echo "== how long it takes to see that everything is there"
+echo "== how long ten commands take: only docker, hm $from, and this hm, which looks if everything is there"
 time (for _ in {1..10}; do docker exec -i hm-one true; done)
+time (for _ in {1..10}; do "$old/hm" enter one -- true </dev/null; done)
 time (for _ in {1..10}; do hm enter one -- true </dev/null; done)
 
 echo "== with a damaged download"
@@ -120,8 +121,8 @@ for t in 9 0.1 0.2 0.3 0.4 0.5 0.6 0.8 1 1.3 1.6 2 2.5 3; do
   make cut; was="$(state cut)"
   python3 /tmp/ctrl-c.py "$t" hm enter cut -- true; free cut
   now="$(files cut)"; [ -n "$after" ] || { after="$now"; complete cut "without Ctrl-C"; }
-  if [ "$now" = "$after" ]; then complete cut "after Ctrl-C at $t s"; counts[1]=$((counts[1] + 1))
-  elif [ "$now" = "$before" ]; then counts[0]=$((counts[0] + 1))
+  if [ "$now" = "$before" ] && [ -z "$(record cut)" ]; then counts[0]=$((counts[0] + 1))   # a newer image can have all of it already
+  elif [ "$now" = "$after" ]; then complete cut "after Ctrl-C at $t s"; counts[1]=$((counts[1] + 1))
   else diff <(echo "$before") <(echo "$now") || true; fail "Ctrl-C after $t s left something half done"; fi
   hm enter cut -- true </dev/null 2>/dev/null; complete cut "after Ctrl-C at $t s and once more"; same cut "$was" "by Ctrl-C"
   hm down cut >/dev/null 2>&1
@@ -130,7 +131,8 @@ echo "as before: ${counts[0]} times, complete: ${counts[1]} times"
 [ "${counts[0]}" -gt 0 ] && [ "${counts[1]}" -gt 1 ] || fail "these moments do not test both"
 
 echo "== hm killed halfway"
-for step in put home check; do
+steps=(put home check); [ "$after" != "$before" ] || steps=()   # then there is no half
+for step in ${steps[@]+"${steps[@]}"}; do
   make killed; was="$(state killed)"
   bin="$(mktemp -d)"   # a docker command that kills what hm is doing right after this step
   cat > "$bin/docker" <<S

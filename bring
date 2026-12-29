@@ -68,7 +68,7 @@ same() {   # TARGET: it is there already
 }
 put() {   # NEW
   new="$1"; local word kind a b c t todo=()
-  [ ! -e "$d/busy" ] || back
+  [ ! -e "$d/busy" ] || return 1   # hm calls "back" first
   rm -rf "$new/root" "$new/targets"; mkdir "$new/root"; : > "$new/targets"
   while read -r word kind a b c; do
     case "$without" in *" $word "*) continue ;; esac

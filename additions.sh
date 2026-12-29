@@ -31,6 +31,7 @@ bring_to() {
   : > "$log"
   raise_process_limit "$name" ''   # first, because a project that is at its limit cannot start anything
   step=(bash -c "$(cat "$here/bring")" bring)
+  as_root back; as_dev home-back   # what an hm that was killed left half done. Before the next line, which looks for acpx
   f="$(timeout 20 docker exec "$id" sh -c 'cat "$(dirname "$(readlink -f /opt/hm/node/bin/acpx)")/../package.json"' 2>/dev/null | sed -n 's/^  "version": "\(.*\)".*/\1/p')"
   if [ "$f" != "$(sed -n '1s/^# acpx \([^ ]*\) .*/\1/p' "$here/acpx-packages")" ]; then fetch_acpx "$quick" || { without=acpx state=offline acpx_files=(); }; fi
   mapfile -t files < <(awk '$2 == "file" {print $4} $2 == "skill" {print "skills/" $3}' "$here/additions")
