@@ -359,7 +359,7 @@ versions() {   # part of core: a later hm leaves every project at its version. A
   same "its tmux knows" "HM_GUEST=/opt/hm-versions/$later/guest" docker exec -u dev hm-proj tmux -L hm show-environment -g HM_GUEST
   check "the editor's session" ask 50
   same "its port" hi web 127.0.0.1:3000/index.html
-  check "what starts again in it is of 0.3.99" root_in proj sh -c 'kill $(pgrep -f "[/]portd.py"); sleep 4; pgrep -a -f "[/]opt/hm/portd.py"'
+  check "what starts again in it is of 0.3.99" root_in proj sh -c 'old=$(pgrep -f "[/]portd.py"); kill $old; sleep 4; new=$(pgrep -f "[/]opt/hm[/]portd.py"); echo "$old, then $new"; [ "$new" ] && [ "$new" != "$old" ]'
   same "its port after that" hi web 127.0.0.1:3000/index.html
   # Bash, sh, Python and the window while the link changes 300 times
   docker exec -d -u dev hm-proj sh -c 'for what in "/opt/hm/skin --env" "/opt/hm/launch gh --version" "/opt/hm/git-login get"; do
