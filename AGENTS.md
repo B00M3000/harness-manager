@@ -156,8 +156,8 @@ Behaviour:
   and `step` for messages on stderr. Write a command as `Run: hm ...`, so that it gets its colour.
 - Never change the path `/opt/hm/launch` or the arguments in the agent entries of `guest/acpx`: acpx finds a
   saved conversation by the exact command.
-- acpx is pinned in `guest/update-tools.sh`. Raise it only when `packaging/acpx-test.sh` and the CI jobs
-  `agents` and `agents_restart` pass with the new version.
+- acpx is pinned in `guest/tools/acpx.json`. Raise it only when `packaging/acpx-test.sh` and the CI jobs
+  `agents` and `agents_restart` pass with the new version. Projects with an older `hm` go on with the acpx of that one.
 - Keep SELinux, AppArmor and firewalld on. Never tell users to turn them off, and never do it in a test.
 - Never reload or restart firewalld, and change none of its zones but `hm-projects`: a reload drops rules that the user has not saved.
 - Keep the line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in 0.2.2 to 0.2.5 refuses the file otherwise.

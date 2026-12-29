@@ -312,6 +312,17 @@ class Launch(TempTest):
         self.assertIn("hm update tools claude", done.stderr)
         self.assertFalse((self.home / ".accounts/claude").exists())
 
+    def test_each_hm_starts_its_own_acpx(self):
+        """The volume is shared, and a later hm can bring another one."""
+        pin = json.loads((GUEST / "tools/acpx.json").read_text())["version"]
+        for version in ("9.9.9", pin):
+            script(self.tools / "acpx" / version / "node", '#!/bin/sh\necho "$1"\n')
+            (self.tools / "acpx" / version / ".lock").touch()
+        (self.tools / "acpx/current").symlink_to("9.9.9")
+        self.assertEqual(self.launch("acpx")[0].stdout, f"{self.tools}/acpx/{pin}/bin/acpx\n")
+        (self.tools / "acpx" / pin / ".lock").unlink()   # not there, or not completely
+        self.assertEqual(self.launch("acpx")[0].stdout, f"{self.tools}/acpx/9.9.9/bin/acpx\n")
+
     def test_exit_code(self):
         script(self.tools / "claude/1.0/bin/claude", "#!/bin/sh\nexit 7\n")
         self.assertEqual(self.launch("claude")[0].returncode, 7)
@@ -722,9 +733,9 @@ class UpdateTools(TempTest):
         for f in ("bin/dockerd", "bin/docker", "bin/runc", "cli-plugins/docker-compose"):
             script(self.tools / "docker/.image" / f, f'#!/bin/sh\necho "Docker version {version}, build abc123"\n')
 
-    def update(self, *names, ok=True):
-        done = subprocess.run(["bash", GUEST / "update-tools.sh", *names], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-                              env={"PATH": f"{self.t}/bin:{os.environ['PATH']}", "HOME": str(self.t), "HM_TOOLS": str(self.tools)})
+    def update(self, *names, ok=True, guest=GUEST, keep=""):
+        done = subprocess.run(["bash", guest / "update-tools.sh", *names], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                              env={"PATH": f"{self.t}/bin:{os.environ['PATH']}", "HOME": str(self.t), "HM_TOOLS": str(self.tools), "HM_KEEP": keep})
         self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
         return done
 
@@ -773,13 +784,28 @@ class UpdateTools(TempTest):
         self.assertIn("prefix=/home/dev/.local", (new / "lib/node_modules/npm/npmrc").read_text())
         self.assertTrue((new / "bin/node").samefile(self.tools / ".node/v24.1.0"))
 
-    def test_acpx_is_pinned(self):
-        pin = re.search(r"(?m)^ACPX_VERSION=(\S+)", (GUEST / "update-tools.sh").read_text())[1]
-        # npm notes what it was asked for, and the program it installs says its version.
+    def npm_with_acpx(self):
+        """npm notes what it was asked for, and the program it installs says its version."""
         (self.t / "bin/npm").unlink()
         script(self.t / "bin/npm", f"""#!/bin/sh
             echo "$*" >> {self.t}/npm; [ "$1" = install ] || exit 1
-            mkdir -p "$4/bin"; printf 'echo {pin}\\n' > "$4/bin/acpx" """)
+            mkdir -p "$4/bin"; for last; do :; done; echo "echo ${{last#acpx@}}" > "$4/bin/acpx" """)
+
+    def test_a_later_hm_leaves_the_acpx_of_older_ones(self):
+        self.npm_with_acpx()
+        (self.t / "guest/tools").mkdir(parents=True)
+        shutil.copy(GUEST / "update-tools.sh", self.t / "guest")
+        for version in ("1.0.0", "1.1.0", "1.2.0", "1.3.0"):
+            spec = json.loads((GUEST / "tools/acpx.json").read_text())
+            (self.t / "guest/tools/acpx.json").write_text(json.dumps({**spec, "version": version}, indent=2) + "\n")
+            done = self.update("acpx", guest=self.t / "guest", keep="1.0.0 1.3.0")
+        self.assertEqual(done.stdout, "acpx: 1.2.0 -> 1.3.0\nacpx: removed 1.1.0\n")
+        self.assertEqual(self.links("acpx"), ["1.3.0", "1.2.0"])
+        self.assertTrue((self.tools / "acpx/1.0.0/.lock").exists())
+
+    def test_acpx_is_pinned(self):
+        pin = json.loads((GUEST / "tools/acpx.json").read_text())["version"]
+        self.npm_with_acpx()
         self.assertIn(f"works only with {pin}", self.update("acpx@0.1.0", ok=False).stderr)
         self.assertEqual(self.update("acpx").stdout, f"acpx: {pin}\n")
         self.assertRegex((self.t / "npm").read_text(), rf"^install -g --prefix \S+ .*--ignore-scripts acpx@{re.escape(pin)}\n$")

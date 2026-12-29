@@ -707,7 +707,7 @@ unserve() { root_in "$1" pkill -f acpx-model.py; }
 agents() {   # [isolated]: every tool gives work to every other
   local p=agents options=("$t/agents"); [ "${1:-}" != isolated ] || { p=iso; options=(--isolated); }
   install_hm; make_term; agents_project "$p" "${options[@]}"
-  same "acpx has the pinned version" "$(sed -n 's/^ACPX_VERSION=\([^ ]*\).*/\1/p' guest/update-tools.sh)" hm run "$p" -- acpx --version
+  same "acpx has the pinned version" "$(sed -n 's/^  "version": "\(.*\)",$/\1/p' guest/tools/acpx.json)" hm run "$p" -- acpx --version
   check "Claude and Qwen find the skill" hm run "$p" -- sh -ec 'for d in /etc/claude-code/.claude ~/.agents; do grep "^name: hm-agents$" $d/skills/hm-agents/SKILL.md; done'
   same "the first process is Docker's init" docker-init hm run "$p" -- cat /proc/1/comm
   check "acpx can read the container's variables" hm run "$p" -- grep -z '^HM_DEV_UID=' /run/hm-environ

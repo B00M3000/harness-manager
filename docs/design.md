@@ -296,9 +296,10 @@ background process per conversation until 5 minutes after its last job.
   skill, which an agent can forget.
 - **Workers cannot start workers.** That avoids endless chains and surprise costs. It is a
   guard, not a security barrier.
-- **acpx is one of the shared tools,** but pinned in `guest/update-tools.sh`: small versions change its command
+- **acpx is one of the shared tools,** but pinned in `guest/tools/acpx.json`: small versions change its command
   line, and the wrapper and the skill depend on that. `hm update tools` brings the version that the installed
-  `hm` was tested with.
+  `hm` was tested with. A project that has an older `hm` still starts the acpx of that one, so `hm update tools` keeps
+  each version that a kept `hm` names.
 - **Isolated projects** work the same, with only their own accounts.
 - **The skill `hm-agents`** tells the tools all this. It is linked where each one looks:
   `/etc/claude-code/.claude/skills`, `/home/dev/.agents/skills`, and `.agents/skills` in each

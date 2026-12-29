@@ -220,7 +220,7 @@ publishes the release if the tests pass, so say that in the pull request.
 
 ## Updating tools
 
-Harnesses, Git CLIs, Node and Docker are not pinned; `acpx` is, in `guest/update-tools.sh`. `hm update tools` takes the newest, checks that it
+Harnesses, Git CLIs, Node and Docker are not pinned; `acpx` is, in `guest/tools/acpx.json`, for every version of `hm` by itself. `hm update tools` takes the newest, checks that it
 starts, and keeps the previous version. So a new `hm` release is not needed for a new Claude Code,
 but a new tool version can also break something that worked at release time.
 

@@ -2,11 +2,13 @@
 # Fills the shared tools volume. "hm update tools" runs this in a short-lived container that has nothing
 # else mounted; projects only ever get the volume read-only.
 #   update-tools.sh TOOL[@VERSION]...   install, check, then switch
+# HM_KEEP has versions of acpx that stay: each hm works with one, and projects can have an older hm.
 # Layout: TOOL/VERSION/, and the links TOOL/current and TOOL/previous. A version that is still
 # there is not downloaded again, so TOOL@PREVIOUS-VERSION is a quick way back.
 set -euo pipefail
 root="${HM_TOOLS:-/opt/hm-tools}"
-ACPX_VERSION=0.27.4   # small versions change its command line, which guest/acpx and the skill hm-agents depend on
+# Pinned: small versions change its command line, which guest/acpx and the skill hm-agents depend on.
+ACPX_VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$(dirname "${BASH_SOURCE[0]}")/tools/acpx.json")"
 die() { echo "$*" >&2; exit 1; }
 link() { readlink "$root/$1/$2" 2>/dev/null || true; }
 set_link() {   # TOOL NAME VERSION. A rename, so nobody ever sees a missing link.
@@ -16,7 +18,7 @@ number() { grep -oE '[0-9]+(\.[0-9]+)+[A-Za-z0-9.+-]*' | sed -n 1p || true; }
 nice() { echo "${1//_/, ACP adapter }"; }
 latest_tag() { curl -fsS "$1/api/v1/repos/$2/releases/latest" | node -p 'JSON.parse(require("fs").readFileSync(0)).tag_name' | sed 's/^v//'; }
 
-# Deletes versions that are not current or previous, unless something still runs them: every
+# Deletes versions that are not current or previous or in HM_KEEP, unless something still runs them: every
 # running tool holds a shared lock on its version's .lock file.
 prune() {
   local d v
@@ -24,6 +26,7 @@ prune() {
     d="${d%/}"; v="${d##*/}"
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     [ "$v" != "$(link "$1" current)" ] && [ "$v" != "$(link "$1" previous)" ] || continue
+    [ "$1" != acpx ] || [[ " ${HM_KEEP:-} " != *" $v "* ]] || continue
     if (exec 8<"$d/.lock" && flock -n -x 8 && rm -rf "$d") 2>/dev/null; then echo "$1: removed $(nice "$v")"
     else echo "$1: kept $(nice "$v"), which is still running"; fi
   done

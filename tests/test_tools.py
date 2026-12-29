@@ -1,8 +1,9 @@
 import contextlib
 import io
 import subprocess
+from unittest import mock
 
-from hmlib import tools
+from hmlib import tools, versions
 from hmlib.errors import HmError
 from tests.fake import HmTest
 
@@ -45,6 +46,16 @@ class ToolsTest(HmTest):
         self.assertIn(tools.DOCKER_IMAGE, copy)
         self.assertEqual(copy[copy.index("--network") + 1], "none")
         self.assertEqual(fill[fill.index("/opt/hm/update-tools.sh") + 1:], list(tools.NAMES))
+
+    def test_the_acpx_of_every_kept_hm_stays(self):
+        kept = self.home / "kept"
+        for name, text in (("0.3.0-a", '{"version": "1.0.0"}'), ("0.3.1-b", '{"version": "1.1.0"}'), ("0.3.2-c", '{"version": "1.1.0"}'), ("0.3.3-d", "{")):
+            (kept / name / "guest/tools").mkdir(parents=True)
+            (kept / name / "guest/tools/acpx.json").write_text(text)
+        with mock.patch.object(versions, "KEPT", kept):
+            self.quiet(tools.update, ["acpx"])
+        call, = self.installs()
+        self.assertEqual(call[call.index("-e", call.index("-e") + 1) + 1], "HM_KEEP=1.0.0 1.1.0")
 
     def test_copying_docker_out_of_its_image(self):
         for f in ("bin/docker", "bin/dockerd", "bin/dind", "libexec/docker/cli-plugins/docker-compose"):

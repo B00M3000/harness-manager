@@ -7,6 +7,7 @@ leads to its own. So one project can get another version without a new container
 
 Which one a project has is in its settings file, and which one made its container also in a label of that. Nothing in a
 project can write to either."""
+import json
 import os
 import re
 from pathlib import Path
@@ -97,6 +98,17 @@ def trouble(version):
         return ""
     its = [path.stat() for path in (KEPT, KEPT / version, *paths)]
     return "do not belong to root alone" if any(s.st_uid != 0 or s.st_mode & 0o022 for s in its) else ""
+
+
+def acpx_versions():
+    """Those that the kept versions of hm work with. Each project starts the one of its hm, so all of them have to stay."""
+    found = set()
+    for file in KEPT.glob("*/guest/tools/acpx.json"):
+        try:
+            found.add(json.loads(file.read_text(encoding="utf-8"))["version"])
+        except (OSError, ValueError, KeyError):
+            pass
+    return sorted(found)
 
 
 # --- what it takes to get to this hm's version

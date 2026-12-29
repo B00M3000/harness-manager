@@ -8,7 +8,7 @@ import re
 
 from . import config, disk, docker, ui
 from .errors import HmError
-from .versions import own_guest
+from .versions import acpx_versions, own_guest
 
 NAMES = config.ALL_TOOLS
 VOLUME = "hm-tools"
@@ -64,7 +64,7 @@ def _install(wanted):
             _container(image, "sh", "-c", COPY_DOCKER, options=["--network", "none"])
             # If that failed, the next step says so and still does the other tools.
     guest = own_guest()
-    code = _container(IMAGE, "bash", "/opt/hm/update-tools.sh", *wanted, options=["-v", f"{guest}:/opt/hm:ro"])
+    code = _container(IMAGE, "bash", "/opt/hm/update-tools.sh", *wanted, options=["-v", f"{guest}:/opt/hm:ro", "-e", f"HM_KEEP={' '.join(acpx_versions())}"])
     if code != 0:
         raise HmError("Not every tool was updated, see above. Those that were not still have the version they had.")
 

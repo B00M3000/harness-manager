@@ -12,6 +12,7 @@ What it knows about a tool is in tools/TOOL.json:
     cmd, acp     how to start it in a terminal, and for an editor (null: it cannot)
     env          variables it always gets
     account_env  the variable that names the account folder (null: the tool has no accounts)
+    version      only for a tool that hm pins: this one, and "current" only as long as it is not there
     status       arguments for hm's status line, in front of yours; not if you give the first yourself
     login_files, new_session, resume    not used here
 """
@@ -160,11 +161,13 @@ def environment(spec, folder):
     return env
 
 
-def hold_version(tool):
-    """The folder of the current version. The lock stays open in the tool, so that "hm update tools"
+def hold_version(tool, pinned):
+    """The folder of the current version, or of the one that this hm works with. The lock stays open in the tool, so that "hm update tools"
     does not delete this version while it runs."""
     for _ in range(5):   # an update may delete it between looking and locking
-        folder = os.path.realpath(f"{TOOLS}/{tool}/current")
+        folder = f"{TOOLS}/{tool}/{pinned}"
+        if not pinned or not os.path.exists(folder + "/.lock"):
+            folder = os.path.realpath(f"{TOOLS}/{tool}/current")
         try:
             lock = os.open(folder + "/.lock", os.O_RDONLY)
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -188,7 +191,7 @@ def main(argv):
         die(f"{tool} cannot be used by an editor.", 2)
     if not spec["account_env"] and account is not None:
         die(f"{tool} has no accounts in hm: it uses the project's own login. Leave out @{account}.", 2)
-    current, version = f"{TOOLS}/{tool}/current/", hold_version(tool) + "/"
+    current, version = f"{TOOLS}/{tool}/current/", hold_version(tool, spec.get("version")) + "/"
     folder = account_folder(tool, account, spec["account_env"], new) if spec["account_env"] else None
     if folder:
         note_use(tool, folder)
