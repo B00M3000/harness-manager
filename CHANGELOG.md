@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.5 - 2026-12-29
+
 - **Agents work together.** Claude Code, Qwen Code and Antigravity can each give work to any of
   the three, under any account. Say "ask qwen to review this". They use the new `acpx` command
   inside the project and keep the conversation for follow-up questions, also after `hm down`
