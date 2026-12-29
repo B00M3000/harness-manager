@@ -90,7 +90,7 @@ After 0.2.7: what is new reaches running projects from 0.2.2, 0.2.4, 0.2.5 and 0
 with `hm enter`, without a restart: same container, and an agent process, an open terminal and a real Claude Code
 session that is at work (with a made-up model) go on. The nine directions of `acpx` and new models for Qwen work there, and that session
 answers a message from a new one of another account. Also without network, with a damaged download, with an addition that does not work,
-with several `hm` commands at once, with Ctrl-C, after a killed `hm`, on the Python and Ubuntu bases, and on Fedora with SELinux enforcing.
+with several `hm` commands at once, with Ctrl-C, after a killed `hm`, with almost no memory left, on the Python and Ubuntu bases, and on Fedora with SELinux enforcing.
 
 Added in 0.2.6, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
 checksum, a package that cannot be installed, going back to an older version, and (not on

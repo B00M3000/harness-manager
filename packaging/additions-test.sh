@@ -88,6 +88,17 @@ hm enter nothing -- true 2>/dev/null || fail "hm enter fails when nothing works"
 diff <(echo "$before") <(files nothing) || fail "the old state is not back"
 restore; same nothing "$was" "when nothing worked"; hm down nothing >/dev/null 2>&1; hm down broken >/dev/null 2>&1
 
+echo "== a project that has almost no memory left"
+export HM_MEM=700m; make tight; unset HM_MEM; docker exec hm-tight sh -c 'kill "$(cat /tmp/agent)"; rm /tmp/agent'
+docker exec -d hm-tight python3 -c 'import os, time; x = b"x" * (655 << 20); open("/tmp/agent", "w").write(str(os.getpid())); time.sleep(1e6)'
+until docker exec hm-tight test -s /tmp/agent; do sleep 0.1; done; was="$(state tight)"
+docker exec hm-tight head /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current
+time hm enter tight -- true </dev/null || fail "hm enter fails when there is little memory"
+killed="$(docker exec hm-tight sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events)"; echo "programs that the kernel ended: $killed; the record: $(record tight)"
+same tight "$was" "when memory ran out"; [ "$killed" -gt 0 ] || fail "memory did not run out, so this tests nothing"
+docker exec hm-tight sh -c 'kill "$(cat /tmp/agent)"'; HM_LATEST="$version" hm update >/dev/null 2>&1   # as hm says
+complete tight "with memory again"; hm down tight >/dev/null 2>&1
+
 echo "== several at once"
 make many; was="$(state many)"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'

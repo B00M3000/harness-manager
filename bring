@@ -10,6 +10,8 @@
 # Everything is in /opt/hm/additions, where agents cannot write: "record" (which version brought what), "before" (what
 # was replaced), and only during the change "busy" (what was done so far).
 set -euo pipefail
+# If memory runs out meanwhile, the kernel ends what runs here, and not the agent, which is usually the largest.
+{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null || true
 d=/opt/hm/additions
 without=" ${WITHOUT:-} "   # words of the list that are left out
 rows() { sed -n '/^[a-z]/p' "$1"; }

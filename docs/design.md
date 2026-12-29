@@ -213,6 +213,8 @@ the part on the host, and `bring` runs inside.
   a process group of its own, so Ctrl-C or a closed terminal does not reach it. After a power cut, a file `busy` shows how
   far it was, and the next `hm` command puts the old state back and starts again. Until then every
   program works, old or new.
+- **Memory:** the checks start the tools once, and a project can be at its limit. So everything that runs there for this
+  offers itself first (`oom_score_adj`): the kernel ends a check, not an agent.
 - **Several `hm` commands** wait for each other with a lock on the host. The later ones then find nothing to do.
 - **To try again**, `hm` names `hm update`, not `hm up`: `hm up` also makes a container again if its settings have changed.
 - **Time:** a project that has everything costs one `docker inspect` and one `docker exec` per command. What did not work is tried again by `hm up`
