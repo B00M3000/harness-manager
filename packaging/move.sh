@@ -70,12 +70,7 @@ old_app() {   # with something of everything that a move is about
   in_app sh -c 'git config --global credential.https://git.example.com.helper "store --file=/home/dev/.config/git/credentials"
     git config --global credential.https://github.com.helper "!/opt/hm/bin/gh auth git-credential"
     printf "protocol=https\nhost=git.example.com\nusername=me\npassword=made-up\n\n" | git credential approve'
-  in_app sh -c 'cd ~/.accounts; mkdir -p claude/work claude/default/projects/x "claude/default/projects/$1/memory" qwen/default agy/default/.gemini/antigravity-cli
-    for f in claude/default/.credentials.json claude/work/.credentials.json qwen/default/oauth_creds.json agy/default/.gemini/antigravity-cli/antigravity-oauth-token; do
-      echo "{\"accessToken\": \"SIGN-IN\"}" > "$f"; done
-    echo "{\"theme\": \"dark\", \"made-up\": \"127.0.0.1:18765\"}" > claude/default/settings.json; echo KEY=k > qwen/default/.env; echo old > claude/default/history.jsonl
-    echo one > "claude/default/projects/$1/1.jsonl"; echo remember > "claude/default/projects/$1/memory/MEMORY.md"' sh "$slug"
-  talk="claude/default/projects/$slug/1.jsonl"
+  talk="claude/default/projects/$slug/1.jsonl"; its_accounts
   for n in 1 2 3; do in_app docker run -d --name db --restart unless-stopped -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=x postgres:17-alpine && break; done >/dev/null
   retry 90 in_app docker exec db psql -h 127.0.0.1 -U postgres -c 'create table t (x text)'
   check "a database in its private Docker" in_app docker exec db psql -U postgres -c "insert into t values ('before')"
@@ -90,6 +85,13 @@ old_app() {   # with something of everything that a move is about
   # The other old project writes to the shared accounts all the time.
   docker exec -d hm-old sh -c 'while :; do echo "{\"line\": 1}" >> ~/.accounts/claude/default/projects/x/growing.jsonl; sleep 0.01; done'
 }
+its_accounts() {   # sign-ins, settings and conversations of every tool
+  in_app sh -c 'cd ~/.accounts; mkdir -p claude/work claude/default/projects/x "claude/default/projects/$1/memory" qwen/default agy/default/.gemini/antigravity-cli
+    for f in claude/default/.credentials.json claude/work/.credentials.json qwen/default/oauth_creds.json agy/default/.gemini/antigravity-cli/antigravity-oauth-token; do
+      echo "{\"accessToken\": \"SIGN-IN\"}" > "$f"; done
+    echo "{\"theme\": \"dark\", \"made-up\": \"127.0.0.1:18765\"}" > claude/default/settings.json; echo KEY=k > qwen/default/.env; echo old > claude/default/history.jsonl
+    echo one > "claude/default/projects/$1/1.jsonl"; echo remember > "claude/default/projects/$1/memory/MEMORY.md"' sh "$(basename "$(dirname "$talk")")"
+}
 own_logins() {   # a login made with gt itself works for git since 0.2.3. The server is only there for that
   gt_host=; if older "$old_tag" 0.2.3; then return; fi
   local url ssh tok ip; bridge_ip; server gitea gitea/gitea:latest gitea 3101; gt_host="$ip:3101" gt_token="$tok"
@@ -97,14 +99,13 @@ own_logins() {   # a login made with gt itself works for git since 0.2.3. The se
   check "git uses it" docker exec -e GIT_TERMINAL_PROMPT=0 hm-app git ls-remote -q "$url/tester/demo.git"
   docker rm -fv srv-gitea >/dev/null
 }
-workers() {   # acpx is in hm since 0.2.5
-  conversations=; if older "$old_tag" 0.2.5; then return; fi
-  conversations=1; bring app
+workers() {   # [brought]: acpx is in hm since 0.2.5. An older project gets it later, from the new hm
+  if older "$old_tag" 0.2.5 && [ "${1:-}" != brought ]; then return; fi
+  bring app
   check "conversations with workers of acpx" docker exec -w "$APP" hm-app /tmp/acpx-directions.sh busy
   docker exec hm-app pkill -f acpx
 }
 workers_go_on() {   # WORD: with what the old ones knew
-  if [ -z "$conversations" ]; then return; fi
   local DOCKER_HOST=unix:///run/hm-docker.sock; export DOCKER_HOST
   bring app; told "conversations with workers of acpx go on" app again "$1"
   root_in app pkill -f acpx
@@ -116,6 +117,7 @@ same_containers() {   # the project's own one always. That of the private Docker
 }
 old_app_works() {
   check "$1: hm run app" hm run app -- true
+  check "$1: it has what is new in $scripts_of" has_new app
   check "$1: its private Docker answers" retry 60 in_app docker version
   in_app docker version >/dev/null 2>&1 || { docker inspect -f '{{json .State}}' hm-app-docker; docker logs --tail 40 hm-app-docker; } 2>&1 | cut -c1-600 | sed 's/^/    /'
   same "$1: its database is as it was" before row
@@ -160,6 +162,13 @@ move() {
   hm update tools > "$t/log" 2>&1 || { tail -n 30 "$t/log"; echo "::warning::not every shared tool could be installed, see above"; }
   check "a new project beside them" hm init "$HOME/ws/try" --yes --name try --no-docker
   hm run try -- sh -c 'mkdir -p ~/.accounts/claude/default; echo new > ~/.accounts/claude/default/history.jsonl'
+
+  if older "$old_tag" 0.2.5; then
+    refuses "without a command, the project still has no acpx" "." in_app which acpx
+    check "hm up app brings it" hm up app
+    workers brought; its_accounts   # the workers wrote settings of their own
+  fi
+  same_containers "with what is new in $scripts_of"
 
   phase ask
   refuses "hm update app asks" "nothing was changed" hm update app

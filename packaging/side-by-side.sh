@@ -15,6 +15,18 @@ threads() {   # 3000 at once, which the limit from before 0.2.6 does not allow. 
   docker exec "hm-$1" python3 -c 'import threading as t; t.stack_size(65536); e = t.Event(); a = [t.Thread(target=e.wait, daemon=True) for _ in range(3000)]; [x.start() for x in a]; e.set(); print("fit")'
 }
 
+scripts_of="$(sed -n 's/^v02=v\([^=]*\).*/\1/p' "$repo/packaging/build-deb.sh")"   # the 0.2 that the package has
+files_in() {   # PROJECT...: all that 0.2 has in an old one, with times and links
+  local p; for p in "$@"; do docker exec -w / "hm-$p" sh -c 'find opt/hm etc/gitconfig etc/claude-code home/dev/.bashrc home/dev/.agents -printf "$0 %p %y %m %s %T@ %l\n" 2>/dev/null | sort' "$p"; done
+}
+has_new() {   # PROJECT: what the scripts of the package bring into a running project. One that they made has it from its image
+  local c="hm-$1" d
+  if [ "$(docker inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$c")" != "$scripts_of" ]; then
+    d="$(docker exec "$c" cat /opt/hm/additions/record)"; echo "$d"
+    [[ "$d" = "$scripts_of complete "* ]] || { cat "$HOME/.cache/harness-manager/$1.log"; return 1; }
+  fi
+  docker exec "$c" bash -ec 'for d in /etc/claude-code/.claude ~/.agents; do grep "^name: hm-agents$" $d/skills/hm-agents/SKILL.md; done; hm-msg ls; acpx --version'
+}
 choose() {   # the words after "side" or "move". Leaves ufw or boot in $variant
   local word; variant=
   for word in "$@"; do
@@ -57,6 +69,7 @@ old_side() {
   check "an old project" hm init "$OLD" --yes --name old --ports 0.0.0.0:8123:8123 --git-name T --git-email t@example.com
   check "one with a name that is a word in 0.3" hm init "$HOME/ws/tools" --yes --name tools --no-docker
   mkdir -p "$HOME/ws/bare"; check "one without a settings file" hm up "$HOME/ws/bare" --no-docker
+  check "one that nobody gives a command until much later" hm init "$HOME/ws/late" --yes --name late --no-docker
   docker run -d --name other --restart unless-stopped -p 8124:80 nginx:alpine >/dev/null   # nothing to do with hm
   cp "$repo/packaging/side-by-side.py" "$OLD/w.py"
   for n in 1 2 3; do docker exec hm-old docker run -d --name nested --restart unless-stopped -v "$OLD:$OLD" busybox sh -c "while :; do t=\$(date +%s)
@@ -120,7 +133,9 @@ old_works() {   # through the new hm
   check "$1: hm run old" bash -c "script -qec 'hm run old claude --version' /dev/null </dev/null | grep '[0-9]'"   # 0.2 needs a terminal
   check "$1: hm config, hm accounts" bash -c "hm config old | grep PROJECT_DIR && hm accounts old | grep claude"
   check "$1: hm up leaves a running project alone" hm up old
+  check "$1: the project got what is new in $scripts_of, in the same container" has_new old
   check "$1: hm up without a settings file" hm up bare   # it was made with --no-docker, and hm finds that out
+  check "$1: that one got it too" has_new bare
   same "$1: after hm up, 16384 processes in the same container" "16384 16384" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit bare)\""
   same "$1: a project called tools" up hm run tools -- echo up
   hm ls > "$t/ls" 2>&1; cat "$t/ls"
@@ -196,23 +211,25 @@ side() {
   if [ "$variant" = ufw ]; then sudo ufw allow 22/tcp; sudo ufw --force enable; fi
   old_side; new_package
   if older "$old_tag" 0.2.6; then was=2048; fi
-  same "$old_tag gives a project $was processes" "$was $was $was" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit tools) \$(limit bare)\""
+  same "$old_tag gives a project $was processes" "$was $was $was $was" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit tools) \$(limit bare) \$(limit late)\""
   if [ $was = 2048 ]; then fails "3000 threads do not fit" threads tools; else same "3000 threads fit" fit threads tools; fi
   note machine "$(iptables -V), $(df -h --output=avail / | tail -n 1 | xargs) free, ufw $(sudo ufw status 2>/dev/null | head -n 1)"
   if [ "$variant" = boot ]; then side_boot; return; fi
   watch_old; editor
   first_answer > "$t/first" 2>/dev/null
   sleep 10; machine > "$t/machine"; rules other > "$t/rules"; rules > "$t/rules-all"
+  files_in old tools bare late > "$t/files"; files_in late > "$t/files-late"
   untouched "at first"
 
   phase install
   check "hm update of $old_tag installs it" new_update
   same "the new hm" 99.0.0 hm version
   untouched "after the install"
+  check "after the install: so is every file of hm in the old projects" diff "$t/files" <(files_in old tools bare late)
   same "after the install: also the process limit" "$was $was" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit bare)\""
   phase without-setup
   old_works "before hm setup"
-  check "hm up of a third one" hm up tools; same "then 3000 threads fit" fit threads tools
+  check "hm up of a third one" hm up tools; check "that brings it what is new" has_new tools; same "then 3000 threads fit" fit threads tools
   same "hm acp says the same as with $old_tag, and nothing else" "$(cat "$t/first")" first_answer
   refuses "a new project needs hm setup" "hm setup" hm init "$NEW" --yes
   refuses "hm setup asks" "nothing was changed" hm setup
@@ -231,6 +248,14 @@ side() {
   untouched "after a failed hm setup"
   check "hm setup" hm setup --yes
   untouched "after hm setup"
+  # Every other old project has got something new by now, because it was given a command.
+  check "after hm setup: one without a command still has all of its files as before" diff "$t/files-late" <(files_in late)
+  same "and its limit" $was limit late
+  tried_again() { env HM_LATEST=99.0.0 hm update > "$t/again" 2>&1; cat "$t/again"; [ "$scripts_of" = "$old_tag" ] || grep "^late has what is new in hm $scripts_of now, without a restart" "$t/again"; }
+  check "hm update without a newer hm brings it, as the scripts of 0.2 say" tried_again
+  check "it is there" has_new late
+  same "also the limit" 16384 limit late
+  untouched "after hm update without a newer hm"
   check "hm setup --check" hm setup --check
   n="$(systemctl show hm-docker -p MainPID)"; rules > "$t/rules-new"
   check "hm setup again changes nothing" hm setup --yes
@@ -339,6 +364,7 @@ side() {
   check "back to $old_tag" env HM_DOWNLOAD_URL="file://$t/old" bash "$repo/install.sh"
   same "it is $old_tag" "$old_tag" hm version
   check "it works with the old project" hm enter old -- docker version
+  check "what it got meanwhile is still there" has_new old
   check "and leaves it running" hm up old
   same "with the higher process limit" 16384 limit old
   untouched "with $old_tag again"
