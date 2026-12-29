@@ -135,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [0.1.0, 0.2.2, 0.2.4]
+        from: [0.1.0, 0.2.2, 0.2.4, 0.2.5]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

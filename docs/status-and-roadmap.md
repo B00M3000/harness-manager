@@ -65,7 +65,7 @@ shows a new model in `/model`, and a new ACP session has it. With `qwen-models` 
 keys, refused keys, redirects, bad and slow answers, changes to the file at the same time. A Qwen worker
 that `acpx` starts gets new models with its own key, also when the caller has another one.
 
-Running projects from 0.1.0, 0.2.2 and 0.2.4 are upgraded, the last two with `hm update`.
+Running projects from 0.1.0, 0.2.2, 0.2.4 and 0.2.5 are upgraded, the last three with `hm update`.
 
 Added in 0.2.6, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
 
@@ -84,7 +84,7 @@ limit from 2048 to 16384, and keeps the containers and a session that is open in
 
 Added in 0.2.6, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
 checksum, a package that cannot be installed, going back to an older version, and (not on
-Fedora) an update from the published 0.2.2, 0.2.3 and 0.2.4.
+Fedora) an update from the published 0.2.2 to 0.2.5.
 
 ## Not verified
 

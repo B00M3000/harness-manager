@@ -19,7 +19,7 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   was last started by 0.1.0 or 0.2.0 can be restarted by it.
 - `hm` has a license now: [MIT](LICENSE).
 
-## 0.2.5 - not released yet
+## 0.2.5 - 2026-12-29
 
 - **Agents work together.** Claude Code, Qwen Code and Antigravity can each give work to any of
   the three, under any account. Say "ask qwen to review this". They use the new `acpx` command

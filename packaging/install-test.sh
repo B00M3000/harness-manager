@@ -102,7 +102,7 @@ out="$(update /srv/new 99.0.0 --yes)" || fail "update: $out"
 [ "$(hm version)" = 99.0.0 ] || fail "not updated: $out"
 grep -q 'need no changes for hm 99.0.0' <<<"$out" || fail "the new version did not finish the update"
 if [ $kind = deb ]; then
-  for old in 0.2.2 0.2.3 0.2.4; do
+  for old in 0.2.2 0.2.3 0.2.4 0.2.5; do
     echo "== from the published $old, whose hm update knows only the .deb"
     su dev -c "cat /repo/install.sh | HM_INSTALL_VERSION=$old bash"
     [ "$(hm version)" = "$old" ] && grep -q 'dpkg --compare-versions' /usr/share/harness-manager/update.sh || fail "this is not the real $old"
