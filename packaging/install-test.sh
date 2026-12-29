@@ -27,6 +27,12 @@ if [ "${1:-}" != --inside ]; then
   # apt and dnf refuse this one.
   release broken 99.0.0 'sed -i "s/bash, python3 /hm-no-such-package, bash, python3 /" packaging/build-deb.sh'
   release_02 newer-02 0.2.99; release_02 v02 "$v02"
+  # Later versions, for "versions" in it.sh. "again" has the number of "later" and other files.
+  if [ "$1" = --releases ]; then
+    release later 0.3.99 'packaging/made-up.sh 0.3.99 RESTART'
+    release again 0.3.99 'packaging/made-up.sh 0.3.99 "RESTART, security=True" again'
+    release between 0.3.98 'packaging/made-up.sh 0.3.98 LIVE'
+  fi
   [ "$1" = --releases ] || docker run --rm -v "$PWD:/repo:ro" "$1" bash /repo/packaging/install-test.sh --inside
   exit
 fi
@@ -57,7 +63,7 @@ for n in dist ok; do
     (cd "/tmp/look/$n" && rpm2cpio "/srv/$n/harness-manager.rpm" | cpio -idm --quiet)
     rpm -qp --scripts --requires "/srv/$n/harness-manager.rpm" > "/tmp/look/$n/around"
   else dpkg-deb -R "/srv/$n/harness-manager.deb" "/tmp/look/$n"; sed -i '/^Version: /d' "/tmp/look/$n/DEBIAN/control"; fi
-  rm "/tmp/look/$n/usr/share/harness-manager/VERSION"
+  rm "/tmp/look/$n/usr/share/harness-manager/"{VERSION,ID}
 done
 diff -r /tmp/look/dist /tmp/look/ok || fail "they differ"
 run() { dev "cat /repo/install.sh | HM_DOWNLOAD_URL=file://$1 bash"; }
@@ -71,6 +77,14 @@ if command -v hm; then fail "a refused download was installed"; fi
 out="$(run /srv/ok)" || fail "install: $out"
 says "Next: hm setup" "$out" "no next step after a first install"
 [ "$(hm version)" = 90.0.0 ] || fail "hm does not start"
+kept=/var/lib/harness-manager/versions share=/usr/share/harness-manager   # every version that was installed, for the projects that have it
+copied() {   # IDS: these are there, complete, and belong to root alone
+  [ "$(ls -A $kept)" = "$(sort <<<"$1")" ] || fail "the copies are $(ls -A $kept | xargs), not $(xargs <<<"$1")"
+  [ -z "$(find $kept \( ! -user root -o ! -group root -o -perm /022 \) -print)" ] || fail "somebody else could change a copy"; }
+first="$(cat $share/ID)"; copied "$first"
+for f in hm hmlib guest docs VERSION ID; do diff -r -x __pycache__ $share/$f "$kept/$first/$f" || fail "$f is not complete in the copy"; done
+[ "$("$kept/$first/hm" version)" = 90.0.0 ] && [ -n "$(find "$kept/$first/hmlib/__pycache__" -name 'cli.*.pyc')" ] || fail "the hm in the copy does not start"
+inodes() { find "$kept/$first" -printf '%p %i %m %T@\n' | sort; }; inodes > /tmp/inodes
 for d in hmlib guest; do diff -r -x __pycache__ "/repo/$d" "/usr/share/harness-manager/$d" || fail "$d is not complete in the package"; done
 [ -n "$(find /usr/share/harness-manager/hmlib/__pycache__ -name 'cli.*.pyc')" ] || fail "hm is compiled again at every start"
 [ -x /usr/share/harness-manager/guest/boot.sh ] || fail "guest/boot.sh cannot be run"
@@ -148,6 +162,8 @@ out="$(update /srv/new 0.0.1 --yes)" || fail "older release: $out"
 says 'nothing to install' "$out" "older release"; still "the release was older"
 out="$(update /srv/new 99.0.0 --yes)" || fail "update: $out"
 [ "$(hm version)" = 99.0.0 ] || fail "not updated: $out"
+second="$(cat $share/ID)"; copied "$first
+$second"; inodes | diff /tmp/inodes - || fail "hm update changed the copy of the version before"
 says 'need no changes for hm 99.0.0' "$out" "the new version did not finish the update"
 
 echo "== install.sh over an older version"
@@ -196,7 +212,12 @@ out="$(dev 'hm ls')" || fail "hm ls with an old project: $out"
 says "Old setup (0.2)" "$out" "the old project is not in the list"
 says "HM_BASE_IMAGE=node:24-trixie" "$(dev 'hm config old')" "hm config did not go to the old scripts"
 says "go on as before, with the same commands: old" "$(update /srv/new 99.0.0)" "hm update with an old project"
+inodes | diff /tmp/inodes - || fail "something changed the copy of the first version"
+# Without the new setup nobody needs the copies. With it they stay, for the projects that are still there.
+mkdir -p /var/lib/hm-docker; remove; [ -d "$kept/$first/guest" ] && [ -d "$kept/$second/guest" ] || fail "the versions of the projects are gone"
+rmdir /var/lib/hm-docker; run /srv/new >/dev/null || fail "install after that"
 remove
+[ ! -e /var/lib/harness-manager ] || fail "the package left copies behind"
 [ ! -e /usr/share/harness-manager ] || fail "the package left files behind: $(find /usr/share/harness-manager | head)"
 says "Next: hm setup" "$(run /srv/new)" "a new install after a removal"
 [ "$(sha256sum /home/dev/.config/harness-manager/old.env)" = "$sum" ] || fail "the settings of the old project changed"

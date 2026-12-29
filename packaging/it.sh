@@ -56,6 +56,12 @@ trap 'finish "$@"' EXIT
 pkg=deb; if command -v dnf >/dev/null; then pkg=rpm; fi
 add_package() { if [ $pkg = rpm ]; then sudo dnf install -y -q "$1"; else sudo apt-get install -y -qq --allow-downgrades "$1"; fi; }   # FILE
 remove_package() { if [ $pkg = rpm ]; then sudo dnf remove -y -q harness-manager; else sudo apt-get remove -y -qq harness-manager; fi; }
+put_package() { if [ $pkg = rpm ]; then sudo rpm -U --quiet --replacepkgs --oldpackage "$1"; else sudo dpkg -i "$1" >/dev/null; fi; }   # FILE, also when that number is installed
+made_up() {   # NAME VERSION KIND [WORD]: a later hm, as $t/NAME.deb or .rpm. See made-up.sh
+  if [ $pkg = rpm ]; then cp "dist/test/$1/harness-manager.rpm" "$t/$1.rpm"; return; fi
+  rm -rf "$t/unpacked"; dpkg-deb -R ./dist/harness-manager_*.deb "$t/unpacked"; sed -i "s/^Version: .*/Version: $2/" "$t/unpacked/DEBIAN/control"
+  (cd "$t/unpacked/usr/share/harness-manager" && "$repo/packaging/made-up.sh" "${@:2}") && dpkg-deb --root-owner-group -b "$t/unpacked" "$t/$1.deb"
+}
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | sed -n 1p)" = "$1" ]; }
 retry() { local i; for i in $(seq "$1"); do "${@:2}" >/dev/null 2>&1 && return; sleep 1; done; "${@:2}"; }   # SECONDS COMMAND...
 web() { curl -fsS --max-time 5 --retry 15 --retry-all-errors --retry-delay 1 "$@"; }
@@ -250,6 +256,8 @@ C
   same "Tab knows the projects" proj hm __complete "hm stop pr"
   same "Tab knows the accounts" claude@two hm __complete "hm run proj claude@t"
 
+  versions   # from here on, a later hm is installed, and proj still has the first one
+
   echo "== stop, start, rm"
   check "hm stop" hm stop proj --yes
   same "stopped" false facts proj '{{.State.Running}}'
@@ -266,13 +274,141 @@ C
   same "hm rm removes the rest" "" sh -c "docker ps -aq --filter label=hm.project=proj; docker volume ls -q --filter label=hm.project=proj; docker network ls -q --filter label=hm.project=proj"
 }
 
+versions() {   # part of core: a later hm leaves every project at its version. And what later versions will do works
+  local share=/usr/share/harness-manager kept=/var/lib/harness-manager/versions first later again between before pid n editor
+  echo "== every project has its own version of hm"
+  make_term; first="$(cat $share/ID)"
+  link() { docker cp "hm-$1:/opt/hm" - | tar -tvf - | sed 's/.* -> //'; }   # also when it does not run
+  version() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$HOME/.config/harness-manager/projects/$1.json" "${2:-version}"; }
+  files() { find "$kept/$1" -type f ! -name '*.pyc' -printf '%p %i %m %T@\n' -exec sha256sum {} + | sort | sha256sum; }   # ID
+  state() { facts "$1" '{{.Id}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.State.Status}}'; link "$1"; version "$1"; version "$1" made_by; }
+  all() { state proj; state rest; files "$first"; }
+  # What runs in proj for as long as it runs, by its number. The tools of hm run and hm set come and go
+  programs() { root_in proj sh -c 'pgrep -P 1 -a -f "[/]boot.sh"; pgrep -a -f "[/]portd.py|[d]ockerd --host|[h]m-tick|[c]laude-agent-acp|^tmux.*[n]ew-session -d"' | sort -n; }
+  ticks() { root_in proj sh -c 'echo $(($(date +%s) - $(cat /tmp/tick))) $(cat /tmp/gaps)'; }   # seconds since the last one, and those that came late
+  ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"hm/none\"}" >&7; retry 20 grep "\"id\":$1[,}]" "$t/editor"; }
+  usual() {   # NAME: the commands that people use every day
+    check "$1: hm run" hm run proj -- true
+    check "$1: a tool" bash -c "hm run proj claude --version | grep '[0-9]'"
+    check "$1: Docker inside" hm run proj -- docker compose exec -T db pg_isready
+    same "$1: its port" hi web 127.0.0.1:3000/index.html
+    check "$1: another port" hm set proj port+=3456; serve 3456; same "$1: it answers" hi web 127.0.0.1:3456/index.html; check "$1: and closes" hm set proj port-=3456
+    check "$1: the window that was open" term 150x40 "hm window proj" 'wait=before-42'
+    check "$1: the editor's session" ask "$((++n))"
+    check "$1: Tab" bash -c "hm __complete 'hm stop pr' | grep -x proj"
+    same "$1: nothing else stopped" "$pid" programs
+    check "$1: and nothing waited" bash -c "set -- $(ticks); echo \"\$*\"; [ \$1 -lt 4 ] && [ \$# = 1 ]"
+    same "$1: the versions, the containers and the files are as they were" "$before" all
+  }
+
+  serve 3000; check "containers in the project" hm run proj -- docker compose up -d --wait
+  check "a project that is stopped" bash -c "hm init '$t/rest' --yes --name rest --no-docker && hm stop rest --yes"
+  same "the link in a project" "/opt/hm-versions/$first/guest" root_in proj readlink /opt/hm
+  same "its version, and the one that made it" "$first $first $first" bash -c "$(declare -f version facts); echo \"\$(version proj) \$(version proj made_by) \$(facts proj '{{index .Config.Labels \"hm.version\"}}')\""
+  same "its scripts are those of the package" "" diff -r -x __pycache__ $share/guest "$kept/$first/guest"
+  check "hm ls shows it" bash -c "hm ls | grep -E 'proj .* ready +${first%-*} +[~/]'"
+  # An editor, a window, a port, and a program that writes the time all the time
+  mkfifo "$t/asks"; hm acp proj claude@one < "$t/asks" > "$t/editor" 2>/dev/null & editor=$!; exec 7> "$t/asks"; n=10
+  echo "$init_msg" >&7; check "an editor is connected" retry 60 grep '"protocolVersion":1' "$t/editor"
+  check "a window with a shell" term 150x40 "hm window proj" 'wait=c Claude' send=s 'wait=\$' 'send=echo before-$((40+2))\r' wait=before-42
+  docker exec -d -u dev hm-proj sh -c ': hm-tick; : > /tmp/gaps; last=$(date +%s); while :; do now=$(date +%s); [ $((now - last)) -lt 4 ] || echo "$now" >> /tmp/gaps; last=$now; echo $now > /tmp/tick; sleep 1; done'
+  sleep 2; pid="$(programs)"; before="$(all)"; echo "$pid"; echo "$before"
+  check "the programs that this watches" test "$(wc -l <<<"$pid")" -ge 6
+
+  echo "== a later hm, and what it asks for is a restart"
+  check "made-up versions" bash -ec "$(declare -f made_up); pkg=$pkg t=$t repo=$repo; made_up later 0.3.99 RESTART; made_up again 0.3.99 'RESTART, security=True' again; made_up between 0.3.98 LIVE"
+  check "install it" put_package "$t/later.$pkg"; later="$(cat $share/ID)"
+  same "this is another hm" 0.3.99 hm version
+  usual "with 0.3.99"
+  check "hm ls says what it takes" bash -c "hm ls | grep -E 'proj .* ${first%-*}, restart for 0.3.99 +[~/]'"
+  same "also for scripts" "${first%-*} restart False" bash -c "hm ls proj --json | python3 -c 'import json, sys; p = json.load(sys.stdin); print(p[\"version\"], p[\"needs\"], p[\"security_fix\"])'"
+  check "hm setup --check" hm setup --check
+  check "a new project" hm init "$t/newer" --yes --name newer --no-docker
+  same "it has the new version" 0.3.99 hm run newer -- cat /opt/hm/made-up
+  same "in all places" "/opt/hm-versions/$later/guest $later" bash -c "$(declare -f link version); echo \"\$(link newer) \$(version newer)\""
+  refuses "the first one does not have those scripts" "No such file" hm run proj -- cat /opt/hm/made-up
+  check "start the stopped one" hm run rest -- true; check "and stop it" hm stop rest --yes
+  same "it still has its version" "/opt/hm-versions/$first/guest $first $first" bash -c "$(declare -f link version); echo \"\$(link rest) \$(version rest) \$(version rest made_by)\""
+  before="$(all)"
+
+  echo "== the same number with other files, and this one has a security fix"
+  check "install it" put_package "$t/again.$pkg"; again="$(cat $share/ID)"
+  check "it is another version" test "$again" != "$later"
+  same "the project from before keeps its files" 0.3.99 hm run newer -- cat /opt/hm/made-up
+  check "hm ls says so" bash -c "hm ls 2>&1 | tee '$t/ls' && grep -E 'newer .* 0.3.99, another build ' '$t/ls' && grep -E 'proj .* restart for 0.3.99 \(security fix\)' '$t/ls' && grep 'closes a security hole that is still open in proj' '$t/ls'"
+  usual "with the other 0.3.99"
+
+  echo "== back to an older one"
+  check "install 0.3.98" put_package "$t/between.$pkg"; between="$(cat $share/ID)"
+  same "this is an older hm" 0.3.98 hm version
+  check "hm ls says that a project is newer" bash -c "hm ls | grep -E 'newer .* 0.3.99, newer than hm 0.3.98 '"
+  check "and that another one needs no restart" bash -c "hm ls | grep -E 'proj .* ${first%-*}, no restart for 0.3.98 +[~/]'"
+  check "that project stops and starts" again newer
+  same "and keeps its version" 0.3.99 hm run newer -- cat /opt/hm/made-up
+  usual "with 0.3.98"
+
+  echo "== for later: ONE running project gets another version, and goes back"
+  # All that a later hm has to do in the project: one rename, as root in there.
+  give() { root_in "$1" sh -c 'ln -s "$1" /opt/.hm.new && mv -T /opt/.hm.new /opt/hm' _ "/opt/hm-versions/$2/guest"; }
+  check "give it 0.3.99" give proj "$later"
+  same "it has the new scripts" 0.3.99 hm run proj -- cat /opt/hm/made-up
+  refuses "the others do not notice" "No such file" bash -c "hm run rest -- cat /opt/hm/made-up"; hm stop rest --yes >/dev/null 2>&1
+  same "nothing stopped" "$pid" programs
+  check "a tool" bash -c "hm run proj claude --version | grep '[0-9]'"
+  check "the window that was open, now with the keys and the bar of 0.3.99" term 150x40 "hm window proj" 'wait=before-42'
+  same "its tmux knows" "HM_GUEST=/opt/hm-versions/$later/guest" docker exec -u dev hm-proj tmux -L hm show-environment -g HM_GUEST
+  check "the editor's session" ask 50
+  same "its port" hi web 127.0.0.1:3000/index.html
+  check "what starts again in it is of 0.3.99" root_in proj sh -c 'kill $(pgrep -f "[/]portd.py"); sleep 4; pgrep -a -f "[/]opt/hm/portd.py"'
+  same "its port after that" hi web 127.0.0.1:3000/index.html
+  # Bash, sh, Python and the window while the link changes 300 times
+  docker exec -d -u dev hm-proj sh -c 'for what in "/opt/hm/skin --env" "/opt/hm/launch gh --version" "/opt/hm/git-login get"; do
+    (n=0 said="$(mktemp)"; while [ ! -e /tmp/enough ]; do $what </dev/null >"$said" 2>&1; r=$?; [ $r -lt 126 ] && ! grep -qE "Traceback|No such file" "$said" || { echo "$what: $r $(cat "$said")" >> /tmp/broken; }; n=$((n+1)); done; echo "$n $what" >> /tmp/ran) & done; wait'
+  check "300 changes" bash -c "docker exec -u 0 hm-proj sh -c 'for i in \$(seq 150); do for v in $later $first; do ln -s /opt/hm-versions/\$v/guest /opt/.hm.new && mv -T /opt/.hm.new /opt/hm || exit 1; sleep 0.02; done; done'"
+  root_in proj touch /tmp/enough; sleep 5
+  check "scripts ran all the time" root_in proj sh -c 'cat /tmp/ran; [ $(wc -l < /tmp/ran) = 3 ]'
+  same "and none broke" "" root_in proj sh -c 'cat /tmp/broken 2>/dev/null; true'
+  same "it is back" "/opt/hm-versions/$first/guest" link proj
+  check "the window" term 150x40 "hm window proj" 'wait=before-42'
+  check "the editor's session, still" ask 51
+  pid="$(programs)"; hm run rest -- true >/dev/null 2>&1; hm stop rest --yes >/dev/null 2>&1; before="$(all)"
+  # And hm has to write it down. That counts from the next start on.
+  note_version() { python3 -c 'import json, sys; f = sys.argv[1]; d = json.load(open(f)); d["version"] = sys.argv[2]; json.dump(d, open(f, "w"))' "$HOME/.config/harness-manager/projects/$1.json" "$2"; }
+  note_version rest "$later"
+  same "the next start of a stopped one brings it" 0.3.99 hm run rest -- cat /opt/hm/made-up
+  check "hm ls PROJECT says both" bash -c "hm ls rest | grep -E 'Version +0.3.99, newer than hm 0.3.98, made by ${first%-*}'"
+  note_version rest "$first"; check "and back" again rest; same "it has the first one again" "/opt/hm-versions/$first/guest" link rest; hm stop rest --yes >/dev/null 2>&1
+
+  echo "== for later: the complete older hm, for a project that cannot move"
+  old_hm() { "$kept/$first/hm" "$@"; }
+  same "it is there" "${first%-*}" old_hm version
+  check "hm ls" bash -c "'$kept/$first/hm' ls | grep -E 'proj .* ready +${first%-*} +[~/]'"
+  check "hm run" old_hm run proj -- true
+  check "hm set" old_hm set proj port+=3456; check "hm set" old_hm set proj port-=3456
+  check "hm window" term 150x40 "$kept/$first/hm window proj" 'wait=before-42'
+  check "stop and start" bash -c "'$kept/$first/hm' run rest -- true && '$kept/$first/hm' stop rest --yes"
+
+  echo "== for later: copies that nobody uses go away"
+  check "remove one" sudo rm -rf "$kept/$again"
+  before="$(all)"; usual "after that"
+  same "the other projects too" 0.3.99 hm run newer -- cat /opt/hm/made-up
+  check "somebody removes the one of this hm" sudo rm -rf "$kept/$between"
+  refuses "hm setup --check" "PROBLEM .*hm's own files" hm setup --check
+  refuses "a new project needs its files" "not installed completely" hm init "$t/none" --yes --name none --no-docker
+  check "hm setup puts them back" hm setup --yes; check "they are there" test -x "$kept/$between/guest/launch"
+  usual "after hm setup"
+  exec 7>&-; kill "$editor" 2>/dev/null
+  check "hm rm" bash -c "hm rm rest --yes && hm rm newer --yes"
+  note "a copy takes" "$(sudo du -sh "$kept/$first" | cut -f1)"
+}
+
 isolated() {
   install_hm
   local shared="$HOME/.local/share/harness-manager/accounts/claude/shared"
   mkdir -p "$shared"; echo stand-in > "$shared/.credentials.json"
   refuses "a folder does not go with --isolated" folder hm init "$t/x" --yes --isolated --name x
   check "hm init --isolated" hm init --isolated --yes --name iso --repo https://github.com/octocat/Hello-World --git-name T --git-email t@example.com
-  only_guest() { [ "$(mounts "$1" | grep -v '^volume ')" = "bind false /opt/hm" ] || { mounts "$1"; return 1; }; }
+  only_guest() { [ "$(mounts "$1" | grep -v '^volume ')" = "bind false /opt/hm-versions" ] || { mounts "$1"; return 1; }; }
   check "the only host mount is hm's guest folder" only_guest iso
   check "code is in a volume" bash -c "docker inspect -f '{{range .Mounts}}{{println .Name .Destination}}{{end}}' hm-iso | grep -x 'hm-iso-code /isolated/iso'"
   check "no host folder was made" test ! -e /isolated

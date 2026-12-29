@@ -137,14 +137,25 @@ refuses "it is not in this project" "no such" hm run sec -- sh -c 'cat ~/only-ot
 # Root inside can undo a read-only mount. So the shared files must not belong to it.
 undo="mount -o remount,bind,rw" new=hm-it-test
 tamper() { agent_root sec "$undo $1; touch $1/$new && echo written"; }
-for d in /opt/hm-tools /opt/hm; do
-  same "control: without a user namespace, root changes $d" written "${bare[@]}" -v hm-tools:/opt/hm-tools:ro -v "$guest:/opt/hm:ro" busybox sh -c "$undo $d; touch $d/$new && echo written && rm $d/$new"
+kept=/var/lib/harness-manager/versions id="$(cat /usr/share/harness-manager/ID)"
+for d in /opt/hm-tools /opt/hm-versions; do
+  same "control: without a user namespace, root changes $d" written "${bare[@]}" -v hm-tools:/opt/hm-tools:ro -v "$kept:/opt/hm-versions:ro" busybox sh -c "$undo $d; touch $d/$new && echo written && rm $d/$new"
   note "root in a project undoes the read-only mount of $d" "$(agent_root sec "$undo $d && echo yes" </dev/null 2>&1)"
 done
 refuses "root in a project cannot change the shared tools" "denied|read-only" tamper /opt/hm-tools
 same "another project sees no change" 0 hm run other -- sh -c 'ls /opt/hm-tools | grep . >/dev/null && ls -A /opt/hm-tools | grep -c hm-it-test; true'
-refuses "root in a project cannot change hm's guest files" "denied|read-only" tamper /opt/hm
-check "nor are they changed on the VM" test -d /usr/share/harness-manager/guest -a ! -e /usr/share/harness-manager/guest/hm-it-test
+refuses "root in a project cannot add a version of hm" "denied|read-only" tamper /opt/hm-versions
+refuses "nor change hm's scripts" "denied|read-only" agent_root sec "$undo /opt/hm-versions; touch /opt/hm-versions/$id/guest/$new && echo written"
+refuses "nor through the link to its own" "denied|read-only" agent_root sec "touch /opt/hm/$new && echo written"
+check "nor are they changed on the VM" bash -c "[ -d $kept/$id/guest ] && ! find $kept | grep $new && [ \"\$(/usr/share/harness-manager/hm-keep --id $kept/$id)\" = $id ]"
+# The link is in its own system, so it can change that. It then runs its own scripts, as it could before, and nobody else does.
+check "root in a project changes its own link" agent_root sec 'ln -sfn /tmp /opt/hm && [ "$(readlink /opt/hm)" = /tmp ]'
+same "another project has its own" "/opt/hm-versions/$id/guest" hm run other -- readlink /opt/hm
+check "after a stop and a start it is right again" again sec
+same "it leads to the version of the project" "/opt/hm-versions/$id/guest" hm run sec -- readlink /opt/hm
+check "root in a project puts a folder there" agent_root sec 'rm /opt/hm && mkdir -p /opt/hm/x && echo y > /opt/hm/x/y'
+refuses "that ends only its own next start" "does not start" again sec
+check "the way out that hm names" bash -c 'docker rm hm-sec && hm run sec -- true && hm run other -- true'
 knock() {   # PROJECT: prints a command that tries its port helper
   echo "timeout 5 bash -c 'exec 3<>/dev/tcp/$(facts "$1" '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')/19999' 2>/dev/null && echo reached || echo not reached"
 }
@@ -154,7 +165,7 @@ same "a project reaches its own" reached hm run sec -- bash -c "$(knock sec)"
 same "a project does not reach the other one's" "not reached" hm run sec -- bash -c "$(knock other)"
 
 echo "== an isolated project"
-same "only the guest folder is mounted from the VM" "bind false /opt/hm" bash -c "docker inspect -f '{{range .Mounts}}{{println .Type .RW .Destination}}{{end}}' hm-iso | grep '^bind'"
+same "only hm's scripts are mounted from the VM" "bind false /opt/hm-versions" bash -c "docker inspect -f '{{range .Mounts}}{{println .Type .RW .Destination}}{{end}}' hm-iso | grep '^bind'"
 same "control: the user of a normal project can get new rights" 0 hm run sec -- awk '/^NoNewPrivs:/{print $2}' /proc/self/status
 same "its user cannot get new rights" 1 hm run iso -- awk '/^NoNewPrivs:/{print $2}' /proc/self/status
 same "its user has no capabilities" 0000000000000000 hm run iso -- awk '/^CapEff:/{print $2}' /proc/self/status

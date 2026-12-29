@@ -20,7 +20,7 @@ import sys
 import tarfile
 import time
 
-from . import accounts, config, disk, docker, old, plan, project, setup, tools, ui
+from . import accounts, config, disk, docker, old, plan, project, setup, tools, ui, versions
 from .errors import HmError
 from .ui import clean, say
 
@@ -228,6 +228,7 @@ def move(name, yes=False, stop_running=False):
     info = docker.info()
     if not docker.remapped(info):
         raise HmError("hm's own Docker service is not ready. Run: hm setup")
+    versions.own_guest()
     project.check_profile(p, project.this_host(info))
     disk.check()
     working = _working(name, there)

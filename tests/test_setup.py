@@ -166,7 +166,7 @@ class Machine(HmTest):
             if args[1] == "up":
                 self.fw_up()
             code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
-        elif args[0] not in ("groupadd", "usermod", "curl", "journalctl") and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
+        elif args[0] not in ("groupadd", "usermod", "curl", "journalctl", setup.KEEP) and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
             self.assertTrue(all(a.startswith(str(self.etc)) for a in args[1:] if a.startswith("/")), args)
             return subprocess.run(args, input=input, text=text, stdout=stdout)
         return subprocess.CompletedProcess(argv, code, out)

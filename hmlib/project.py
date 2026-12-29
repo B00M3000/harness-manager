@@ -229,6 +229,7 @@ def _make(p):
     if not docker.remapped(info):
         raise HmError("Docker does not separate root in a project from root on this machine yet, "
                       "so hm does not start projects. Run: hm setup")
+    guest = versions.own_guest()
     disk.check()
     from . import tools
     tools.ensure_tools()
@@ -236,7 +237,6 @@ def _make(p):
     check_profile(p, host)
     if not p.isolated:
         config.private_dir(host.accounts_dir)   # Docker would make it as root
-    guest = versions.own_guest()
     if os.getuid() and os.stat(guest).st_uid == os.getuid():
         ui.warn(f"WARNING: this hm does not run from its .deb package. Its scripts in {guest} belong to you, so root in any "
                 "project, also in an isolated one, can change them, and they run in every project. Only use this to develop hm.")

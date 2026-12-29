@@ -132,7 +132,7 @@ old_works() {   # through the new hm
 new_package() {   # with a high number, so this also works before the number is raised
   if [ $pkg = rpm ]; then cp -r "$repo/dist/test/new" "$t/new"; return; fi
   mkdir -p "$t/new"; dpkg-deb -R "$repo"/dist/harness-manager_*.deb "$t/unpacked"
-  sed -i 's/^Version: .*/Version: 99.0.0/' "$t/unpacked/DEBIAN/control"; echo 99.0.0 > "$t/unpacked/usr/share/harness-manager/VERSION"
+  sed -i 's/^Version: .*/Version: 99.0.0/' "$t/unpacked/DEBIAN/control"; (cd "$t/unpacked/usr/share/harness-manager" && "$repo/packaging/made-up.sh" 99.0.0 RESTART) || return
   dpkg-deb --root-owner-group -b "$t/unpacked" "$t/new/harness-manager.deb" >/dev/null
   (cd "$t/new" && sha256sum harness-manager.deb > SHA256SUMS); printf '## 99.0.0 - 2030-01-01\n\nnew\n' > "$t/new/CHANGELOG.md"
 }
@@ -319,7 +319,9 @@ side() {
   agent; new_works "after hm setup again"
 
   phase remove
+  local copies; copies() { (cd /var/lib/harness-manager/versions && find . -type f ! -name '*.pyc' -printf '%p %i %T@\n' | sort); }; copies="$(copies)"
   check "remove the package" remove_package
+  same "the version of the new projects stays" "$copies" copies
   same "nothing of it runs without the package" "" bash -c "{ ip -br link | grep hmbr; systemctl is-active hm-docker | grep -x active; } || true"
   untouched "after the removal"
   check "install again" add_package "$t/new/harness-manager.$pkg"
@@ -342,6 +344,7 @@ side() {
   untouched "with $old_tag again"
   check "every firewall rule is as in the beginning" diff "$t/rules-all" <(rules)
   check "the guide removes the rest of the trial" guide userdel
+  check "also the copies of hm" test ! -e /var/lib/harness-manager
   check "nothing of it is left" diff "$t/added" <(added)
   same "also not in the home folder" "" bash -c "ls -d ~/.local/share/harness-manager ~/.config/harness-manager/projects 2>/dev/null || true"
   untouched "after that"

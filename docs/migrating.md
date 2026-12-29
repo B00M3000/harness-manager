@@ -12,12 +12,12 @@ You try 0.3 with a second clone. Then you move one project at a time, whenever y
 
 `hm ls` shows both kinds. The old ones are under "Old setup (0.2)":
 
-    PROJECT  STATE              DOCKER  FOLDER
-    app-try  running (2 hours)  ready   ~/ws/app-try
+    PROJECT  STATE              DOCKER  VERSION  FOLDER
+    app-try  running (2 hours)  ready   0.3.0    ~/ws/app-try
 
-    Old setup (0.2)
-    PROJECT  STATE              DOCKER  FOLDER
-    app      running (3 weeks)  ready   ~/ws/app
+    Old setup (0.2), move with hm update PROJECT
+    PROJECT  STATE              DOCKER  VERSION  FOLDER
+    app      running (3 weeks)  ready   0.2.2    ~/ws/app
 
 `app` below is the name of your project. In a `hm ls` from before 0.2.4 it is `hm-app`, with `hm-app-docker`
 beside it: leave out `hm-` and `-docker`.
@@ -288,7 +288,7 @@ that your new projects start with.
 you saved with `--save`, and `from-0.2`. Your code stays in its folders, and so do your old projects. First push what you
 need, take the moved projects back, and run `hm setup --undo`. Then:
 
-    sudo rm -rf --one-file-system /var/lib/hm-docker /etc/hm
+    sudo rm -rf --one-file-system /var/lib/hm-docker /var/lib/harness-manager /etc/hm
     sudo userdel hm-remap
     sudo sed -i '/^hm-remap:/d' /etc/subuid /etc/subgid
     sudo rm -rf ~/.local/share/harness-manager ~/.config/harness-manager/projects

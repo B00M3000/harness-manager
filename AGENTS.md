@@ -23,6 +23,7 @@ changing how containers, logins or Docker work.
 | `hmlib/docker.py`, `errors.py` | The only module that runs `docker`; `HmError`, a message for the user |
 | `hmlib/plan.py` | Pure functions that build Docker arguments. The security rules are here |
 | `hmlib/project.py` | Create, start, stop, remove, ports, memory |
+| `hmlib/versions.py`, `changes.py` | Which version of hm a project has, where its files are, what it takes to get a newer one; what each version says about that |
 | `hmlib/initcmd.py`, `setup.py` | `hm init`; `hm setup` and `--undo` |
 | `hmlib/old.py` | Projects of hm 0.2: finds them, and hands their commands to the scripts of 0.2 |
 | `hmlib/oldcommands.py` | The commands of 0.2 for new projects. They keep working until at least 1.0 |
@@ -31,7 +32,7 @@ changing how containers, logins or Docker work.
 | `hmlib/gitcmd.py` | `hm git`, and the Git questions that `hm init` shares with it |
 | `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
 | `hmlib/tools.py`, `window.py` | The shared tools volume; `hm window` |
-| `guest/` | Mounted read-only at `/opt/hm` in every project |
+| `guest/` | The scripts in every project, at `/opt/hm`: a link to the copy of the version that the project has |
 | `guest/boot.sh`, `setup.sh` | Runs as long as the container does; prepares a new container |
 | `guest/launch`, `guest/tools/*.json` | Starts a tool under an account; one file per tool |
 | `guest/qwen-models` | `launch` starts it before Qwen Code, to add new models of the account's servers |
@@ -49,6 +50,8 @@ changing how containers, logins or Docker work.
 | `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
 | `LICENSE` | MIT, for `hm` itself; `build-deb.sh` names it in both packages |
 | `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git). Names the 0.2 whose scripts are in them |
+| `packaging/hm-keep` | Run by the packages: keeps a complete copy of every version, for the projects that have it |
+| `packaging/made-up.sh` | Makes a later version that nobody will release, for tests |
 | `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
 | `packaging/hm-docker-fedora.conf` | An addition to that service, in the `.rpm` only: hides firewalld from it |
 | `packaging/hm-fw` | Its firewall rules, and on Fedora its zone in firewalld |
@@ -105,8 +108,8 @@ Security, do not weaken these without the maintainer's agreement:
   folders 0700.
 - Settings are data (JSON), never executed. Validate everything a user types before it is
   used.
-- An isolated project has no host mount except `hm`'s read-only guest folder. It never sees
-  shared accounts.
+- An isolated project has no host mount except `hm`'s scripts, read-only: `/var/lib/harness-manager/versions` at
+  `/opt/hm-versions`. It never sees shared accounts.
 - `hm rm` never deletes a host project folder. Anything that stops or removes asks first,
   default No; `--yes` answers yes. No terminal and no `--yes` means refuse, and say that
   nothing was changed.
@@ -124,8 +127,12 @@ Compatibility. From 0.3.0 on, every release must keep existing projects, code, s
 logins working:
 
 - Updating `hm` never restarts or remakes a project.
-- The guest folder of a newer `hm` must work with containers made by an older one. `boot.sh`,
-  `setup.sh` and `launch` may not assume new mounts or variables.
+- **A project keeps its version of the scripts until something moves it.** So the commands of a newer `hm` must work with
+  the scripts of every version since 0.3.0: keep the names, arguments and exit codes of what `hmlib/` starts in `/opt/hm`.
+  And the scripts of a newer one must work in containers made by an older one: they may not assume new mounts or variables.
+- Never change a copy in `/var/lib/harness-manager/versions`, and never replace that folder: every project has it mounted. The
+  path, its place `/opt/hm-versions`, the link `/opt/hm`, `/opt/hm/boot.sh` and the label `hm.version` stay for good.
+- Every version has a line in `hmlib/changes.py` that says what older projects need for it, see `docs/development.md`.
 - Settings files have `"schema": 1`. Keep unknown keys when saving.
 - Keep commands, options, names of volumes and containers, and file locations. New ones may
   be added. A change that breaks one is a breaking release.

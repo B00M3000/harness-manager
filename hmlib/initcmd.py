@@ -3,7 +3,7 @@ import os
 import shlex
 import sys
 
-from . import config, disk, docker, gitauth, gitcmd, old, project, ui
+from . import config, disk, docker, gitauth, gitcmd, old, project, ui, versions
 from .ui import ask, menu, yes_no
 from .errors import HmError
 
@@ -96,6 +96,7 @@ def init(argv):
         raise HmError("There is no terminal to ask questions on. Add --yes and give options. Nothing was changed.")
     if not docker.remapped(docker.info()):
         raise HmError("Docker is not ready for hm yet. Run: hm setup")
+    versions.own_guest()
     disk.check()
 
     def want(given, question, check, default=""):
