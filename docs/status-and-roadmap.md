@@ -18,7 +18,7 @@ not use `hm` itself:
 Its test of an escape from a privileged nested container proved nothing, because that container
 never started. The break-out tests below replace it.
 
-**Beside a real project of 0.2.2, 0.2.4 or the coming 0.2.8, in the CI job `side-by-side`** (Ubuntu 24.04 with
+**Beside a real project of 0.2.2, 0.2.4 or 0.2.8, in the CI job `side-by-side`** (Ubuntu 24.04 with
 and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 0.3 was installed, set up, used, restarted, stopped, undone and removed:
 
@@ -38,7 +38,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
 
-**Moving a real project of 0.2.2, 0.2.4 or the coming 0.2.8, and taking it back, in the CI job `move`**
+**Moving a real project of 0.2.2, 0.2.4 or 0.2.8, and taking it back, in the CI job `move`**
 (Ubuntu 24.04 with Docker 28.0.4 and 29.10.2, and 26.04 with 29.10.2):
 
 - Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
@@ -69,7 +69,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` and `hm update` with both packages, in containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45 without a
-  running Docker: refused downloads, a package that cannot be installed, from the coming 0.2.8 to 0.3 and back,
+  running Docker: refused downloads, a package that cannot be installed, from 0.2.8 to 0.3 and back,
   and (not on Fedora) from the published 0.2.2 to 0.2.5
 - Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
   each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
@@ -86,7 +86,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
 **On Fedora, in the CI job `fedora`:** Fedora 44 and 45, each with Fedora's own `moby-engine` and with Docker from
-get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of the coming 0.2.8 ran
+get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.8 ran
 all the time, and the firewall had a zone, saved rules and an unsaved rule of the owner:
 
 - `hm setup`, a normal and an isolated project, and `hm setup --undo` changed nothing in the old project, in the machine's

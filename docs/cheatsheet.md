@@ -55,8 +55,7 @@ Press `Ctrl-\`, let go, then:
 - **A tool was killed or failed?** The chooser ignores what you type until you stop for a second.
 - **Copying does not arrive while you use your own tmux outside?** Put
   `set -s set-clipboard on` in the `~/.tmux.conf` of that machine. `hm` never edits it.
-- **After an update of `hm`,** run `hm window app` once more. Open windows get the new look then, on every
-  device, and what runs in them goes on.
+- **After an update of `hm`,** the windows of `app` look as before: a project keeps the look of the `hm` that made it.
 - **Two devices:** windows are as small as the smaller screen. A device without a key press for
   five minutes stops counting while you use the other one, until its next key press.
 

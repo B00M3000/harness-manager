@@ -21,7 +21,7 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
 - Going back altogether: `hm setup --undo`, then install 0.2 again. That is refused while the new setup is on.
 - Your old projects get the commands of the newest 0.2, also if you come from an older one. The install and `hm setup` change nothing in
   them. The next command that you give for one that runs, such as `hm enter PROJECT`, brings what is new in 0.2.8 into it, in the same container and without a restart:
-  `acpx`, `hm-msg`, the higher process limit and the rest, see 0.2.8 below. If something could not be brought, `hm update` tries again.
+  `acpx`, `hm-msg`, the higher process limit and the rest, see the notes of 0.2.8. If something could not be brought, `hm update` tries again.
 - If the image of an old project was built again since it started, `hm up` asks first, in a terminal: then it restarts the project.
 - Needs Ubuntu 24.04 or 26.04, or Fedora 44 or 45. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
 - On Fedora, SELinux and firewalld stay on. `hm setup` adds the zone `hm-projects` to firewalld and does not reload it. A port
