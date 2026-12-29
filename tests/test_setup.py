@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from hmlib import config, disk, docker, project, setup
+from hmlib import config, disk, docker, project, setup, versions
 from hmlib.errors import HmError
 
 from tests.fake import HmTest
@@ -232,6 +232,18 @@ class Setup(Machine):
         self.setup()
         self.assertEqual((self.files(), self.services()), (before, []))
         self.assertNotIn("useradd", str(self.ran))
+
+    def test_files_for_projects_that_are_gone_come_back(self):
+        """packaging/hm-keep made them when hm was installed, and somebody removed them."""
+        self.setup("--yes")
+        self.ran.clear()
+        with mock.patch.object(versions, "own", lambda: "0.3.0-aaaaaaaaaaaa"), mock.patch.object(versions, "KEPT", self.home / "kept"):
+            with self.assertRaisesRegex(HmError, "nothing was changed"):
+                self.setup()
+            self.assertNotIn(["sudo", setup.KEEP], self.ran)
+            self.setup("--yes")
+        self.assertIn(["sudo", setup.KEEP], self.ran)
+        self.assertEqual(self.services(), [])
 
     def test_asks(self):
         before = self.files()

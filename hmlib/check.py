@@ -25,7 +25,7 @@ def check():
     if host.apparmor:
         test(os.path.exists(project.APPARMOR_PROFILE), "AppArmor profile", "the AppArmor profile is missing", "install hm from its .deb package")
     wrong = versions.trouble(versions.own())
-    test(not wrong, "hm's own files", f"hm's own files in {versions.guest(versions.own())} {wrong}", "install hm again")
+    test(not wrong, "hm's own files", f"hm's own files in {versions.guest(versions.own())} {wrong}", "run: hm setup")
     for device in ("/dev/net/tun", "/dev/fuse"):
         test(os.path.exists(device), device, f"{device} is missing", f"Docker inside a project needs it; try: sudo modprobe {Path(device).name}")
     _projects(test, info)

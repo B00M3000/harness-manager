@@ -296,6 +296,26 @@ class DevicesTest(unittest.TestCase):
         self.assertEqual([k for k in keys if not k.startswith(("Mouse", "Wheel", "DoubleClick", "TripleClick", "SecondClick", "M-Mouse", "C-Mouse"))], [])
         self.assertEqual(self.ws.inside("show-options", "-gv", "prefix"), "C-\\")
 
+    def test_the_project_gets_another_version_of_hm(self):
+        """The link /opt/hm changes while windows are open: the next device brings the new version's keys and look, and all windows stay."""
+        a = self.device()
+        first = self.ws.inside("show-environment", "-g", "HM_GUEST")
+        other = self.ws.guest.with_name("other version")
+        shutil.copytree(self.ws.guest, other, symlinks=True)
+        with open(other / "tmux.conf", "a") as f:
+            f.write("set -g @hm_test other\n")
+        for guest, option in ((other, "other"), (self.ws.guest, "other"), (other, "other")):   # and back
+            before = self.ws.inside("list-panes", "-s", "-t", "=main:", "-F", "#{pane_id} #{pane_pid}")
+            b = Terminal(self.ws, str(guest / "window"), "-d", "laptop")
+            b.see(rb"Start")
+            self.assertEqual(self.ws.inside("show-environment", "-g", "HM_GUEST"), f"HM_GUEST={guest.resolve()}")
+            self.assertEqual(self.ws.inside("show-options", "-gv", "@hm_test"), option)
+            self.assertIn(str(guest.resolve()), self.ws.inside("show-options", "-gv", "default-command"))
+            self.assertEqual(self.ws.inside("list-panes", "-s", "-t", "=main:", "-F", "#{pane_id} #{pane_pid}"), before)
+            b.close()
+            wait(lambda: self.sessions() == [f"{a.name} 1", "main 0"], "the laptop to go")
+        self.assertNotEqual(first, f"HM_GUEST={other.resolve()}")
+
     def test_settings(self):
         self.device()
         for option, value in (("window-size", "smallest"), ("mouse", "on"), ("history-limit", "50000"), ("destroy-unattached", "off"),

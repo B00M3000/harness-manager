@@ -62,7 +62,7 @@ def own_guest():
     """This hm's, for what it makes now"""
     if not guest(own()).is_dir():
         raise HmError(f"hm {number(own())} is not installed completely: its files in {KEPT} are missing. Your projects go on with the version that they have. "
-                      "If it is being installed right now, wait for that. If not, install it again with the installer from the README. Nothing was changed.")
+                      "To repair that, run: hm setup. Nothing was changed.")
     return guest(own())
 
 

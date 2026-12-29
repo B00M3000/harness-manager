@@ -18,7 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, disk, docker, old, project, ui
+from . import config, disk, docker, old, project, ui, versions
 from .errors import HmError
 
 USER = "hm-remap"
@@ -32,6 +32,7 @@ SERVICE = "hm-docker"
 UNIT = f"/usr/lib/systemd/system/{SERVICE}.service"
 ENABLED = f"/etc/systemd/system/multi-user.target.wants/{SERVICE}.service"
 FIREWALL = "/usr/share/harness-manager/hm-fw"
+KEEP = "/usr/share/harness-manager/hm-keep"
 ENFORCING = "/sys/fs/selinux/enforce"
 OS_RELEASE = "/etc/os-release"
 FIREWALLD = "/etc/firewalld"         # only read here. hm-fw adds one file to it, on Fedora
@@ -262,6 +263,7 @@ def setup(argv):
     # This terminal does not have a new group yet, so hm starts again with it.
     docker.join_group(_again(argv))
     _can_run_here()
+    _put_files_back(args.yes)
     lines = plan()
     if lines:
         ui.confirm(lines, args.yes)
@@ -441,6 +443,15 @@ def _missing_rules():
     if not said.strip():
         raise HmError("hm could not look at its firewall rules, so it does not know whether they still keep your new projects apart. Try again: hm setup")
     return said.splitlines()
+
+
+def _put_files_back(yes):
+    """The package made a copy of this version for projects, see versions.py. Somebody can have removed or changed it."""
+    wrong = versions.trouble(versions.own())
+    if wrong:
+        folder = versions.guest(versions.own()).parent
+        ui.confirm([f"The files of this hm for new projects, in {folder}, {wrong}. hm puts them there again, with sudo. Nothing restarts."], yes)
+        _sh("sudo", KEEP)
 
 
 def _put_rules_back(yes):
