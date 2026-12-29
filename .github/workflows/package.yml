@@ -16,7 +16,7 @@ jobs:
   # Fast checks, and the one .deb and .rpm that the other jobs test and that get published.
   unit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20   # it takes 7 or 8
     outputs:
       new: ${{ steps.version.outputs.new }}
     steps:
