@@ -145,6 +145,11 @@ refuses "Pull first" packaging/release.sh patch   # diverged
 git reset -q --hard origin/main~1; refuses "Pull first" packaging/release.sh patch   # behind
 is VERSION "$(cat VERSION)" 0.1.0
 
+# hm ls has to know what projects need for a new version. 0.2 has no such file.
+fresh; mkdir hmlib; printf 'CHANGES = {\n    "0.1.0": Change(LIVE),\n}\n' > hmlib/changes.py; git add .; note "a change"
+refuses "does not say what projects need for 0.1.1" packaging/release.sh patch; is VERSION "$(cat VERSION)" 0.1.0
+sed -i 's/^}/    "0.1.1": Change(LIVE),\n}/' hmlib/changes.py; git commit -qam line; works "not released yet" packaging/release.sh patch
+
 # The workflow publishes from main and trial only, and only that job can write.
 yml="$src/.github/workflows/next.yml"
 is "jobs limited to these" "$(grep -cF "    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trial') &&" "$yml")" 1; is "jobs that can write" "$(grep -c ': write' "$yml")" 1

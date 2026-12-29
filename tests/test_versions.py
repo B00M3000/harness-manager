@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hmlib import changes, config, project, projects, versions
+from hmlib import changes, config, project, projects, ui, versions
 from hmlib.changes import LIVE, MOVE, RESTART, Change
 from hmlib.config import Project
 from hmlib.errors import HmError
@@ -186,6 +186,17 @@ class Words(VersionTest):
             self.assertIn("hm 0.3.2 closes a security hole that is still open in app.", self.err.getvalue())
             self.assertTrue(json.loads(self.ls("app", "--json"))["security_fix"])
         self.assertEqual(self.docker.find("cp")[1:], [])   # looking changes nothing
+
+    def test_a_narrow_terminal(self):
+        project.create(self.p)
+        self.now = B
+        with mock.patch.object(ui, "terminal", lambda stream: True), mock.patch.object(ui, "width", lambda stream: 60), \
+                mock.patch.object(ui, "fancy", lambda stream: False), \
+                mock.patch.dict(changes.CHANGES, {"0.3.2": Change(RESTART)}):
+            lines = [line.rstrip() for line in self.ls().splitlines()]
+        self.assertEqual(lines[0].split()[-1], "app")
+        self.assertIn("  version  0.3.1, restart for 0.3.2", lines)
+        self.assertLess(max(map(len, lines)), 61 + len(str(self.home)))   # the folder is the test's
 
     def test_before_the_first_start(self):
         self.assertRegex(self.ls("app"), "Version +gets the one of this hm at its first start")

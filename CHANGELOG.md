@@ -69,6 +69,8 @@ What works differently in new projects:
   version. `hm --version --verbose` shows them.
 - `hm stop`, `hm rm`, and `hm setup --check`, which looks for problems. What stops or removes
   something asks first.
+- Every project has its own version of `hm`'s scripts, and an update of `hm` changes no project. `hm ls` shows the version, and what a project
+  needs when it is not the one of `hm`. `hm ls --json` has it too. Old projects show their 0.2 version.
 - `hm ls` shows projects of 0.2 as well, and one `hm` command works for both kinds.
 - `hm update PROJECT` moves one project of 0.2 to the new setup. `hm update --undo PROJECT` takes it back. After Ctrl-C or
   a lost connection, the old project starts again by itself.

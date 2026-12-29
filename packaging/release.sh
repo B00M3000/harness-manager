@@ -37,6 +37,9 @@ if [ "$branch" = trial ]; then   # the same check as in publish.sh, before the p
   git diff --quiet origin/main HEAD -- .github/workflows \
     || die "GitHub publishes a trial only if its workflow files are those of main. Make .github/workflows the same on both, push main, and try again."
 fi
+# hm ls has to know what projects need for it.
+[ ! -f hmlib/changes.py ] || grep -q "^    \"$new\": Change(" hmlib/changes.py \
+  || die "hmlib/changes.py does not say what projects need for $new. See \"How a version says what projects need\" in docs/development.md."
 v02="$(sed -n 's/^v02=\(.*\)=.*/\1/p' packaging/build-deb.sh)"
 if [ -n "$v02" ]; then   # publish.sh would refuse it too, but only after the push
   if released "${v02#v}"; then die "$v02 is released. Write v02=$v02 in packaging/build-deb.sh, commit, and try again."; fi

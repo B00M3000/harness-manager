@@ -17,7 +17,8 @@ hm-NAME-port-3000            opens one port, only while you want it
 
 project folder               same path inside          (not for isolated projects)
 accounts folder              /home/dev/.accounts       (not for isolated projects)
-/usr/share/.../guest         /opt/hm, read-only        hm's own scripts
+/var/lib/harness-manager/versions   /opt/hm-versions, read-only: hm's own scripts, of every version that was installed
+                             /opt/hm is a link to the version of this project
 hm-tools                     /opt/hm-tools, read-only  harnesses, Git CLIs, Node, Docker
 hm-NAME-home                 /home/dev                 Git logins, history, workers' conversations
 hm-NAME-docker               /var/lib/docker           images and data of its Docker
@@ -89,6 +90,52 @@ and keeps it. Nothing is built, and no `hm` command replaces it.
 - **Rejected:** Compose. It decides by itself when to replace a container.
 - **Rejected:** Incus system containers. They fit well, but need a third-party package
   repository and a system-wide change to an Ubuntu protection.
+
+## Every project has its own version
+
+The scripts that run in a project, `guest/`, belong to a version of `hm`. A project keeps the version that made it, whatever is
+installed later, until something moves it. The first version only keeps and shows that. It has to be there from the
+beginning, because a mount can never change without a new container.
+
+- **A copy of every version.** The package runs `hm-keep`, which copies `hm`, `hmlib`, `guest` and the guide to
+  `/var/lib/harness-manager/versions/ID`, about 1 MB. An ID is the number and a hash of the files, such as `0.3.0-1a2b3c4d5e6f`. So a
+  trial or test build with the same number is another version, and a copy never changes. It is made under another name
+  and then renamed, so it is there completely or not at all. If that fails, the `.deb` is not configured, `hm` makes no new projects, and
+  `hm setup` repairs it. The projects that are there go on. The `.rpm` does it in `%posttrans`: before that, files of the old version are still there.
+- **All versions are mounted, one is linked.** Every project has the parent folder at `/opt/hm-versions`, read-only, and `/opt/hm` in its own system is a
+  link to `/opt/hm-versions/ID/guest`. A later `hm` gives one running project another version with one rename, as root through
+  `docker exec`, and goes back the same way. `packaging/it.sh` does that 300 times while scripts run. `/opt/hm/launch` and
+  acpx's entries stay the same.
+- **What runs keeps its version.** `launch`, `window`, `skin` and `setup.sh` look up the real folder once and stay in it. tmux changes with the next
+  `hm window`. `portd.py` starts again by the link. `boot.sh` runs until the project stops, so a change in it is one for a restart.
+- **Which version is saved outside of the project:** in its settings file (`version`, and `made_by` for the one that made the
+  container), and as the label `hm.version` of the container. Root in a project can change neither. It can change the link, but that only decides what runs in
+  its own system, where it could replace every program anyway. `hm` sets the link again before each start, from the settings file.
+- **Root in one project cannot change the scripts of another.** The copies belong to root of the machine, whom no project has, also after
+  root inside undoes the read-only mount. `break-out.sh` tries it.
+- **A later `hm` works with older scripts.** What `hmlib/` starts in `/opt/hm` keeps its names and arguments. For a project that cannot
+  move at all, the copy has the host side too: `/var/lib/harness-manager/versions/ID/hm` is a complete older `hm`. The scripts of 0.2 are not in it.
+- **Not part of a version:** `hm-fw`, the service file and the AppArmor profile. A machine has them once, from the newest package, and the profile keeps its
+  name. Docker reads `seccomp.json` only when it makes a container. A port gets `relay.js` as an argument and the
+  tools container is gone after a minute, so neither needs a copy to stay.
+- **Nothing is cleaned up yet.** Later, `hm update` may remove a copy when no settings file names it and no project ran with it since its last
+  start: programs in there can still use it. The copies stay when the package is removed, as long as `/var/lib/hm-docker` is there.
+- **What a version asks for** is in `hmlib/changes.py`: nothing, a restart, or a new container, and whether it closes a security hole. `hm ls` adds up
+  the lines between the project's version and its own. It shows that and does nothing.
+- **From a checkout** the scripts are mounted at `/opt/hm-checkout`, as before without a copy.
+- **SELinux** changes nothing here: `hm-docker` runs without its labels, see below. CI lists what it denied.
+
+Rejected:
+
+- **The package's folder as the mount**, as in the first drafts: an update changes the scripts of all running projects at once.
+- **One mount for each version.** A running container cannot get another mount, so no project could change without a new one.
+- **A folder for each project, with a copy or links in it, that `hm` changes on the host.** `hm` runs as you, so the scripts for isolated
+  projects would belong to you, or every change would need `sudo`.
+- **An entrypoint inside a version, or a loader in the image.** The first can never change, and the second is one more thing that every image must have.
+- **Copies inside of the package's folder.** dpkg and rpm remove what a new version no longer has.
+- **The number as the name of a copy.** The same number with other content would change files under running projects, or keep the old ones.
+- **A link "current" on the machine.** It would move all projects at once.
+- **Taking the version from the link in a project.** Root in there can write what it likes.
 
 ## Root inside is not root outside
 
@@ -422,7 +469,7 @@ option or a word of it: `hm setup --check`, `hm update tools`, `hm set app port+
 ## Settings
 
 One JSON file per project, outside the project so agents cannot change it. It is checked on
-every load and never executed. Settings of a newer `hm` that this one does not know are kept.
+every load and never executed. Settings of a newer `hm` that this one does not know are kept. It also holds the project's version, see above.
 
 ## Updates and stored data
 
@@ -431,8 +478,9 @@ every load and never executed. Settings of a newer `hm` that this one does not k
 - **The new version decides.** Only it knows what it needs. So the old `hm` unpacks the new package
   and runs its `hm update --plan` before the install. If something is in the way, nothing is
   installed. After the install the new `hm` runs `--finish`. In 0.3.0 both only say what happens to old projects.
-- **Back to 0.2 is refused while `hm-docker` is on**, by `install.sh` and by the package's `prerm`: new projects start
-  with files from the package that 0.2 does not have.
+- **It changes no project.** Each one keeps its version of the scripts, see "Every project has its own version".
+- **Back to 0.2 is refused while `hm-docker` is on**, by `install.sh` and by the package's `prerm`: 0.2 has no commands
+  for new projects. Back to an older 0.3 works.
 - **Rejected:** moving data in the package's `postinst`. It runs as root, cannot ask, and does not
   know whose projects these are.
 

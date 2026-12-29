@@ -48,8 +48,8 @@ HM_THROWAWAY=1 packaging/it.sh core
 
 | Section | Covers |
 |---|---|
-| `core` | `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost`, a nested memory limit, and the process limit, which counts for both together; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
-| `isolated` | No host mount but the guest folder; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
+| `core` | **Every project keeps its version:** with a made-up 0.3.99, another 0.3.99 and a 0.3.98 installed over it, a running and a stopped project have the same files, container and programs; an editor, a window and a port go on; new projects get the new version. And what later versions will do: one running project gets another version and goes back, the complete older `hm` works, unused copies go away. Also `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost`, a nested memory limit, and the process limit, which counts for both together; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
+| `isolated` | No host mount but `hm`'s scripts; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, and `tests/test_look.py` with the tmux of the image: both lines, skins, menus, the mouse |
@@ -124,6 +124,22 @@ the files are there. To close this for a branch, merge `main` into it.
 
 After 0.3.0 is released, add a section that upgrades from it: the same containers must still be running.
 
+## How a version says what projects need
+
+A project keeps the version of `hm` that made it, see [design](design.md#every-project-has-its-own-version). Before a release, add a line for its number to
+`CHANGES` in `hmlib/changes.py`. A unit test and `packaging/release.sh` refuse a version without one.
+
+| Kind | When | What `hm ls` says of an older project |
+|---|---|---|
+| `LIVE` | Only scripts that start again by themselves or with the next command, settings, limits, ports. Also when nothing in projects changed | `0.3.1, no restart for 0.3.2` |
+| `RESTART` | `boot.sh`, or anything about the Docker inside | `0.3.1, restart for 0.3.2` |
+| `MOVE` | A mount, a capability, seccomp, a label: whatever `plan.create_args` gives a container. Avoid it, as programs installed by hand are lost | `0.3.1, move with hm update app` |
+
+`Change(RESTART, security=True)` says that projects have a security hole until they get this version. The row is then red, and `hm ls` warns. Nothing restarts by itself.
+Who skips versions sees the strongest kind of all of them. `hm` cannot apply a change to a project yet: the first version that has one brings that too.
+
+`packaging/made-up.sh 0.3.99 RESTART`, in an unpacked package or a copy of the repository, makes a later version for tests.
+
 ## Release
 
 Versions follow semantic versioning. Breaking means a change to `hm` commands and
@@ -136,7 +152,7 @@ options, saved settings, stored logins, or existing projects that users would ha
 | `major` | Breaking changes |
 
 1. List the changes under `## Unreleased` in `CHANGELOG.md`; they become the release
-   notes. Commit to `main`. You do not have to push first.
+   notes. Say in `hmlib/changes.py` what projects need for it. Commit to `main`. You do not have to push first.
 2. On a clean `main` that is not behind GitHub, run `packaging/release.sh minor` (or
    `patch`, `major`). `YES=1` skips the question. It updates `VERSION` and
    `CHANGELOG.md`, commits, and pushes `main` with everything you had not pushed yet.

@@ -55,8 +55,8 @@ hm update tools    # Claude Code, Qwen Code, Antigravity, acpx and the Git CLIs
 ```
 
 `hm update` shows what is new, and asks first.
-`hm update --check` only looks. From 0.3 on, neither restarts a project. If a version ever
-has to, `hm update` says so before you agree.
+`hm update --check` only looks. From 0.3 on, neither restarts or changes a project: each one keeps the version of `hm` that made it.
+`hm ls` shows that version, and what a project needs to get the new one.
 
 **Coming from 0.2?** See [Coming from 0.2](#coming-from-02).
 

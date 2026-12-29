@@ -17,7 +17,7 @@
 | Open a shell in the project | `hm enter app` |
 | Run one command inside | `hm run app -- npm test` |
 | See all projects: what runs, since when, and whether its Docker is ready | `hm ls`, or `hm ls --isolated` |
-| See one in full: ports, memory, accounts, what runs | `hm ls app` |
+| See one in full: ports, memory, accounts, version, what runs | `hm ls app` |
 | Not type names | Press Tab. It knows projects, tools, accounts and options |
 
 ## In hm window
@@ -190,5 +190,6 @@ that you installed by hand are lost. Code, logins and databases stay.
 | Git logins kept with `--save` | `~/.local/share/harness-manager/git` |
 | The project's home folder, Git logins, conversations with workers, Docker images and data | In the project. They stay until `hm rm` |
 | All of that on the disk, for all new projects | `/var/lib/hm-docker` |
+| `hm`'s own scripts, for each version that you installed | `/var/lib/harness-manager/versions` |
 | Old files that differed from new ones at a move | `~/.local/share/harness-manager/from-0.2` |
 | Settings of a project from `hm` 0.2 | `~/.config/harness-manager/app.env` |

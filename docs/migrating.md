@@ -19,6 +19,8 @@ You try 0.3 with a second clone. Then you move one project at a time, whenever y
     PROJECT  STATE              DOCKER  VERSION  FOLDER
     app      running (3 weeks)  ready   0.2.2    ~/ws/app
 
+VERSION is the version of `hm` that a project has. An update of `hm` does not change it.
+
 `app` below is the name of your project. In a `hm ls` from before 0.2.4 it is `hm-app`, with `hm-app-docker`
 beside it: leave out `hm-` and `-docker`.
 
@@ -292,6 +294,8 @@ need, take the moved projects back, and run `hm setup --undo`. Then:
     sudo userdel hm-remap
     sudo sed -i '/^hm-remap:/d' /etc/subuid /etc/subgid
     sudo rm -rf ~/.local/share/harness-manager ~/.config/harness-manager/projects
+
+If you keep hm 0.3 installed after that, `hm setup` prepares it again.
 
 Do not delete `~/.config/harness-manager` itself: the `.env` files in it are the settings of your old projects.
 

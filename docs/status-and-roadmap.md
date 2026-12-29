@@ -54,7 +54,9 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   Docker and Compose inside, `sudo apt install`, two accounts at once, ACP with all three tools,
   ports and memory without a restart, a restart of Docker, a container removed by hand, `hm rm`
 - Its limit of 16384 processes and threads: processes of a container in it count, and at the limit none start there either
-- Isolated projects: no host mount except `hm`'s guest folder, their own accounts, with and without
+- Every project keeps its version of `hm`'s scripts when a later one is installed, and `hm ls` shows it. With made-up later versions, also: a running
+  project gets another version and goes back without a restart, and the complete older `hm` works from its copy
+- Isolated projects: no host mount except `hm`'s scripts, their own accounts, with and without
   Docker inside
 - Git logins with real Gitea and Forgejo servers, for https and SSH addresses, also when `gt` or `fj`
   made the login. On GitHub only the login of `gh` and a clone
@@ -206,6 +208,14 @@ limits below, but not the others.
 - **Tools are not pinned**, so `hm update tools` trusts whatever is current.
 
 ## Roadmap, in order
+
+### 0. Move projects between versions of 0.3
+
+Every project knows its version and has a copy of it, see [design](design.md#every-project-has-its-own-version). Missing, and needed by the first version that changes something in projects:
+
+- `hm update` gives running projects the new scripts where that needs no restart, and a stopped one gets them at its next start. `hm update app` for one project, and a way back.
+- `hm` starts the complete older version for a project that cannot move.
+- `hm update` removes copies that no project uses.
 
 ### 1. Protect `.git/hooks`
 
