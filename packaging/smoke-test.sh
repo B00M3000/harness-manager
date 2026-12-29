@@ -49,6 +49,12 @@ before="$(in_c cat /home/dev/.bashrc)"; docker exec -i -w / hm-smoke "${step[@]}
 [ "$(in_c cat /home/dev/.bashrc)" = "$before" ] || { echo "a line in .bashrc is missing in the image"; exit 1; }
 [ -z "$(docker exec -i -w / hm-smoke "${step[@]}" check < "$share/additions")" ] || { echo "a check of the list additions fails in a new image"; exit 1; }
 
+echo "== the download of acpx for those, without network and with it"   # curl and sha512sum differ on Ubuntu 26.04
+get() { "$@" timeout 100 env "HOME=$t" XDG_CACHE_HOME= bash -c 'here="$1" version=0 acpx_files=(); . "$here/additions.sh"; fetch_acpx ""' _ "$share" 2>&1; }
+rc=0; said="$(get sudo unshare -n -- sudo -u "$USER")" || rc=$?
+[ "$rc" = 1 ] || { echo "without network it ended with $rc: $said"; exit 1; }
+said="$(get env)" && [ -z "$said" ] && [ -s "$t/.cache/harness-manager/npm/acpx-$(in_c acpx --version).tgz" ] || { echo "with network: $said"; exit 1; }
+
 echo "== ACP"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 for h in claude@one qwen agy; do
