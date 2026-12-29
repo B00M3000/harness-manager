@@ -34,7 +34,6 @@ dpkg-deb -x "$tmp/v02/dist/latest/harness-manager.deb" "$tmp/v02/unpacked"
 mv "$tmp/v02/unpacked/usr/share/harness-manager" "$share/v02"
 install -m 755 packaging/hm-fw "$share/hm-fw"
 install -D -m 644 packaging/hm-docker.service "$root/usr/lib/systemd/system/hm-docker.service"   # hm setup turns it on
-sed -i "s|/blob/main/|/blob/v$version/|" "$root/usr/lib/systemd/system/hm-docker.service"   # a trial is not on main
 install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migrate prints it
 install -D -m 644 completion/hm.bash "$root/usr/share/bash-completion/completions/hm"
 install -D -m 644 completion/hm.fish "$root/usr/share/fish/vendor_completions.d/hm.fish"

@@ -2,7 +2,7 @@
 # one and does not notice it. "hm setup" writes /etc/hm and turns this on.
 [Unit]
 Description=Docker for harness-manager projects
-Documentation=https://github.com/B00M3000/harness-manager/blob/main/docs/design.md
+Documentation=file:/usr/share/doc/harness-manager/README.md
 After=network-online.target containerd.service docker.service
 Wants=network-online.target containerd.service
 ConditionPathExists=/etc/hm/docker.json
