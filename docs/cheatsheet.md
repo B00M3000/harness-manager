@@ -84,6 +84,10 @@ The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-w
 With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
 `git show | acpx --approve-reads agy -s NAME -f -`.
 
+To reach a Claude Code session that is already open in the project, under any account, tell yours
+"tell the session api that ...". Name a session with `/rename api`. To see who is there: `hm-msg ls` in the
+project. If only one of the two skips permission questions, the one that gets the message asks you first.
+
 "Authentication required" means that nobody has logged in to that account yet: run
 `hm run app claude@work` once and log in. Ignore the hint about `auth`.
 
@@ -174,7 +178,9 @@ that you installed by hand are lost. Code, logins and databases stay.
 | I want to | Command |
 |---|---|
 | Change its settings | Edit `~/.config/harness-manager/app.env`, then `up`, see above. After a change of the image or packages, `build` first |
-| Programs in it fail with "Resource temporarily unavailable" | `up`. It raises the limit of a project from before 0.2.6 to 16384 processes. No restart, unless you ran `build` or changed its settings before it. After `build` it asks first, in a terminal |
+| Get `acpx`, `hm-msg` and what else is new in 0.2 into it | Any of `enter`, `run`, `acp` and `up` brings it, without a restart |
+| `acpx` or `hm-msg` is still "command not found" there | `hm update`. It tries again for all old projects that run, and restarts nothing |
+| Programs in it fail with "Resource temporarily unavailable" | `enter`. It raises the limit of a project from before 0.2.6 to 16384 processes, without a restart. `up` does too, but restarts it if you changed its settings, or ran `build` before. After `build` it asks first, in a terminal |
 | Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
 | The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
 | Take it back | `hm update --undo app` |

@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, while 0.3.0 was being built. Check the latest CI run and the releases page
+Written on 2026-12-28 and changed on 2026-12-29, while 0.3.0 was being built. Check the latest CI run and the releases page
 for the current state.
 
 ## Verified
@@ -18,7 +18,7 @@ not use `hm` itself:
 Its test of an escape from a privileged nested container proved nothing, because that container
 never started. The break-out tests below replace it.
 
-**Beside a real project of 0.2.2, 0.2.4 or 0.2.6, in the CI job `side-by-side`** (Ubuntu 24.04 with
+**Beside a real project of 0.2.2, 0.2.4 or the coming 0.2.8, in the CI job `side-by-side`** (Ubuntu 24.04 with
 and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 0.3 was installed, set up, used, restarted, stopped, undone and removed:
 
@@ -28,8 +28,9 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Its containers, volumes, networks and settings file, the machine's Docker process, and all firewall rules that are not
   `hm`'s were the same after every step
 - A failed `hm setup` left nothing behind
-- The install did not change the process limit of projects from 0.2.2 and 0.2.4. `up` raised it from 2048 to 16384, in the same containers, and
-  3000 threads fit then. It stayed after going back to the older version
+- The install and `hm setup` changed no file of `hm` in the old projects, and not their process limit. The next command for one from 0.2.2 or 0.2.4, or `hm update`,
+  brought what is new in 0.2.8 (`acpx`, `hm-msg`, the instructions for the agents) and raised the limit from 2048 to 16384, in the same containers:
+  3000 threads fit then. All of it stayed after going back to the older version
 - A project of 0.2.2 or 0.2.4 in the home folder kept its Git login when it moved to another folder with the commands that `hm` names
 - With `hm`'s firewall rules removed, on a machine that forwards packets by default, new projects reached each other. `hm setup --check` said so, the next project that started warned,
   and `hm setup` put the rules back while everything went on
@@ -37,11 +38,12 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
 
-**Moving a real project of 0.2.2, 0.2.4 or 0.2.6, and taking it back, in the CI job `move`**
+**Moving a real project of 0.2.2, 0.2.4 or the coming 0.2.8, and taking it back, in the CI job `move`**
 (Ubuntu 24.04 with Docker 28.0.4 and 29.10.2, and 26.04 with 29.10.2):
 
 - Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
-- From 0.2.4 on, a login made with `gt` itself was there too, and from 0.2.5 on, conversations with workers of `acpx` went on
+- Conversations with workers of `acpx` went on, also those of a project from 0.2.2 or 0.2.4, which got `acpx` in its running container first. From 0.2.4 on,
+  a login made with `gt` itself was there too. After `down` and `up` of 0.2, what is new was brought again
 - Killed three times on the way: using the old project brought it back, and `hm update` finished the move
 - After a lost connection, and after hundreds of Ctrl-C, the old project ran again without another command
 - Postgres, MySQL, MariaDB and a volume came along with the commands of the guide
@@ -67,21 +69,24 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` and `hm update` with both packages, in containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45 without a
-  running Docker: refused downloads, a package that cannot be installed, from 0.2.6 to 0.3 and back,
+  running Docker: refused downloads, a package that cannot be installed, from the coming 0.2.8 to 0.3 and back,
   and (not on Fedora) from the published 0.2.2 to 0.2.5
 - Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
   each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
   and address, also when the project's `.env` has another key. No tool can make a file without `--approve-all`,
   and each can with it. Conversations go on after a restart and in a new container, also when a worker was
   busy. A problem with Antigravity is only a warning, because it is not pinned
+- Messages between Claude Code sessions, with the real Claude Code and a made-up model, in normal and in isolated projects: two accounts, idle and busy,
+  with the answer; to an editor's session; a session that skips permission questions holds the message; workers of `acpx` get no list. A session of another
+  project with the same process ID, and so the same address, was not listed and got nothing
 - New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
   plain `qwen` in `hm enter`, and as a worker with its own key
-- Releases with most of the scripts that 0.3.0 uses: v0.2.3 to v0.2.6 came out that way. `next.yml` of 0.3.0
+- Releases with most of the scripts that 0.3.0 uses: v0.2.3 to v0.2.7 came out that way. `next.yml` of 0.3.0
   has other test jobs before `release`, and has not published anything yet. No trial version came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
 **On Fedora, in the CI job `fedora`:** Fedora 44 and 45, each with Fedora's own `moby-engine` and with Docker from
-get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.6 ran
+get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of the coming 0.2.8 ran
 all the time, and the firewall had a zone, saved rules and an unsaved rule of the owner:
 
 - `hm setup`, a normal and an isolated project, and `hm setup --undo` changed nothing in the old project, in the machine's
@@ -125,6 +130,10 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 - `acpx` with real logins and real models: whether they use the skill by themselves, and what Claude's auto
   mode says to a call with `--approve-all`. A worker's job of more than 10 minutes. The 150 to 400 MB for a worker
   were measured once, outside a container
+- Messages between Claude Code sessions with real models: whether they find `hm-msg ls` by themselves. Agents that ran before an old project got
+  `hm-msg` can get messages and answer them, but do not know the new instructions
+- What is new in 0.2 coming into an old project next to agents with real logins that are at work, and a real power cut in the middle of it.
+  0.2.8 tests this with made-up ones: a killed `hm`, no network, almost no memory left
 - New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
 - Break-out attempts from an isolated project with Docker inside, and through holes in the kernel. Break-out attempts
   from a new project against the old ones, other than reaching their ports

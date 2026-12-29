@@ -67,7 +67,7 @@ changing how containers, logins or Docker work.
 | `packaging/break-out.sh` | Optional: acts as a hostile agent and tries to get out of a project |
 | `packaging/install-test.sh` | Tests `install.sh`, both packages and `hm update` in a clean container of a given image |
 | `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM and runs `fedora-test.sh` in it |
-| `packaging/fedora-test.sh` | `hm` on Fedora with SELinux enforcing and firewalld on: new projects beside one of 0.2.6, through reloads and restarts. Lists what SELinux denied |
+| `packaging/fedora-test.sh` | `hm` on Fedora with SELinux enforcing and firewalld on: new projects beside one of the newest 0.2, through reloads and restarts. Lists what SELinux denied |
 | `packaging/git-login-test.sh` | Tests `guest/git-login` with real git and a stand-in server; needs no Docker |
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/release.sh` | Sets the version, commits and pushes. CI does the rest |

@@ -6,6 +6,8 @@ You try 0.3 with a second clone. Then you move one project at a time, whenever y
 
 - Installing 0.3 and running `hm setup` changes nothing in your 0.2 projects. They keep running, with
   the same containers, databases and logins.
+- The next command that you give for one of them, such as `hm enter app`, brings what is new in the newest 0.2 into it. It stays the
+  same container, and nothing in it restarts. See [your old projects](#your-old-projects).
 - Only `hm update app` stops an old project: that one, and only after you said yes.
 - The Docker that your machine has does not change or restart. Containers that are not from hm stay too.
 - Nothing old is deleted, also not after a move.
@@ -159,7 +161,7 @@ project stops, and the new one starts in the same folder, with the same name and
 | Memory caps | Come along. The cap of the project and that of its Docker are added up, because both are one container now |
 | Git logins, commit name and email | Come along |
 | Settings, API keys and conversations of Claude, Qwen and Antigravity | Come along, those of all projects |
-| Conversations of `acpx` workers, and your settings for `acpx` (from 0.2.5 on) | Come along |
+| Conversations of `acpx` workers, and your settings for `acpx` | Come along |
 | Claude's notes about the project | Come along |
 | **Sign-ins** of Claude, Qwen and Antigravity | **Do not.** Sign in once in the new setup. A sign-in is renewed while it is used, so a copy would log out the old projects |
 | **Databases, images, containers** in its private Docker | **Do not.** See step 3 |
@@ -250,8 +252,19 @@ To change the settings of an old project, edit `~/.config/harness-manager/app.en
 made again then:** what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay.
 `hm down app` ends and removes the same.
 
+**What is new in 0.2 comes into them without a restart**, also into one that 0.2.2 made: `acpx`, `hm-msg` for messages between Claude Code
+sessions, new models for Qwen Code, Git logins made with `gh`, `gt` or `fj`, and the instructions for the agents. `hm up`, `run`,
+`enter` and `acp` bring it when it is missing. The first time takes a while, and downloads about 13 MB from npm, once for all projects.
+
+- Agents that run go on with what they started with. New ones get the new things.
+- `hm` checks each of them in the project, and takes out again what does not work there. Then it says so.
+- Without network, `acpx` is missing at first. `hm update` tries again, for all old projects that run. If a newer `hm` is there, it offers
+  that first, and the install brings nothing into projects: run `hm update` once more after it.
+- After `hm down` and `hm up` it comes again by itself. `hm ls` goes on showing the version that made the project.
+- Newer coding tools do not come this way. They need `hm build` and `hm up`, which make the container again.
+
 A project from before 0.2.6 can have only 2048 processes and threads, and then programs fail with "Resource temporarily unavailable".
-`hm up app` raises that to 16384. It does not restart the project, unless its settings have changed or its image was built again, by
+`hm enter app` raises that to 16384, and so does `hm up app`. That one does not restart the project, unless its settings have changed or its image was built again, by
 `hm build` or the `hm init` of 0.2, also for another project. For a new image, `hm up` asks first, in a terminal. If you say no, the project
 goes on and still gets the higher limit.
 
@@ -279,10 +292,10 @@ What is only in a new project, such as a commit that was not pushed or a databas
 
 To have hm 0.2 again as well:
 
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.6 bash
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.8 bash
 
 Any other 0.2 works too. Best is the one you had, or a newer one. This is refused while the new setup is on, because 0.2 does not have files
-that your new projects start with.
+that your new projects start with. What an old project got meanwhile stays in it.
 
 ### Remove everything of the trial
 

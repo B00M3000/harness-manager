@@ -53,11 +53,14 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
 | `window` | The chooser, two devices, a lost connection, cut-off conversations, and `tests/test_look.py` with the tmux of the image: both lines, skins, menus, the mouse |
-| `agents [isolated]` | With a made-up model: Claude, Qwen and Antigravity give work to each other through `acpx`, in nine directions; the right key and address for each account; what a worker may do with and without `--approve-all`; Antigravity's terminal sandbox; the same from `hm run`, `hm enter`, `hm window` and `hm acp`; Tab for `acpx` |
+| `agents [isolated]` | With a made-up model: Claude, Qwen and Antigravity give work to each other through `acpx`, in nine directions; the right key and address for each account; what a worker may do with and without `--approve-all`; Antigravity's terminal sandbox; the same from `hm run`, `hm enter`, `hm window` and `hm acp`; Tab for `acpx`. Then messages between real Claude Code sessions of two accounts (`messages.sh`): idle, busy, in an editor, and one that skips permission questions; workers and another project get nothing |
 | `agents_restart` | Conversations with workers, idle and busy, go on after `hm stop` and in a new container |
 | `qwen` | New models reach the real Qwen Code from `hm run`, `hm window`, `hm acp`, a plain `qwen` in `hm enter` and a worker of `acpx`, also in an isolated project; turned off for an account |
-| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `up` raises the process limit of its container and keeps it. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the 0.2 that the package brings, also when that is not released yet. A number such as `0.2.4`: with that release |
-| `move [WORD...]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times, loses its terminal once, and gets Ctrl-C at the worst moments. Databases and a volume go along with the commands that `docs/migrating.md` has. The private Docker is broken once, and its network is removed once. Another old project is watched all the time, as in `side`. The words are the same; `current` also adds MySQL and MariaDB. From 0.2.3 on, a login made with `gt` itself comes along, and from 0.2.5 on, conversations with workers of `acpx` |
+| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. No file of `hm` in an old project changes with the install and `hm setup`. Then each command brings what is new in 0.2 into its running container, and `hm update` into the ones that had no command. `up` raises the process limit of its container and keeps it. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the 0.2 that the package brings, also when that is not released yet. A number such as `0.2.4`: with that release |
+| `move [WORD...]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times, loses its terminal once, and gets Ctrl-C at the worst moments. Databases and a volume go along with the commands that `docs/migrating.md` has. The private Docker is broken once, and its network is removed once. Another old project is watched all the time, as in `side`. The words are the same; `current` also adds MySQL and MariaDB. Conversations with workers of `acpx` come along; before 0.2.5, the new `hm` first brings `acpx` into the old project. From 0.2.3 on, a login made with `gt` itself does too |
+
+If `messages.sh` fails with a new Claude Code, that changed something that `hm-msg` relies on: see
+[design](design.md#messages-between-claude-code-sessions).
 
 **Antigravity is not pinned**, so a direction with it that fails is only a warning. Read the log of the
 `agents` jobs for `::warning::` before a release.
@@ -175,7 +178,7 @@ A trial version comes from the branch `trial`, while `main` and normal updates s
 `packaging/release.sh` there. CI publishes it as a pre-release: "latest" does not change, so `hm update` and
 `install.sh` do not offer it. People get it with its number, as in `docs/migrating.md`. The next one gets a new number.
 
-- `main` can release lower numbers after it, for example 0.2.7 after the trial 0.3.0, because `publish.sh` leaves trials out when it
+- `main` can release lower numbers after it, for example 0.2.9 after the trial 0.3.0, because `publish.sh` leaves trials out when it
   looks for the newest number. `main` has that since 0.2.6.
 - **Its package has the scripts of the newest 0.2.** When another 0.2 comes out before the trial, `v02` in `build-deb.sh` has to name it first,
   or CI stops. With a commit in that line, `release.sh` and `publish.sh` refuse.
@@ -266,8 +269,8 @@ and keep the added calls few.
   of the newest CI run on `main` again. v0.1.0 was made this way and has no files; ignore it.
 - **Release tags are made by GitHub**, so they are not in your clone until you run
   `git fetch --tags`. `release.sh` does that itself.
-- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. `v02=v0.2.7=COMMIT` tests with
-  one that is not released yet: the package then calls it 0.2.7. The `unit` job fails as soon as the tag exists, until the line names it.
+- **A new 0.2 release** goes into `v02` in `packaging/build-deb.sh`, and nowhere else. All tests read it there. `v02=v0.2.8=COMMIT` tests with
+  one that is not released yet: the package then calls it 0.2.8. `CHANGELOG.md` has its notes under `## 0.2.8 - not released yet` until then. The `unit` job fails as soon as the tag exists, until the line names it.
 - **Testing `gh` on your own machine:** `gh` finds your real login through
   `XDG_CONFIG_HOME` and the desktop keyring even if you change `HOME`, and its credential
   helper prints that token. Unset the first and `DBUS_SESSION_BUS_ADDRESS`.

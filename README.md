@@ -56,7 +56,8 @@ hm update tools    # Claude Code, Qwen Code, Antigravity, acpx and the Git CLIs
 
 `hm update` shows what is new, and asks first.
 `hm update --check` only looks. From 0.3 on, neither restarts or changes a project: each one keeps the version of `hm` that made it.
-`hm ls` shows that version, and what a project needs to get the new one.
+`hm ls` shows that version, and what a project needs to get the new one. Only for running projects of 0.2, and only when there is no newer `hm`, `hm update`
+brings what is new in 0.2, without a restart.
 
 **Coming from 0.2?** See [Coming from 0.2](#coming-from-02).
 
@@ -190,6 +191,23 @@ A name without an account means the `default` one, whoever asks.
 This works the same from `hm window`, `hm run`, an editor and a shell of `hm enter`. In an isolated project,
 workers use the accounts of that project. The [cheat sheet](docs/cheatsheet.md#agents-that-work-together) has the commands, to follow a worker or use `acpx` yourself.
 
+### Messages between running Claude Code sessions
+
+A worker is a new agent. To reach a Claude Code session that is already open in the same project,
+also under another account, tell yours:
+
+> Tell the session "api" that the column is now called tenant_id, and ask if that breaks something.
+
+Give a session a name with `/rename api`.
+
+- This is Claude Code's own [messaging](https://code.claude.com/docs/en/cross-session-messaging). By itself it
+  finds only sessions of the same account. `hm-msg ls` in the project lists those of all accounts.
+- Messages stay in the project. A message is never your approval, and permission questions still come.
+- If one of the two sessions skips permission questions and the other does not, the one that gets the message
+  asks you before it takes it. That is Claude Code's rule, and `hm` does not change it.
+- Qwen Code and Antigravity cannot send or get such messages. Workers of `acpx` are not listed: agents talk to
+  them with `acpx`.
+
 ### Git logins
 
 ```bash
@@ -275,8 +293,10 @@ hm update app  # later: moves one project, after showing what comes along
 hm update --undo app
 ```
 
-- **Nothing in your 0.2 projects changes until you move one.** They keep running, with the same commands, containers,
+- **The install and `hm setup` change nothing in your 0.2 projects.** They keep running, with the same commands, containers,
   databases and logins.
+- With your next command for such a project, `hm` brings what is new in the newest 0.2 into it, such as `acpx` and `hm-msg`. It is the
+  same container, and nothing in it restarts.
 - An old and a new project cannot share a folder, a name or a port. Try 0.3 with a second clone.
 - New projects have their own accounts, so log in once more there.
 - A move brings Git logins, settings, API keys and conversations along, but not the databases in the project's

@@ -393,7 +393,7 @@ container, so `none` after a cap means all the memory and swap the machine has.
 ## Process limit
 
 A project can have 16384 processes and threads. They count together with those of its own Docker, which is in
-the same container. The limit stops one project from exhausting the machine (inferred). Old projects had 2048 until 0.2.6. Their `hm up` raises that
+the same container. The limit stops one project from exhausting the machine (inferred). Old projects had 2048 until 0.2.6. Their next `hm enter`, `run`, `acp` or `up` raises that
 with `docker update`, in the running container, because another value in their Compose file would replace it.
 
 ## hm window
