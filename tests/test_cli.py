@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from hmlib import cli, config, docker, gitauth, project, setup
+from hmlib import cli, config, docker, gitauth, project, setup, versions
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest, Replaced
@@ -27,6 +27,7 @@ class CliTest(HmTest):
             self.addCleanup(patch.stop)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.home)
+        self.now = versions.number(versions.own())   # what hm ls shows
         self.p = self.project("app")
         self.iso = self.project("iso", isolated=True)
 
@@ -185,10 +186,10 @@ class Projects(CliTest):
     def test_ls(self):
         self.docker.containers["hm-iso"]["State"] = "exited"
         self.hm("ls")
-        self.assertEqual(self.lines(), ["PROJECT  STATE              DOCKER   FOLDER", f"app      running (3 hours)  ready    {self.p.dir}", "",
-                                        "Isolated", "PROJECT  STATE              DOCKER   FOLDER", "iso      stopped            stopped  (inside)"])
+        self.assertEqual(self.lines(), ["PROJECT  STATE              DOCKER   VERSION  FOLDER", f"app      running (3 hours)  ready    {self.now}    {self.p.dir}", "",
+                                        "Isolated", "PROJECT  STATE              DOCKER   VERSION  FOLDER", f"iso      stopped            stopped  {self.now}    (inside)"])
         self.hm("ls", "--isolated")
-        self.assertEqual(self.lines()[1:], ["iso      stopped  stopped  (inside)"])
+        self.assertEqual(self.lines()[1:], [f"iso      stopped  stopped  {self.now}    (inside)"])
         self.hm("ls", "-q")
         self.assertEqual(self.lines(), ["app", "iso"])
         del self.docker.containers["hm-app"]
@@ -226,9 +227,10 @@ class Projects(CliTest):
 
     def test_ls_json(self):
         self.hm("ls", "--json")
+        which = {"version": self.now, "build": versions.own(), "made_by": self.now, "needs": None, "security_fix": False}
         self.assertEqual(json.loads(self.out.getvalue()), [
-            {"name": "app", "setup": "new", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir, "running_for": "3 hours", "docker_state": "ready"},
-            {"name": "iso", "setup": "new", "state": "running", "isolated": True, "docker": True, "folder": None, "running_for": "3 hours", "docker_state": "ready"}])
+            {"name": "app", "setup": "new", "state": "running", "isolated": False, "docker": True, "folder": self.p.dir, "running_for": "3 hours", "docker_state": "ready", **which},
+            {"name": "iso", "setup": "new", "state": "running", "isolated": True, "docker": True, "folder": None, "running_for": "3 hours", "docker_state": "ready", **which}])
 
     def test_one_project_in_full(self):
         self.p.ports, self.p.packages, self.p.memory = [3000, "0.0.0.0:8080:80"], ["jq"], "8g"
@@ -236,7 +238,7 @@ class Projects(CliTest):
         self.docker.on("exec hm-app sh -c", out="memory 3221225472 1073741824\naccount claude@work\naccount evil@x\naccount claude@$(id)\nservice db-1\nservice \x1b[2J\n")
         self.docker.on("exec hm-app bash -s", out="claude@work\nbash\n")
         self.hm("ls", "app")
-        self.assertEqual(self.lines(), ["app", "  State     running (3 hours)", f"  Code      {self.p.dir}", "  Image     node:24-trixie plus jq", "  Docker    ready, running: db-1",
+        self.assertEqual(self.lines(), ["app", "  State     running (3 hours)", f"  Code      {self.p.dir}", f"  Version   {self.now}", "  Image     node:24-trixie plus jq", "  Docker    ready, running: db-1",
                                         "  Memory    8g at most, 2.0 GB in use", "  Ports     127.0.0.1:3000 -> 3000, 0.0.0.0:8080 -> 80", "  Accounts  claude@work",
                                         "  Running   claude@work, bash"])
         self.hm("ls", "app", "--json")

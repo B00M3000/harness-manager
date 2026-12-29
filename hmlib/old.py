@@ -74,19 +74,22 @@ def containers():
 def _look():
     """containers(), or None when the machine's Docker does not answer."""
     try:
-        code, out = docker.old_try(["ps", "-a", "--filter", "name=^hm-", "--format", '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.project"}}\t{{.Status}}'])
+        code, out = docker.old_try(["ps", "-a", "--filter", "name=^hm-", "--format", '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.project"}}\t{{.Status}}\t{{.Label "harness-manager.version"}}'])
     except HmError:   # there is no Docker
         return None
     if code != 0:
         return None
     rows = [line.split("\t") for line in out.splitlines()]
-    states = {row[0]: (row[1], row[3]) for row in rows if len(row) == 4 and row[0] == row[2] and is_name(row[0][3:]) and not is_new(row[0][3:])}
-    private = {row[2]: (row[1], row[3]) for row in rows if len(row) == 4 and row[0] == f"{row[2]}-docker"}
+    rows = [row for row in rows if len(row) == 5]
+    states = {row[0]: (row[1], row[3]) for row in rows if row[0] == row[2] and is_name(row[0][3:]) and not is_new(row[0][3:])}
+    private = {row[2]: (row[1], row[3]) for row in rows if row[0] == f"{row[2]}-docker"}
     if not states:
         return {}
+    made_by = {row[0]: row[4] for row in rows}   # its image says that since 0.2.2
     folders = dict(line.split("\t", 1) for line in docker.old_try(
         ["inspect", "-f", '{{slice .Name 1}}\t{{.Config.WorkingDir}}', *states])[1].splitlines() if "\t" in line)
-    return {name[3:]: Found(folders.get(name, ""), *_since(*state), _docker_state(state[0], private.get(name))) for name, state in states.items()}
+    return {name[3:]: Found(folders.get(name, ""), *_since(*state), _docker_state(state[0], private.get(name)),
+                            made_by[name] if re.fullmatch(r"0\.\d{1,6}\.\d{1,6}", made_by[name]) else "") for name, state in states.items()}
 
 
 class Found(NamedTuple):
@@ -94,6 +97,7 @@ class Found(NamedTuple):
     state: str           # running or stopped
     since: str | None    # "3 hours", when it runs
     docker: str | None   # how its private Docker does, None without one
+    version: str = ""    # 0.2.5, or "" when that is not known
 
 
 def _since(state, status):
@@ -318,6 +322,7 @@ class Row(NamedTuple):
     since: str | None
     docker: str | None   # ready, starting, not answering, stopped, unknown, or None without one
     folder: str
+    version: str = ""
 
 
 def rows():
@@ -329,7 +334,7 @@ def rows():
         wants = (values.get("HM_DOCKER") or "1") == "1"
         folder = values.get("PROJECT_DIR") or (its.folder if its else "") or "?"
         if its:   # hm up --no-docker makes one without, whatever its settings say
-            found.append(Row(name, its.state, its.since, its.docker, folder))
+            found.append(Row(name, its.state, its.since, its.docker, folder, its.version))
         else:
             state = "unknown" if made is None else "stopped"
             found.append(Row(name, state, None, state if wants else None, folder))

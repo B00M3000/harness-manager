@@ -881,7 +881,7 @@ class Ports(unittest.TestCase):
             s.shutdown(socket.SHUT_WR)
             self.assertEqual(read_all(s), b"STILL HERE")
 
-    def tesrelay_on_this_machine_to_portd(self):
+    def test_relay_to_portd(self):
         node = subprocess.run(["sh", "-c", "command -v node"], capture_output=True, text=True).stdout.strip()
         if not node:
             self.skipTest("no node here")
@@ -899,6 +899,5 @@ class Ports(unittest.TestCase):
         source = (GUEST / "relay.js").read_text()
         self.assertIn(".listen(Number(port), '0.0.0.0'", source)
         source = source.replace(".listen(Number(port), '0.0.0.0'", f".listen({listen}, '127.0.0.1'")
-        file = script(Path(self.enterContext(tempfile.TemporaryDirectory())) / "relay.js", source)
-        self.start(node, file, "127.0.0.1", str(port), str(door))
+        self.start(node, "-e", source, "127.0.0.1", str(port), str(door))
         return listen

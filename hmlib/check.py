@@ -3,7 +3,7 @@ import ipaddress
 import os
 from pathlib import Path
 
-from . import config, disk, docker, old, project, projects, setup, ui
+from . import config, disk, docker, old, project, projects, setup, ui, versions
 from .cli import version
 
 
@@ -24,7 +24,8 @@ def check():
     host = project.this_host(info or {})
     if host.apparmor:
         test(os.path.exists(project.APPARMOR_PROFILE), "AppArmor profile", "the AppArmor profile is missing", "install hm from its .deb package")
-    test(os.access(host.seccomp_path, os.R_OK), "hm's own files", "hm's own files are missing", "install hm again")
+    wrong = versions.trouble(versions.own())
+    test(not wrong, "hm's own files", f"hm's own files in {versions.guest(versions.own())} {wrong}", "install hm again")
     for device in ("/dev/net/tun", "/dev/fuse"):
         test(os.path.exists(device), device, f"{device} is missing", f"Docker inside a project needs it; try: sudo modprobe {Path(device).name}")
     _projects(test, info)
@@ -80,5 +81,9 @@ def _projects(test, info):
             test(state(p) != "unfinished", f"project {p.name}, {state(p)}", f"the setup of project {p.name} did not finish", f"run: hm enter {p.name}")
         elif info:
             ui.checked(None, f"project {p.name}", "its next start takes a few minutes")
+        if p.version and p.version != versions.own():
+            wrong = versions.trouble(p.version)
+            test(not wrong, f"files of hm {versions.number(p.version)}, which {p.name} has", f"the files of hm {versions.number(p.version)}, which {p.name} has, {wrong}",
+                 f"install that version again, or run: hm stop {p.name}. Without them, its next start uses those of hm {version()}")
         if not p.isolated:
             test(os.path.isdir(p.dir), f"folder of {p.name}", f"the folder of {p.name} does not exist", f"put {p.dir} back, or run: hm rm {p.name}")

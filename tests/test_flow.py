@@ -69,7 +69,7 @@ class Flow(HmTest):
         self.assertIn("hm-app-port-3000", self.docker.containers)
 
         out, _ = self.hm("ls")
-        self.assertRegex(out, rf"app +running \(3 hours\) +ready +{re.escape(str(self.dir))}")
+        self.assertRegex(out, rf"app +running \(3 hours\) +ready +[0-9.]+ +{re.escape(str(self.dir))}")
         run = self.becomes("run", "app", "claude@work", "-p", "hi")
         self.assertEqual(self.inside(run), ["/opt/hm/launch", "claude@work", "-p", "hi"])
         os.chdir(self.dir)
@@ -168,7 +168,7 @@ class Flow(HmTest):
         self.hm("init", "--isolated", "--yes", "--name", "lib", "--memory", "2g")
         create = self.docker.find("create", "--name", "hm-lib")[0]
         mounts = [b for a, b in zip(create, create[1:]) if a == "-v"]
-        self.assertEqual([m for m in mounts if m.startswith("/")], [f"{config.paths().guest_dir}:/opt/hm:ro"])
+        self.assertEqual([m for m in mounts if m.startswith("/")], ["/var/lib/harness-manager/versions:/opt/hm-versions:ro", f"{config.paths().guest_dir}:/opt/hm-checkout:ro"])
         for bad in ("--privileged", "--userns=host", "ALL", "host"):
             self.assertNotIn(bad, create)
         self.assertRegex(self.hm("ls", "--isolated")[0], "lib +running")

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from . import versions
 from .errors import HmError
 
 SCHEMA = 1
@@ -27,14 +28,15 @@ RESERVED = ("tools", "remap", "update")
 PORTD = 19999   # guest/portd.py listens here in every project
 # Folders of the machine itself. In them, or in one around them, are sockets of your other programs and of
 # Docker, and an agent that can use one of those is outside its project.
-SYSTEM = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/boot", "/var/lib/docker", "/var/lib/hm-docker", "/var/lib/containerd")
+SYSTEM = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/boot", "/var/lib/docker", "/var/lib/hm-docker", "/var/lib/harness-manager",
+          "/var/lib/containerd")
 SHARED = ("/tmp", "/var/tmp", "/dev/shm")   # a folder in one of these is fine
 
 
 class Paths(NamedTuple):
     config_dir: Path   # settings
     data_dir: Path     # accounts, saved Git logins, locks
-    guest_dir: Path    # hm's own files, mounted read-only in every project
+    guest_dir: Path    # the scripts for projects that came with this hm. What a project gets is a copy, see versions.py
 
 
 def paths() -> Paths:
@@ -55,6 +57,9 @@ class Project:
     memory: str = "none"
     ports: list = field(default_factory=list)
     packages: list = field(default_factory=list)
+    # Versions of hm, see versions.py: the one that made the container, and the one whose scripts it has. "" before there is a container.
+    made_by: str = ""
+    version: str = ""
     # Settings from a newer hm that this one does not know. Kept when saving.
     extra: dict = field(default_factory=dict, repr=False, compare=False)
 
@@ -221,7 +226,7 @@ def inside(path, folder):
 
 # --- saved settings
 
-FIELDS = ("name", "dir", "image", "isolated", "docker", "memory", "ports", "packages")
+FIELDS = ("name", "dir", "image", "isolated", "docker", "memory", "ports", "packages", "made_by", "version")
 
 
 def private_dir(path):
@@ -316,6 +321,9 @@ def _from_data(name, data):
         if not isinstance(value, list):
             raise HmError(f"{key} must be a list.")
         setattr(p, key, [check(v) for v in value])
+    for key in ("made_by", "version"):
+        if data.get(key):
+            setattr(p, key, versions.check(data[key]))
     p.extra = {k: v for k, v in data.items() if k not in FIELDS and k != "schema"}
     return p
 

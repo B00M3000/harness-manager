@@ -7,7 +7,7 @@ import socket
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 
-from . import config, disk, docker, old, plan, ui
+from . import config, disk, docker, old, plan, ui, versions
 from .errors import HmError
 
 APPARMOR_PROFILE = "/etc/apparmor.d/harness-manager"
@@ -142,9 +142,11 @@ def _ensure(p):
             ui.note(f"Something removed {p.name} from Docker, so hm makes it again. Your code, home folder and logins are kept, "
                     "and the packages you had installed are installed again. Other changes to its system are lost.")
         _make(p)
+    _note_version(p, found)
     if not _running(found):
         try:
             with ui.busy(f"Starting {p.name}"):
+                _link(p)
                 docker.run(["start", p.container], quiet=True)
         except HmError as e:
             raise HmError(f"{p.name} does not start. {e}\nIf that cannot be solved, run: docker -H unix://{docker.SOCKET} rm {p.container}, and then: hm enter {p.name}\n"
@@ -176,6 +178,30 @@ def _see_that_it_is_apart(p):
         found |= {name.removeprefix("hm-"): n["IPAddress"] for n in ((its or {}).get("Networks") or {}).values() if n.get("IPAddress")}
     if found and docker.try_run(plan.exec_args(p, ["bash", "-c", KNOCK, "bash", *found.values()], tty=False, cwd="/", interactive=False))[0] == 0:
         ui.warn(f"WARNING: {p.name} is not kept apart from your other new projects ({', '.join(found)}). Something removed hm's firewall rules. To put them back: hm setup")
+
+
+def _note_version(p, found):
+    """Which version the project has, as it is saved. A new container has the one of this hm, and its label says which one that was, also when
+    hm was cut off before it could save it. No project can change a label."""
+    saved = config.load(p.name) if config.exists(p.name) else p   # move.py saves it when all is done
+    made_by = versions.own() if found is None else (found["Config"].get("Labels") or {}).get(versions.LABEL)
+    if made_by and (found is None or made_by != saved.made_by):
+        saved.made_by = saved.version = versions.check(made_by)
+        if saved is not p:
+            config.save(saved)
+    p.made_by, p.version = saved.made_by, saved.version
+
+
+def _link(p):
+    """Gives the project its version, before every start: root in there can change or remove the link."""
+    if not p.version:
+        return
+    version = p.version
+    if not versions.guest(version).is_dir():
+        versions.own_guest()
+        version = versions.own()
+        ui.warn(f"The files of hm {versions.number(p.version)}, which {p.name} had, are not on this machine any more. It starts with those of hm {versions.number(version)}.")
+    docker.run(["cp", "-", f"{p.container}:/"], input=versions.link(version), quiet=True)
 
 
 def _check_dir(p):
@@ -210,8 +236,9 @@ def _make(p):
     check_profile(p, host)
     if not p.isolated:
         config.private_dir(host.accounts_dir)   # Docker would make it as root
-    if os.getuid() and os.stat(host.guest_dir).st_uid == os.getuid():
-        ui.warn(f"WARNING: this hm does not run from its .deb package. Its scripts in {host.guest_dir} belong to you, so root in any "
+    guest = versions.own_guest()
+    if os.getuid() and os.stat(guest).st_uid == os.getuid():
+        ui.warn(f"WARNING: this hm does not run from its .deb package. Its scripts in {guest} belong to you, so root in any "
                 "project, also in an isolated one, can change them, and they run in every project. Only use this to develop hm.")
     get_image(p.image)
     ui.step(f"Making {p.name} from {p.image}")
@@ -262,9 +289,9 @@ def check_profile(p, host):
 def this_host(info):
     where = config.paths()
     options = info.get("SecurityOptions") or []
-    return plan.Host(guest_dir=str(where.guest_dir), accounts_dir=str(where.data_dir / "accounts"),
+    return plan.Host(version=versions.own(), accounts_dir=str(where.data_dir / "accounts"),
                      apparmor=any(o.startswith("name=apparmor") for o in options),
-                     seccomp_path=str(where.guest_dir / "seccomp.json"))
+                     seccomp_path=str(versions.guest(versions.own()) / "seccomp.json"))
 
 
 def _set_up(p):
@@ -434,7 +461,7 @@ def _open_port(p, port):
     if _running(found):
         return
     try:
-        docker.run(["start", name] if found else plan.relay_args(p, port), quiet=True)
+        docker.run(["start", name] if found else plan.relay_args(p, port, (config.paths().guest_dir / "relay.js").read_text()), quiet=True)
     except HmError as e:
         if not found:
             docker.run(["rm", "-f", name], check=False, quiet=True)   # Docker leaves it behind

@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,6 +122,12 @@ class FakeDocker:
                 else:
                     self.containers[n]["State"] = "exited" if verb in ("stop", "kill") else "running"
             return ok
+        if verb == "cp":   # only hm's link, see versions.py
+            name = rest[-1].partition(":")[0]
+            if rest != ["-", f"{name}:/"] or name not in self.containers:
+                return "", f"Error response from daemon: No such container: {name}", 1
+            with tarfile.open(fileobj=io.BytesIO(self.inputs[-1])) as tar:
+                self.containers[name]["Links"] = {f"/{entry.name}": entry.linkname for entry in tar}
         if verb == "exec":
             name = next((a for a in rest if a in self.containers), None)
             if name is None or self.containers[name]["State"] != "running":

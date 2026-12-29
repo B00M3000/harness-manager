@@ -47,9 +47,10 @@ class OldTest(HmTest):
         config.write_private(old.env_file(name), f"PROJECT_DIR={folder}\nHM_DOCKER=1\n{more}")
 
     def made(self, *rows):
-        """What the machine's Docker says about its containers: name, state, project, status."""
+        """What the machine's Docker says about its containers: name, state, project, status, version."""
         self.old_docker.rules.clear()
-        rows = [(r[0], r[1], r[2] if len(r) > 2 else r[0], r[3] if len(r) > 3 else "Up 3 hours (healthy)" if r[1] == "running" else "Exited (0) 2 days ago") for r in rows]
+        rows = [(r[0], r[1], r[2] if len(r) > 2 else r[0], r[3] if len(r) > 3 else "Up 3 hours (healthy)" if r[1] == "running" else "Exited (0) 2 days ago",
+                 r[4] if len(r) > 4 else "0.2.5" if r[0] == "hm-app" else "") for r in rows]   # nothing before 0.2.2 says its version
         self.old_docker.on("ps -a", out="".join("\t".join(r) + "\n" for r in rows))
         self.old_docker.on("inspect -f", out="".join(f"{r[0]}\t{self.home}/ws/{r[0][3:]}\n" for r in rows))
 
@@ -108,7 +109,7 @@ class Passing(OldTest):
         self.docker.on("", err="Cannot connect", code=1)
         self.goes_old(["run", "app", "claude"])
         text, _ = self.hm("ls")
-        self.assertRegex(text, r"^Old setup \(0.2\)\n(?s:.*)app +running")
+        self.assertRegex(text, r"^Old setup \(0.2\), move with hm update PROJECT\n(?s:.*)app +running")
         self.assertNotIn("Cannot reach", text)
         self.assertEqual(self.docker.calls, [])
 
@@ -300,7 +301,7 @@ class Passing(OldTest):
     def test_no_docker_at_all(self):
         with mock.patch.object(docker, "runner", side_effect=FileNotFoundError):
             self.assertFalse(old.is_old("nothing"))
-            self.assertEqual(old.rows(), [("app", "unknown", None, "unknown", self.app)])
+            self.assertEqual(old.rows(), [("app", "unknown", None, "unknown", self.app, "")])
 
 
 class Lists(OldTest):
@@ -308,8 +309,9 @@ class Lists(OldTest):
         text, code = self.hm("ls")
         self.assertEqual(code, 0)
         self.assertLess(text.index("new  "), text.index("Old setup (0.2)"))
-        self.assertRegex(text, rf"app +running \(3 hours\) +ready +{self.app}\n")
-        self.assertRegex(text, rf"db +stopped +no +{self.db}\n")
+        self.assertRegex(text, rf"app +running \(3 hours\) +ready +0.2.5 +{self.app}\n")
+        self.assertRegex(text, rf"db +stopped +no +0.2 +{self.db}\n")
+        self.assertIn("Old setup (0.2), move with hm update PROJECT\n", text)
         self.assertNotIn("hm-", text)
         self.assertNotIn("Old setup", self.hm("ls", "--isolated")[0])
         self.assertEqual(self.hm("ls", "-q")[0], "new\napp\ndb\n")
@@ -320,20 +322,24 @@ class Lists(OldTest):
             self.made(("hm-app", "running"), ("hm-app-docker", state, "hm-app", status))
             self.assertEqual(old.rows()[0].docker, wanted)
         self.made()
-        self.assertEqual(old.rows()[0], ("app", "stopped", None, "stopped", self.app))
+        self.assertEqual(old.rows()[0], ("app", "stopped", None, "stopped", self.app, ""))
+        for said, wanted in (("0.2.2", "0.2.2"), ("", ""), ("0.2.7 \x1b[2J", ""), ("latest", "")):
+            self.made(("hm-app", "running", "hm-app", "Up 3 hours", said))
+            self.assertEqual(old.rows()[0].version, wanted)
 
     def test_ls_json(self):
         found = {p["name"]: p for p in json.loads(self.hm("ls", "--json")[0])}
         self.assertEqual({name: p["setup"] for name, p in found.items()}, {"new": "new", "app": "old", "db": "old"})
         self.assertEqual(found["app"], {"name": "app", "setup": "old", "state": "running", "isolated": False, "docker": True, "folder": self.app,
-                                        "running_for": "3 hours", "docker_state": "ready"})
+                                        "running_for": "3 hours", "docker_state": "ready",
+                                        "version": "0.2.5", "build": None, "made_by": "0.2.5", "needs": "move", "security_fix": False})
         self.assertEqual(set(found["new"]), set(found["app"]))
         self.assertEqual(json.loads(self.hm("ls", "app", "--json")[0]), found["app"])
 
     def test_one_old_project(self):
         text, code = self.hm("ls", "app")
         self.assertEqual(code, 0)
-        for words in ("old (hm 0.2)", "running (3 hours)", "ready", "app.env", "hm update app"):
+        for words in ("old (hm 0.2)", "0.2.5", "running (3 hours)", "ready", "app.env", "hm update app"):
             self.assertIn(words, text)
         self.assertEqual(self.docker.calls, [])
 

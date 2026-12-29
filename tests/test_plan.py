@@ -4,11 +4,12 @@ import itertools
 import unittest
 from pathlib import Path
 
-from hmlib import plan
+from hmlib import plan, versions
 from hmlib.config import Project
 from hmlib.errors import HmError
 
-HOST = plan.Host(guest_dir="/usr/lib/harness-manager/guest", accounts_dir="/home/me/.local/share/harness-manager/accounts",
+COPIES = "/var/lib/harness-manager/versions:/opt/hm-versions:ro"
+HOST = plan.Host(version="0.3.0-1a2b3c4d5e6f", accounts_dir="/home/me/.local/share/harness-manager/accounts",
                  apparmor=True, seccomp_path="/usr/lib/harness-manager/guest/seccomp.json")
 NORMAL = Project("app", "/home/me/ws/app", "node:24-trixie")
 PLAIN = Project("app", "/home/me/ws/app", "node:24-trixie", docker=False)
@@ -28,12 +29,12 @@ def mounts(args):
 class SecurityRules(unittest.TestCase):
     def every_container(self):
         for p, apparmor in itertools.product(ALL, (True, False)):
-            host = plan.Host(HOST.guest_dir, HOST.accounts_dir, apparmor, HOST.seccomp_path)
+            host = plan.Host(HOST.version, HOST.accounts_dir, apparmor, HOST.seccomp_path)
             with self.subTest(isolated=p.isolated, docker=p.docker, apparmor=apparmor):
                 yield p, plan.create_args(p, host)
         for port in (3000, "0.0.0.0:80:80"):
             with self.subTest(port=port):
-                yield None, plan.relay_args(NORMAL, port, HOST.guest_dir)
+                yield None, plan.relay_args(NORMAL, port, "script")
 
     def test_nothing_is_shared_with_the_machine(self):
         for p, args in self.every_container():
@@ -48,7 +49,7 @@ class SecurityRules(unittest.TestCase):
         for p, args in self.every_container():
             expected = ["NET_BIND_SERVICE"] if p is None else ["ALL"] if p.docker else []
             self.assertEqual(values(args, "--cap-add"), expected)
-        self.assertEqual(values(plan.relay_args(NORMAL, 3000, "/g"), "--cap-drop"), ["ALL"])
+        self.assertEqual(values(plan.relay_args(NORMAL, 3000, "script"), "--cap-drop"), ["ALL"])
 
     def test_security_options(self):
         def options(p, host=HOST):
@@ -56,22 +57,26 @@ class SecurityRules(unittest.TestCase):
         docker = ["systempaths=unconfined", f"seccomp={HOST.seccomp_path}", "apparmor=harness-manager"]
         self.assertEqual(options(NORMAL), docker)
         self.assertEqual(options(ISOLATED), docker)
-        self.assertEqual(options(NORMAL, plan.Host("/g", "/a", False, HOST.seccomp_path)), docker[:2])
+        self.assertEqual(options(NORMAL, plan.Host(HOST.version, "/a", False, HOST.seccomp_path)), docker[:2])
         self.assertEqual(options(PLAIN), [])                              # Docker's defaults
         self.assertEqual(options(ISOLATED_PLAIN), ["no-new-privileges"])
-        self.assertIn("no-new-privileges", values(plan.relay_args(NORMAL, 3000, "/g"), "--security-opt"))
+        self.assertIn("no-new-privileges", values(plan.relay_args(NORMAL, 3000, "script"), "--security-opt"))
 
     def test_devices(self):
         for p, args in self.every_container():
             self.assertEqual(values(args, "--device"), ["/dev/net/tun", "/dev/fuse"] if p and p.docker else [])
 
-    def test_isolated_has_no_host_mount_but_the_guest_folder(self):
+    def test_isolated_has_no_host_mount_but_the_scripts(self):
         for p in (ISOLATED, ISOLATED_PLAIN):
             args = plan.create_args(p, HOST)
-            self.assertEqual([m for m in values(args, "-v") if m.startswith("/")], [f"{HOST.guest_dir}:/opt/hm:ro"])
+            self.assertEqual([m for m in values(args, "-v") if m.startswith("/")], [COPIES])
             self.assertNotIn(HOST.accounts_dir, " ".join(args))
             self.assertIn(["hm-iso-accounts", "/home/dev/.accounts"], mounts(args))
             self.assertIn(["hm-iso-code", "/isolated/iso"], mounts(args))
+
+    def test_a_checkout_shows_its_scripts_too(self):
+        args = plan.create_args(ISOLATED, plan.Host("0.3.0-checkout", "/a", True, "/s"))
+        self.assertEqual([m for m in values(args, "-v") if m.startswith("/")], [COPIES, f"{versions.ROOT}/guest:/opt/hm-checkout:ro"])
 
     def test_isolated_dev_is_not_the_owner(self):
         self.assertIn("HM_DEV_UID=1001", plan.create_args(ISOLATED, HOST))
@@ -83,7 +88,7 @@ class SecurityRules(unittest.TestCase):
 
     def test_normal_project_mounts(self):
         self.assertEqual(values(plan.create_args(NORMAL, HOST), "-v"), [
-            f"{HOST.guest_dir}:/opt/hm:ro", "hm-tools:/opt/hm-tools:ro", "hm-app-home:/home/dev", "hm-app-docker:/var/lib/docker",
+            COPIES, "hm-tools:/opt/hm-tools:ro", "hm-app-home:/home/dev", "hm-app-docker:/var/lib/docker",
             "/home/me/ws/app:/home/me/ws/app", f"{HOST.accounts_dir}:/home/dev/.accounts"])
         self.assertNotIn("hm-app-docker:/var/lib/docker", plan.create_args(PLAIN, HOST))
 
@@ -103,9 +108,9 @@ class SecurityRules(unittest.TestCase):
             p = Project(p.name, p.dir, p.image, p.isolated, p.docker, ports=[3000])
             args = plan.create_args(p, HOST)
             self.assertFalse({"-p", "-P", "--publish", "--publish-all"} & set(args))
-        self.assertEqual(values(plan.relay_args(NORMAL, 3000, "/g"), "-p"), ["127.0.0.1:3000:3000"])
-        self.assertEqual(values(plan.relay_args(NORMAL, "8080:3000", "/g"), "-p"), ["127.0.0.1:8080:3000"])
-        self.assertEqual(values(plan.relay_args(NORMAL, "0.0.0.0:8080:3000", "/g"), "-p"), ["0.0.0.0:8080:3000"])
+        self.assertEqual(values(plan.relay_args(NORMAL, 3000, "script"), "-p"), ["127.0.0.1:3000:3000"])
+        self.assertEqual(values(plan.relay_args(NORMAL, "8080:3000", "script"), "-p"), ["127.0.0.1:8080:3000"])
+        self.assertEqual(values(plan.relay_args(NORMAL, "0.0.0.0:8080:3000", "script"), "-p"), ["0.0.0.0:8080:3000"])
 
     def test_rm_never_touches_host_folders_or_shared_things(self):
         existing = {"container": ["hm-app", "hm-app-port-3000", "hm-app-2", "db"], "network": ["hm-app", "other"],
@@ -138,9 +143,9 @@ class Create(unittest.TestCase):
         self.assertEqual((args[0], args[-1]), ("create", "node:24-trixie"))
 
     def test_labels(self):
-        self.assertEqual(values(plan.create_args(NORMAL, HOST), "--label"), ["hm.project=app", "hm.role=project", "hm.schema=1", "hm.isolated=0"])
+        self.assertEqual(values(plan.create_args(NORMAL, HOST), "--label"), ["hm.project=app", "hm.role=project", "hm.schema=1", "hm.isolated=0", "hm.version=0.3.0-1a2b3c4d5e6f"])
         self.assertIn("hm.isolated=1", plan.create_args(ISOLATED, HOST))
-        self.assertEqual(values(plan.relay_args(NORMAL, 80, "/g"), "--label"), ["hm.project=app", "hm.role=port"])
+        self.assertEqual(values(plan.relay_args(NORMAL, 80, "script"), "--label"), ["hm.project=app", "hm.role=port"])
         self.assertEqual(plan.network_args(NORMAL, "hmbr3"),
                          ["network", "create", "-o", "com.docker.network.bridge.name=hmbr3", "--label", "hm.project=app", "hm-app"])
         self.assertEqual(plan.volume_args(NORMAL), [["volume", "create", "--label", "hm.project=app", v] for v in ("hm-app-home", "hm-app-docker")])
@@ -169,9 +174,10 @@ class Create(unittest.TestCase):
         self.assertEqual(plan.memory_args(NORMAL, 100, 20), ["--memory", "100", "--memory-swap", "120"])
 
     def test_relay(self):
-        args = plan.relay_args(NORMAL, "8080:3000", "/g")
+        args = plan.relay_args(NORMAL, "8080:3000", "script")
         self.assertEqual(values(args, "--name"), ["hm-app-port-3000"])
-        self.assertEqual(args[-4:], [plan.BASE, "/opt/hm/relay.js", "hm-app", "3000"])
+        self.assertEqual(args[-4:], ["-e", "script", "hm-app", "3000"])
+        self.assertEqual((args[-5], values(args, "--entrypoint"), values(args, "-v")), (plan.BASE, ["node"], []))
 
 
 class Exec(unittest.TestCase):

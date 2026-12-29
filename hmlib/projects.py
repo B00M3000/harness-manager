@@ -5,7 +5,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
-from . import config, disk, docker, old, plan, project, ui
+from . import config, disk, docker, old, plan, project, ui, versions
 from .errors import HmError
 
 OLD_RUNS = "old one runs"   # a project that came from hm 0.2, and that someone started there again
@@ -59,13 +59,17 @@ def docker_states(shown, state, since):
 
 
 def _facts(p, state, since, inner):
+    needs = versions.needs(p.version)
     return {"name": p.name, "setup": "new", "state": state(p), "isolated": p.isolated, "docker": p.docker, "folder": None if p.isolated else p.dir,
-            "running_for": since(p) if state(p) == "running" else None, "docker_state": inner[p.name]}
+            "running_for": since(p) if state(p) == "running" else None, "docker_state": inner[p.name],
+            "version": versions.number(p.version) or None, "build": p.version or None, "made_by": versions.number(p.made_by) or None,
+            "needs": needs and needs.kind, "security_fix": bool(needs and needs.security)}
 
 
 def _old_facts(row):
     return {"name": row.name, "setup": "old", "state": row.state, "isolated": False, "docker": row.docker is not None, "folder": row.folder,
-            "running_for": row.since, "docker_state": row.docker}
+            "running_for": row.since, "docker_state": row.docker,
+            "version": row.version or None, "build": None, "made_by": row.version or None, "needs": versions.MOVE, "security_fix": False}
 
 
 def _more(p, state):
@@ -122,17 +126,20 @@ def ls(argv):
         ui.say("No isolated projects. Make one with: hm init --isolated" if a.isolated else "No projects yet. Make one with: hm init")
     sections = [("", [_row(p, state, since, inner) for p in found if not p.isolated]),
                 ("" if a.isolated else "Isolated", [_row(p, state, since, inner) for p in found if p.isolated]),
-                ("Old setup (0.2)", [_old_row(row) for row in before])]
+                ("Old setup (0.2), move with hm update PROJECT", [_old_row(row) for row in before])]
     sections = [(title, rows) for title, rows in sections if rows]
     for n, (title, rows) in enumerate(sections):
         if n:
             ui.out()
         if title:
             ui.title(title)
-        ui.table(("PROJECT", "STATE", "DOCKER", "FOLDER"), [row for row, _ in rows], signs=[sign for _, sign in rows],
+        ui.table(("PROJECT", "STATE", "DOCKER", "VERSION", "FOLDER"), [row for row, _ in rows], signs=[sign for _, sign in rows],
                  beside=[row for m, (_, others) in enumerate(sections) if m != n for row, _ in others])
     if disk.warning():
         ui.warn(disk.warning())
+    unsafe = [p.name for p in found if (versions.needs(p.version) or versions.Needs("", "", False)).security]
+    if unsafe:
+        ui.warn(f"hm {versions.number(versions.own())} closes a security hole that is still open in {', '.join(unsafe)}. The list says what it takes. Nothing restarts by itself.")
     return code
 
 
@@ -145,7 +152,7 @@ def _ls_old(a):
     else:
         file = old.env_file(row.name)
         ui.title(row.name)
-        ui.fields([("Setup", "old (hm 0.2)"), ("State", _running(row.state, row.since)), ("Code", ui.home(row.folder)), ("Docker", row.docker or "no"),
+        ui.fields([("Setup", "old (hm 0.2)"), ("State", _running(row.state, row.since)), ("Version", row.version or "0.2"), ("Code", ui.home(row.folder)), ("Docker", row.docker or "no"),
                    *([("Settings", ui.home(str(file)))] if file.is_file() else [])])
         ui.note(f"To move it to the new setup, and to see first what comes along: hm update {row.name}" if old.can_move(row.name) else old.stays(row.name))
 
@@ -155,15 +162,30 @@ def _running(state, since):
 
 
 def _row(p, state, since, inner):
-    return ([p.name, _running(state(p), since(p)), _docker(inner[p.name]), "(inside)" if p.isolated else ui.home(p.dir)], SIGNS[state(p)])
+    return ([p.name, _running(state(p), since(p)), _docker(inner[p.name]), _version(p), "(inside)" if p.isolated else ui.home(p.dir)], SIGNS[state(p)])
 
 
 def _old_row(row):
-    return [row.name, _running(row.state, row.since), _docker(row.docker), ui.home(row.folder)], SIGNS[row.state]
+    return [row.name, _running(row.state, row.since), _docker(row.docker), (row.version or "0.2", "dim"), ui.home(row.folder)], SIGNS[row.state]
+
+
+def _version(p):
+    """Nearly always the same for all, so it only stands out when there is something to know."""
+    its = versions.needs(p.version)
+    return versions.words(p.name, p.version), "red" if its and its.security else "yellow" if its else "dim"
 
 
 def _docker(state):
     return state or "no", DOCKER_COLOURS.get(state, "dim")
+
+
+def _versions(p):
+    text, style = _version(p)
+    if not text:
+        return "gets the one of this hm at its first start"
+    if p.made_by != p.version:
+        text += f", made by {versions.number(p.made_by)}"
+    return text, "" if style == "dim" else style
 
 
 def show(p, state, since, inner):
@@ -175,6 +197,7 @@ def show(p, state, since, inner):
     services = more.get("services")
     rows = [("State", _running(state, since)),
             ("Code", f"only inside, in {p.code_dir}" if p.isolated else ui.home(p.dir)),
+            ("Version", _versions(p)),
             ("Image", p.image + (f" plus {' '.join(p.packages)}" if p.packages else "")),
             ("Docker", (inner or "no") + (f", running: {', '.join(services)}" if services else "")),
             ("Memory", memory),

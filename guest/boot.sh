@@ -9,7 +9,7 @@ if [ -z "${BASH_VERSION:-}" ] || [ -o posix ]; then     # this is still "sh", wh
   exec sleep 2147483647                                 # so that setup.sh can say what is wrong
 fi
 set -uo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"         # as it was called, by the link: what starts again is then of the version that the project has
 state=/var/lib/hm tools=/opt/hm-tools home=/home/dev cgroup=/sys/fs/cgroup run=/run first=/proc/1
 dockerd='' portd='' timer='' saver=''
 

@@ -1,0 +1,45 @@
+#!/bin/sh
+# Keeps a complete copy of every version of hm that was installed, for the projects that have it. The package runs this as root:
+#   hm-keep [FROM [KEPT]]   copies the version in FROM to KEPT/ID, completely or not at all. A copy never changes afterwards.
+#   hm-keep --id FROM       prints the ID of the files in FROM: their number and a hash, such as 0.3.0-1a2b3c4d5e6f
+# See "Every project has its own version" in docs/design.md.
+set -eu
+umask 022
+# What a version consists of: its commands on the machine and its scripts in the projects. The scripts of 0.2, the firewall
+# rules, the service and the AppArmor profile are not in it: a machine has those once, from the newest package.
+parts="hm VERSION hmlib guest docs"
+
+name_of() (
+  cd "$1"
+  # shellcheck disable=SC2086   # they are several words
+  hash=$({ find $parts -name __pycache__ -prune -o -type f -printf '%m %p\n' | LC_ALL=C sort
+           find $parts -name __pycache__ -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; } | sha256sum | cut -c 1-12)
+  echo "$(cat VERSION)-$hash"
+)
+if [ "${1:-}" = --id ]; then name_of "$2"; exit 0; fi
+
+from=${1:-/usr/share/harness-manager} kept=${2:-/var/lib/harness-manager/versions}
+name=$(cat "$from/ID")
+[ "$name" = "$(name_of "$from")" ] || { echo "hm-keep: the files in $from are not those of $name" >&2; exit 1; }
+
+root=; if [ "$(id -u)" = 0 ]; then root=1; fi   # tests are not root
+# This folder always stays the same one: every project has it mounted. Docker may have made it, for an owner of its own.
+mkdir -p "$kept"
+if [ "$root" ]; then chown root:root "$(dirname "$kept")" "$kept"; fi
+chmod 755 "$(dirname "$kept")" "$kept"
+rm -rf "$kept"/.new.* "$kept"/.bad.*            # from an install that was cut off
+if [ -d "$kept/$name" ] && [ "$(name_of "$kept/$name" 2>/dev/null)" = "$name" ]; then exit 0; fi
+
+new="$kept/.new.$$"
+trap 'rm -rf "$new"' EXIT
+mkdir "$new"
+# shellcheck disable=SC2086
+(cd "$from" && cp -rp $parts ID "$new/")
+find "$new" -name __pycache__ -prune -exec rm -rf {} +
+if [ "$root" ]; then chown -R root:root "$new"; fi
+python3 -m compileall -q -s "$new" -p "$kept/$name" "$new/hmlib" || true   # hm starts faster this way
+find "$new" -exec sync {} +                     # so that a power cut leaves all of it or nothing
+if [ -e "$kept/$name" ]; then mv -T "$kept/$name" "$kept/.bad.$$"; fi      # damaged: somebody changed it by hand
+mv -T "$new" "$kept/$name"
+sync "$kept"
+rm -rf "$kept/.bad.$$"

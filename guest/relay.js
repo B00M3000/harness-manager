@@ -1,8 +1,8 @@
-// Opens one port of a project: node relay.js PROJECT-CONTAINER PORT
+// Opens one port of a project: node -e "$(cat relay.js)" PROJECT-CONTAINER PORT
 // Runs in its own small container on the project's network, so the project never has to restart.
 // The project's portd.py listens on 19999. Its first line says which port to connect to.
 const net = require('net');
-const [host, port, door = 19999] = process.argv.slice(2);
+const [host, port, door = 19999] = process.argv.slice(require.main ? 2 : 1);   // with -e there is no file among them
 
 net.createServer({ allowHalfOpen: true, noDelay: true }, (client) => {
   // By name every time: the project can get another address when it restarts.

@@ -2,7 +2,7 @@
 security rule of a project container can be read, and tested, in this one file."""
 from dataclasses import dataclass
 
-from . import config
+from . import config, versions
 from .errors import HmError
 
 SCHEMA = 1
@@ -17,7 +17,7 @@ TERMS = ("xterm", "xterm-256color", "xterm-color", "screen", "screen-256color", 
 
 @dataclass
 class Host:
-    guest_dir: str
+    version: str         # of the hm that makes the project, see versions.py
     accounts_dir: str
     apparmor: bool       # Docker confines containers with AppArmor here
     seccomp_path: str
@@ -65,7 +65,8 @@ def create_args(p, host, restart=True):
     args = ["create", "--name", p.container, "--hostname", p.name, "--network", p.network,
             "--init", "--restart", "unless-stopped" if restart else "no", "--oom-score-adj", "500", "--shm-size", "1g",
             "--pids-limit", "16384", "--log-opt", "max-size=10m",
-            *_labels(p, "project"), "--label", f"hm.schema={SCHEMA}", "--label", f"hm.isolated={int(p.isolated)}"]
+            *_labels(p, "project"), "--label", f"hm.schema={SCHEMA}", "--label", f"hm.isolated={int(p.isolated)}",
+            "--label", f"{versions.LABEL}={host.version}"]
     # Only safe because Docker remaps users: root in here is an unused ID on the host.
     # project.create refuses to go on without that.
     if p.docker:
@@ -78,7 +79,10 @@ def create_args(p, host, restart=True):
         args += ["--security-opt", "no-new-privileges"]
     if p.memory != "none":
         args += memory_args(p, 0, 0)
-    args += ["-v", f"{host.guest_dir}:/opt/hm:ro", "-v", "hm-tools:/opt/hm-tools:ro"]
+    # The scripts of all versions. project.py makes the link /opt/hm to the one that this project has.
+    for here, inside in versions.mounts(host.version):
+        args += ["-v", f"{here}:{inside}:ro"]
+    args += ["-v", "hm-tools:/opt/hm-tools:ro"]
     for name, folder in volumes(p):
         args += ["-v", f"{name}:{folder}"]
     if not p.isolated:
@@ -86,7 +90,7 @@ def create_args(p, host, restart=True):
         args += ["-v", f"{p.dir}:{p.dir}", "-v", f"{host.accounts_dir}:/home/dev/.accounts"]
     args += ["-e", "LANG=C.UTF-8", *_env(guest_env(p)), "-w", p.code_dir, "--user", "0:0"]
     # As the entrypoint, because an image's own one could change or refuse the command.
-    return args + ["--entrypoint", "/opt/hm/boot.sh", p.image]
+    return args + ["--entrypoint", f"{versions.LINK}/boot.sh", p.image]
 
 
 def guest_env(p):
@@ -120,14 +124,14 @@ def relay_name(p, port):
     return f"hm-{p.name}-port-{config.port_parts(port)[2]}"
 
 
-def relay_args(p, port, guest_dir=None):
-    """A tiny container that opens one port, so a running project never has to be made again."""
+def relay_args(p, port, script):
+    """A tiny container that opens one port, so a running project never has to be made again. script: what is in guest/relay.js.
+    It is an argument and not a mount, so that no version of hm has to stay for it."""
     address, outside, inside = config.port_parts(port)
     return ["run", "-d", "--name", relay_name(p, port), "--network", p.network, "--init", "--restart", "unless-stopped",
             *_labels(p, "port"), "--log-opt", "max-size=10m",
             "--cap-drop", "ALL", "--cap-add", "NET_BIND_SERVICE", "--security-opt", "no-new-privileges",
-            "-p", f"{address}:{outside}:{inside}", "-v", f"{guest_dir or config.paths().guest_dir}:/opt/hm:ro",
-            "--entrypoint", "node", BASE, "/opt/hm/relay.js", p.container, str(inside)]
+            "-p", f"{address}:{outside}:{inside}", "--entrypoint", "node", BASE, "-e", script, p.container, str(inside)]
 
 
 def memory_args(p, mem_total, swap_total):

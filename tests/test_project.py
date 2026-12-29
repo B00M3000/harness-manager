@@ -352,7 +352,7 @@ class Changes(ProjectTest):
         project.add_port(self.p, "3000")
         project.add_port(self.p, "0.0.0.0:8080:80")
         self.assertEqual(config.load("app").ports, [3000, "0.0.0.0:8080:80"])
-        self.assertEqual(self.docker.find("run")[0], plan.relay_args(self.p, 3000))
+        self.assertEqual(self.docker.find("run")[0], plan.relay_args(self.p, 3000, (config.paths().guest_dir / "relay.js").read_text()))
         with self.assertRaisesRegex(HmError, "already open"):
             project.add_port(self.p, "3001:3000")
         project.remove_port(self.p, "80")

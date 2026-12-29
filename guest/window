@@ -23,8 +23,8 @@ what=${1:-}
 # No device attaches to "main" itself, so it keeps the windows when every device is gone.
 fresh=
 if t has-session -t =main 2>/dev/null; then
-  # hm, its look or the time zone (TZ, from hm window) may have changed since it started
-  t set-environment -g HM_SKIN "$HM_SKIN" \; set-environment -g HM_ICONS "$HM_ICONS" \; ${TZ:+set-environment -g TZ "$TZ" \;} \
+  # The version of hm, its look or the time zone (TZ, from hm window) may have changed since it started
+  t set-environment -g HM_GUEST "$HM_GUEST" \; set-environment -g HM_SKIN "$HM_SKIN" \; set-environment -g HM_ICONS "$HM_ICONS" \; ${TZ:+set-environment -g TZ "$TZ" \;} \
     source-file "$HM_GUEST/tmux.conf"
 elif why=$(t new-session -d -s main -c "$PWD" "$HM_GUEST/manager.py" ${what:+"$what"} 2>&1); then
   fresh=1

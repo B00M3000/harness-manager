@@ -72,7 +72,7 @@ class Machine:
         if verb == "ps":
             wanted = args[args.index("--filter") + 1].removeprefix("name=")
             fields = args[-1].count("\\t") + args[-1].count("\t") + 1
-            rows = [(n, "running" if c["running"] else "exited", c["owner"], "Up 3 hours (healthy)" if c["running"] else "Exited (0) 2 days ago") if fields == 4 else (n, c["owner"]) for n, c in self.containers.items()]
+            rows = [(n, "running" if c["running"] else "exited", c["owner"], "Up 3 hours (healthy)" if c["running"] else "Exited (0) 2 days ago", "0.2.5") if fields == 5 else (n, c["owner"]) for n, c in self.containers.items()]
             return "".join("\t".join(r) + "\n" for r in rows if wanted == "^hm-" or r[0] in (wanted[1:].split("(")[0], wanted[1:].split("(")[0] + "-docker")), "", 0
         if verb == "inspect":
             c = self.containers

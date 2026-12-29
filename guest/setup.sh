@@ -13,7 +13,7 @@ if [ -z "${BASH_VERSION:-}" ] || [ -o posix ]; then     # this is still "sh", wh
   echo "This image has no Bash, apt-get or dnf. Use an image based on Debian, Ubuntu or Fedora." >&2; exit 1
 fi
 set -euo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"     # the version itself: the link can change while this runs
 . "$here/boot.sh"     # only for manual_packages and the paths
 etc=/etc bin=/usr/local/bin plugins=/usr/local/libexec/docker/cli-plugins isolated=/isolated
 export DEBIAN_FRONTEND=noninteractive

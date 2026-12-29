@@ -32,9 +32,11 @@ echo "${v02#v}" > "$tmp/v02/VERSION"   # a commit from before the release still 
 "$tmp/v02/packaging/build-deb.sh" >/dev/null   # so it is what the package of 0.2 has
 dpkg-deb -x "$tmp/v02/dist/latest/harness-manager.deb" "$tmp/v02/unpacked"
 mv "$tmp/v02/unpacked/usr/share/harness-manager" "$share/v02"
-install -m 755 packaging/hm-fw "$share/hm-fw"
+install -m 755 packaging/hm-fw packaging/hm-keep "$share/"
 install -D -m 644 packaging/hm-docker.service "$root/usr/lib/systemd/system/hm-docker.service"   # hm setup turns it on
 install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migrate prints it
+packaging/hm-keep --id "$share" > "$tmp/ID"      # after everything that belongs to a version is there
+install -m 644 "$tmp/ID" "$share/ID"
 install -D -m 644 completion/hm.bash "$root/usr/share/bash-completion/completions/hm"
 install -D -m 644 completion/hm.fish "$root/usr/share/fish/vendor_completions.d/hm.fish"
 install -D -m 644 README.md "$root/usr/share/doc/harness-manager/README.md"
@@ -94,6 +96,10 @@ fi
 EOT
 )"
 after_removal='if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi'
+# A copy of this version for the projects that get it. The .rpm does it at the very end, when the files of the version before are gone.
+keep=/usr/share/harness-manager/hm-keep
+# Projects need their versions for as long as they are there, also while hm is not installed.
+forget='if [ ! -e /var/lib/hm-docker ]; then rm -rf /var/lib/harness-manager; fi'
 compiled=/usr/share/harness-manager/hmlib/__pycache__   # by after_install, so the package managers do not know it
 
 # --- the .rpm: exactly that. cpio is for "hm update", which looks into the next .rpm.
@@ -136,6 +142,9 @@ rm -rf $compiled
 fi
 %postun
 $after_removal
+if [ "\$1" = 0 ]; then $forget; fi
+%posttrans
+$keep
 %files
 %defattr(-,root,root)
 $(cd "$tmp/fedora" && find usr/share/harness-manager usr/share/doc/harness-manager usr/lib/systemd/system/hm-docker.service.d -type d -printf '%%dir /%p\n')
@@ -173,6 +182,7 @@ cat > "$root/DEBIAN/postinst" <<EOT
 #!/bin/sh
 set -e
 [ "\$1" = configure ] || exit 0
+$keep
 $after_install
 # Not inside a container, where these belong to the machine outside.
 if [ -e /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null; then
@@ -198,7 +208,12 @@ $before_removal
 fi
 rm -rf $compiled
 EOT
-printf '#!/bin/sh\nset -e\n%s\n' "$after_removal" > "$root/DEBIAN/postrm"
+cat > "$root/DEBIAN/postrm" <<EOT
+#!/bin/sh
+set -e
+$after_removal
+case "\$1" in remove|purge) $forget ;; esac
+EOT
 chmod 755 "$root" "$root"/DEBIAN/{preinst,postinst,prerm,postrm}
 
 # Fixed names in latest/, so install.sh can always fetch the latest release.
