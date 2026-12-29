@@ -69,6 +69,14 @@ setpriv --reuid=dev --regid=dev --clear-groups env HOME=/home/dev PATH="$PATH" \
 grep -q 'groups: .*docker.* primary: dev args: .*it.s a test' /tmp/out || fail "docker group not picked up"
 grep -qx 'kept: dummy a b /home/dev' /tmp/out || fail "environment lost"
 sudo -V 2>&1 | sed -n 1p
+# The end of "hm update" looks for running projects, also from such a session, and goes on without Docker.
+printf '#!/bin/sh\ncase "$1" in info) id -nG | grep -w docker >/dev/null ;; ps) echo "hm-app|hm-app" ;; esac\n' > /usr/local/bin/docker
+finish() { setpriv --reuid=dev --regid=dev --clear-groups env HOME=/home/dev PATH="$PATH" hm update --finish 0.2.2 </dev/null 2>&1; }
+out="$(finish)" || fail "the end of hm update without the docker group: $out"
+[ "$(grep -c 'need no changes' <<<"$out")" = 1 ] && grep -q 'goes into your running projects now' <<<"$out" || fail "the end of hm update did not pick up the docker group: $out"
+printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/docker
+out="$(finish)" || fail "the end of hm update without Docker: $out"
+[ "$(grep -c 'need no changes' <<<"$out")" = 1 ] && grep -q 'Docker cannot be reached now' <<<"$out" || fail "the end of hm update without Docker said: $out"
 rm /usr/local/bin/docker
 run /srv/ok            # running it again must be harmless
 
