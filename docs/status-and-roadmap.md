@@ -67,6 +67,10 @@ that `acpx` starts gets new models with its own key, also when the caller has an
 
 Running projects from 0.1.0, 0.2.2, 0.2.4, 0.2.5 and 0.2.6 are upgraded, the last four with `hm update`.
 
+Messages between Claude Code sessions, with the real Claude Code and a made-up model: two accounts, idle and
+busy, with the answer; to an editor's session; a session that skips permission questions holds the
+message; a session of another project with the same process ID, and so the same file and address, gets nothing.
+
 Added in 0.2.6, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
 
 - In the regular CI, on 44 with Fedora's `moby-engine` and on 45 with Docker from get.docker.com:
@@ -90,6 +94,7 @@ Fedora) an update from the published 0.2.2 to 0.2.5.
 
 - `acpx` with real logins and real models: whether they use the skill by themselves, and
   what Claude's auto mode says to a call with `--approve-all`
+- Messages between Claude Code sessions with real models: whether they find `hm-msg ls` by themselves
 - Antigravity's terminal sandbox inside a project. Outside a container, `acpx` refused in it
   and worked once Antigravity ran the command outside it
 - A worker's job of more than 10 minutes. The 150 to 400 MB for a worker were measured once, outside a container

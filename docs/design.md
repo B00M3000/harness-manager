@@ -167,6 +167,28 @@ background process per conversation until 5 minutes after its last job.
   Antigravity account. **Rejected:** lines in `CLAUDE.md` or `AGENTS.md`, which cost tokens in every
   turn and belong to the user.
 
+## Messages between Claude Code sessions
+
+Each Claude Code session has an inbox, a socket in `/tmp/cc-socks`. Claude's `SendMessage` tool takes the
+address of one, `uds:PATH`, also of a session with another `CLAUDE_CONFIG_DIR`, and the answer comes
+back the same way. But `ListAgents` and names know only the caller's account. So `hm-msg ls` only
+lists, and Claude Code sends. Then its own rules hold: it names the sender and says whether that session skips permission
+questions, the receiver checks who is connected, holds the message for its user if the two do not match, and
+the sender hears of that.
+
+- **Rejected:** a `send` command. The form of a message is not documented, and a message from
+  another program lacks what the receiver goes by. **Rejected:** an MCP server, which costs context in every session.
+- **Who is here:** all projects share the accounts folder, so its session files also come from other
+  containers. Two containers can have the same process ID, the same socket path and the same file,
+  and the later one overwrites it. So `hm-msg` starts from the sockets that are open in this
+  container, and asks the kernel which process answers there. The file only adds the name and the status, if it is
+  about that very process: same PID namespace, start time and socket. Else the name is unknown, and the address still works.
+- **Not documented:** the folder `cc-socks`, and those fields of the session file. `SendMessage` with a `uds:` address
+  is what Claude Code uses for replies, but its documentation does not promise it for a first message.
+  `hm-msg-image-test.sh` does all of it with the Claude Code of the image, and fails if a new version changes it.
+- **Workers of `acpx`** have an inbox too, but are not listed, and get no list: `acpx` is the way to them. That is
+  a guard, not a barrier.
+
 ## Git logins
 
 `/home/dev/.config` is a volume per project (`git-auth`). It holds the commit

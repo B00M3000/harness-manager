@@ -5,6 +5,11 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- Claude Code sessions that are open in the same project can send each other messages, also under different
+  accounts. Say "tell the session api that ...". Claude Code could do this only inside one account. The new command
+  `hm-msg ls` in the project lists the sessions of all accounts. If only one of the two skips permission questions,
+  the one that gets the message asks you first.
+
 ## 0.2.7 - 2026-12-29
 
 - `hm up` asks before it makes the container of a running project again because its image has changed.

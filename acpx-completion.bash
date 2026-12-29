@@ -1,4 +1,4 @@
-# Tab completion for acpx in a project's shell: tools, accounts and the usual subcommands.
+# Tab completion for acpx and hm-msg in a project's shell: tools, accounts and the usual subcommands.
 _acpx() {
   local words before=" ${COMP_WORDS[*]:1:COMP_CWORD-1} "
   COMPREPLY=()
@@ -15,5 +15,4 @@ _acpx() {
   mapfile -t COMPREPLY < <(compgen -W "$words" -- "$2")
 }
 complete -o default -F _acpx acpx
-# hm-msg has one subcommand.
 complete -W ls hm-msg

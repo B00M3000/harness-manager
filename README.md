@@ -157,6 +157,22 @@ A name without an account means the `default` one, whoever asks.
 
 The [cheat sheet](docs/cheatsheet.md) has the commands, to follow a worker or use `acpx` yourself.
 
+### Messages between running Claude Code sessions
+
+A worker is a new agent. To reach a Claude Code session that is already open in the same project,
+also under another account, tell yours:
+
+> Tell the session "api" that the column is now called tenant_id, and ask if that breaks something.
+
+Give a session a name with `/rename api`, or start it with `hm run app claude@work --name api`.
+
+- This is Claude Code's own [messaging](https://code.claude.com/docs/en/cross-session-messaging). By itself it
+  finds only sessions of the same account. `hm-msg ls` in the project lists those of all accounts.
+- Messages stay in the project. A message is never your approval, and permission questions still come.
+- If one of the two sessions skips permission questions and the other does not, the one that gets the message
+  asks you before it takes it. That is Claude Code's rule, and `hm` does not change it.
+- Qwen Code, Antigravity and workers of `acpx` cannot get such messages.
+
 ## Docker inside
 
 `hm up` also starts a private rootless Docker daemon for the project. The

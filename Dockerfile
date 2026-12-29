@@ -65,6 +65,7 @@ COPY --chmod=755 qwen-models /opt/hm/libexec/qwen-models
 COPY --chmod=755 git-login /opt/hm/libexec/git-login
 COPY --chmod=755 claude-worker /opt/hm/libexec/claude-worker
 COPY --chmod=755 acpx /opt/hm/bin/acpx
+COPY --chmod=755 hm-msg /opt/hm/bin/hm-msg
 COPY --chmod=644 acpx-completion.bash /opt/hm/acpx-completion.bash
 COPY skills /opt/hm/skills
 # acpx finds a saved conversation by the exact command, so this path must never change.

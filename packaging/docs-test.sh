@@ -17,5 +17,5 @@ for f in *.md docs/*.md; do
   done < <(grep -oE '\]\([^)]+\)' "$f" | sed 's/^](//; s/)$//' | grep -vE '^(https?:|#)' || true)
 done
 # Every program and skill is in the file map of AGENTS.md.
-for f in hm harness git-login claude-worker acpx qwen-models skills/*/SKILL.md ./*.sh ./*.bash packaging/*.{sh,bash,py}; do f="${f#./}"; grep -qF "\`$f\`" AGENTS.md || fail "$f is not in the file map of AGENTS.md"; done
+for f in hm harness git-login claude-worker acpx qwen-models hm-msg skills/*/SKILL.md ./*.sh ./*.bash packaging/*.{sh,bash,py}; do f="${f#./}"; grep -qF "\`$f\`" AGENTS.md || fail "$f is not in the file map of AGENTS.md"; done
 [ "$bad" = 0 ] && echo "docs test passed"
