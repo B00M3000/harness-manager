@@ -254,7 +254,7 @@ made again then:** what runs in it ends, and programs that you installed by hand
 
 **What is new in 0.2 comes into them without a restart**, also into one that 0.2.2 made: `acpx`, `hm-msg` for messages between Claude Code
 sessions, new models for Qwen Code, Git logins made with `gh`, `gt` or `fj`, and the instructions for the agents. `hm up`, `run`,
-`enter` and `acp` bring it when it is missing. The first time takes a while, and downloads about 13 MB from npm, once for all projects.
+`enter` and `acp` bring it when it is missing. The first time takes some seconds, and downloads about 13 MB from npm, once for all projects.
 
 - Agents that run go on with what they started with. New ones get the new things.
 - `hm` checks each of them in the project, and takes out again what does not work there. Then it says so.
