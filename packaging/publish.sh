@@ -38,12 +38,20 @@ newest="$({ echo "$version"; sed -nE "s/^v([0-9]+\.[0-9]+\.[0-9]+) false [^ ]+ $
 # the tests. Published, it would claim to have a release that can still change.
 v02="$(sed -n 's/^v02=\(.*\)=.*/\1/p' packaging/build-deb.sh)"
 need_02() { [ -z "$v02" ] || die "$tag has the scripts of $v02 from a commit, not from its release. Release $v02 first. Then write v02=$v02 in packaging/build-deb.sh and push that."; }
+# The token of a workflow may not release a commit with other workflow files than the default branch: GitHub says 403. Only
+# trials come from another branch. Without this, that would show after all the tests.
+need_workflows() {
+  $trial || return 0
+  git fetch -q origin main || die "Could not look at main on GitHub. Nothing was changed."
+  git diff --quiet FETCH_HEAD HEAD -- .github/workflows \
+    || die "GitHub publishes a trial only if its workflow files are those of main, and they differ. Make .github/workflows the same on both, push main, then trial."
+}
 
 if [ "$1" = --check ]; then
   new=false
   if [ -n "$released" ]; then echo "$tag is already released. This commit is only tested."
   elif [ "$newest" != "$version" ]; then echo "$tag is older than v$newest, which is released. This commit is only tested."
-  else need_02; new=true; echo "$tag is not released yet. If this is the newest commit on $branch, it is published when every test passes."; fi
+  else need_02; need_workflows; new=true; echo "$tag is not released yet. If this is the newest commit on $branch, it is published when every test passes."; fi
   echo "new=$new" >> "${GITHUB_OUTPUT:-/dev/null}"
   exit
 fi
@@ -65,7 +73,7 @@ if [ "$head" != "$commit" ]; then
 fi
 # Only if this commit was pushed in the seconds in which the earlier one was published.
 [ -z "$released" ] || die "$tag is already released, from ${at:-a commit without a tag}. This commit, $commit, is NOT in it. Move its notes back under '## Unreleased' and release it with a new number."
-need_02
+need_02; need_workflows
 [ "$newest" = "$version" ] || die "v$newest came out while $tag was being tested, so $tag is not published."
 [ -z "$at" ] || [ "$at" = "$commit" ] \
   || die "The tag $tag already exists, at $at. The tests passed for $commit. Remove the tag if it is a mistake, or use a new number."

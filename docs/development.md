@@ -87,7 +87,7 @@ After each part it lists what SELinux denied. That fails nothing, so read it in 
 The numbers such as `45-1.4` are a release and its compose, from the file names in
 `fedora/linux/releases/45/Cloud/x86_64/images` on dl.fedoraproject.org. Fedora supports a release for about 13 months and later
 moves it to an archive. Then the job fails to download it, and no release is published until that is changed. Change the numbers in
-`package.yml` for each new release, and the supported ones in the README, `AGENTS.md` and the cheat sheet.
+`next.yml` for each new release, and the supported ones in the README, `AGENTS.md` and the cheat sheet.
 
 **Break-out tests**, `packaging/break-out.sh`, are an optional extra that no release waits for. They act
 as a hostile agent with `sudo` in a throwaway project and try to reach the machine, another project and
@@ -99,7 +99,8 @@ something got out or that a check proved nothing: read which, and tell the maint
 
 ## CI
 
-`.github/workflows/package.yml` runs on `main` and pull requests. Forks and other branches never publish.
+`.github/workflows/next.yml` runs on `trial`, `next-030` and pull requests to them. Forks and other branches never publish.
+`package.yml` is the CI of 0.2 and runs only for `main`. When 0.3 goes there, `next.yml` takes its place, with `main` in its list.
 The token is read-only except in `release`.
 
 | Job | What |
@@ -162,6 +163,9 @@ A trial version comes from the branch `trial`, while `main` and normal updates s
   looks for the newest number. `main` has that since 0.2.6.
 - **Its package has the scripts of the newest 0.2.** When another 0.2 comes out before the trial, `v02` in `build-deb.sh` has to name it first,
   or CI stops. With a commit in that line, `release.sh` and `publish.sh` refuse.
+- **The files in `.github/workflows` have to be the same on `main` and `trial`.** GitHub does not let a workflow release a commit whose
+  workflow files are not those of the default branch (from its REST documentation; not seen here). So `main` also has `next.yml` and
+  `break-out.yml`, which do not run there. Change such a file on `main` first, then on `trial`. `release.sh` and `publish.sh` refuse otherwise.
 - The number of a trial is taken: with a trial 0.3.0, `release.sh minor` on 0.2.x says that v0.3.0 is released already.
 - When the trial is good, merge `trial` into `main` and release a new number there. A trial does not turn into a normal release.
 
@@ -174,6 +178,7 @@ A trial version comes from the branch `trial`, while `main` and normal updates s
 | A test, because of the change | Push a fix to `main`. The number is still new, so that push is published if it passes. To add notes for the fix, put them under `## Unreleased` and run `packaging/release.sh current`, which moves them under the same number |
 | A test, because of an outage | Run the failed jobs again on the Actions page, or `gh run rerun RUN --failed` |
 | `release`, because of an outage | The same. It replaces a draft that was left behind, or sees that the release is out and only installs from it |
+| `release` of a trial, and it says that the workflow files are not those of `main` | Running it again does not help. Make them the same on both branches, push `main`, then run the job again if the trial's commit has them, or push `trial` |
 | `release`, and it says that the commit is NOT in the release | The commit was pushed in the seconds in which the one before it was published. Move its notes back under `## Unreleased` and release a new number |
 
 **Only the newest commit on `main` is published.** If you push while a number is waiting,

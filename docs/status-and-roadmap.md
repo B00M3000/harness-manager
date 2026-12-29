@@ -74,7 +74,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   busy. A problem with Antigravity is only a warning, because it is not pinned
 - New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
   plain `qwen` in `hm enter`, and as a worker with its own key
-- Releases with most of the scripts that 0.3.0 uses: v0.2.3 to v0.2.6 came out that way. `package.yml` of 0.3.0
+- Releases with most of the scripts that 0.3.0 uses: v0.2.3 to v0.2.6 came out that way. `next.yml` of 0.3.0
   has other test jobs before `release`, and has not published anything yet. No trial version came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 

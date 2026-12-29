@@ -32,6 +32,11 @@ git fetch -q --tags origin "$branch"
 git merge-base --is-ancestor "origin/$branch" HEAD || die "GitHub has commits that your $branch does not. Pull first."
 released() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
 ! released "$new" || die "v$new is already released. Use patch, minor or major for a new number."
+if [ "$branch" = trial ]; then   # the same check as in publish.sh, before the push
+  git fetch -q origin main
+  git diff --quiet origin/main HEAD -- .github/workflows \
+    || die "GitHub publishes a trial only if its workflow files are those of main. Make .github/workflows the same on both, push main, and try again."
+fi
 v02="$(sed -n 's/^v02=\(.*\)=.*/\1/p' packaging/build-deb.sh)"
 if [ -n "$v02" ]; then   # publish.sh would refuse it too, but only after the push
   if released "${v02#v}"; then die "$v02 is released. Write v02=$v02 in packaging/build-deb.sh, commit, and try again."; fi

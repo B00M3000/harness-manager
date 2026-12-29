@@ -68,7 +68,8 @@ changing how containers, logins or Docker work.
 | `packaging/release.sh` | Sets the version, commits and pushes. CI does the rest |
 | `packaging/publish.sh` | Only for CI: publishes the tested packages and makes the tag |
 | `packaging/release-test.sh` | Tests both with a stand-in for GitHub; needs only git |
-| `.github/workflows/package.yml` | CI and release publishing |
+| `.github/workflows/next.yml` | CI and publishing of 0.3, on its own branches |
+| `.github/workflows/package.yml` | The CI of 0.2, for `main` only. The workflow files have to be the same on `main` and `trial` |
 | `.github/workflows/break-out.yml` | Runs `break-out.sh`, by hand. No release waits for it |
 | `docs/migrating.md` | The guide for people who come from 0.2; `hm help migrate` prints it |
 
@@ -206,8 +207,8 @@ If you had no Docker, say so instead of calling a change tested. See `docs/devel
 
 ## Test and release
 
-Pushes to `main` and pull requests run the CI jobs `unit`, `acpx`, `test`, `bases`, `side-by-side`, `move`,
-`install` and `fedora` in `package.yml`. The break-out tests are a separate, optional workflow.
+Pushes to `trial` and `next-030`, and pull requests to them, run the CI jobs `unit`, `acpx`, `test`, `bases`, `side-by-side`, `move`,
+`install` and `fedora` in `next.yml`. When 0.3 goes to `main`, that file becomes `package.yml`, with `main` in its list. The break-out tests are a separate, optional workflow.
 
 **A new number in `VERSION` on `main` publishes a release**, whether you push it or
 merge it. If every job passes, the same run publishes the packages it tested and

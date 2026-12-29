@@ -59,12 +59,14 @@ case "$method $path" in
 "POST $api")
   ! broken create || fail "HTTP 502"
   [ "$(field draft)" = true ] || fail "not made as a draft"
+  may-release "$(field target_commitish)"
   id="$(($(cd "$g" && ls -d [0-9]* | sort -n | tail -n1) + 1))"; mkdir -p "$g/$id/files"; mv "$g/body" "$g/$id/notes"
   field tag_name > "$g/$id/tag"; echo true > "$g/$id/draft"; field prerelease > "$g/$id/trial"; echo "$id" ;;
 "PATCH $api/"*)
   ! broken publish || fail "HTTP 502"
   visible "$id" || fail "HTTP 404"; case "$(field draft) $(field prerelease) $(field make_latest)" in "false false true"|"false true false") ;; *) fail "odd fields: $fields" ;; esac
   tag="$(field tag_name)"; [ -n "$tag" ] || fail "the draft lost its tag"
+  may-release "$(field target_commitish)"
   echo "$tag" > "$g/$id/tag"; echo false > "$g/$id/draft"; field prerelease > "$g/$id/trial"
   [ "$(field make_latest)" = false ] || echo "$tag" > "$g/latest"
   git -C "$ORIGIN" rev-parse -q --verify "refs/tags/$tag" >/dev/null || git -C "$ORIGIN" tag "$tag" "$(field target_commitish)"
@@ -74,6 +76,13 @@ case "$method $path" in
 esac
 S
 chmod +x "$t/bin/gh"
+# GitHub's rule for the token of a workflow, from its description of "Create a release" and "Update a release": the commit
+# may not add or change a workflow file, compared with the default branch.
+cat > "$t/bin/may-release" <<'S'
+#!/usr/bin/env bash
+git -C "$ORIGIN" diff --quiet --diff-filter=AM main "$1" -- .github/workflows || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
+S
+chmod +x "$t/bin/may-release"
 
 on_gh() { mkdir -p "$GH_STATE/$1/files"; echo "$2" > "$GH_STATE/$1/tag"; echo "$3" > "$GH_STATE/$1/draft"; echo "${4:-false}" > "$GH_STATE/$1/trial"; }   # NUMBER TAG DRAFT [TRIAL]
 fresh() {   # a repository on GitHub with 0.1.0 released, and a clone of it, which is the current folder
@@ -137,7 +146,7 @@ git reset -q --hard origin/main~1; refuses "Pull first" packaging/release.sh pat
 is VERSION "$(cat VERSION)" 0.1.0
 
 # The workflow publishes from main and trial only, and only that job can write.
-yml="$src/.github/workflows/package.yml"
+yml="$src/.github/workflows/next.yml"
 is "jobs limited to these" "$(grep -cF "    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trial') &&" "$yml")" 1; is "jobs that can write" "$(grep -c ': write' "$yml")" 1
 # It waits for every other job.
 is "jobs before release" "$(sed -n 's/^    needs: \[\(.*\)\]$/\1/p' "$yml" | tr -d ' ' | tr , '\n' | sort)" \
@@ -197,6 +206,23 @@ on_trial main; note "a fix"; packaging/release.sh patch >/dev/null 2>&1; is "mai
 build; works "v0.1.1 is published" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.1
 on_trial trial; build; works "v0.1.1 is still the latest" packaging/publish.sh dist; is latest "$(cat "$GH_STATE/latest")" v0.1.1
 on_trial main; GITHUB_REF_NAME=redesign refuses "Only main and trial" packaging/publish.sh dist
+
+# GitHub refuses a trial whose workflow files are not those of main. That is said before the tests, not after them.
+workflow() { mkdir -p .github/workflows; echo "$2" > ".github/workflows/$1.yml"; git add .github; git commit -qm "workflow $1: $2"; }
+fresh; git checkout -q -b trial; git push -q origin trial; on_trial trial; workflow next "tests of 0.3"; note "a trial"; before="$(git rev-parse HEAD)"
+refuses "GitHub publishes a trial only if its workflow files are those of main" packaging/release.sh minor
+is "commit after that" "$(git rev-parse HEAD) $(cat VERSION) $(on_github trial)" "$before 0.1.0 $(git rev-parse v0.1.0^{commit})"
+sed -i 's/^## Unreleased$/&\n\n## 0.2.0 - 2030-01-01/' CHANGELOG.md; echo 0.2.0 > VERSION; git commit -qam "by hand"; git push -q origin trial; build
+refuses "only if its workflow files are those of main" packaging/publish.sh --check
+refuses "only if its workflow files are those of main" packaging/publish.sh dist; nothing_published v0.2.0
+is "drafts" "$(ls "$GH_STATE" | grep -c '^[0-9]')" 1; git reset -q --hard "$before"; git push -q -f origin trial
+on_trial main; workflow next "tests of 0.3"; git push -q origin main; on_trial trial
+works "Trial version v0.2.0" packaging/release.sh minor; is "new with the same files" "$(new)" new=true; build
+# As in CI: a clone with only this commit. And main changes while the tests run.
+git clone -q --depth 1 -b trial "file://$ORIGIN" "$t/ci"; cp -r dist "$t/ci/"; git -C "$t/work" checkout -q main; workflow next "changed"; git push -q origin main
+cd "$t/ci"; refuses "only if its workflow files are those of main" packaging/publish.sh dist; nothing_published v0.2.0
+cd "$t/work"; git revert --no-edit HEAD >/dev/null; git push -q origin main; cd "$t/ci"; works "It is a trial version" packaging/publish.sh dist
+cd "$t/work"; rm -rf "$t/ci"; on_trial main
 
 # The first trial, with its real numbers: the branch is from before 0.2.5 and 0.2.6 came out on main.
 fresh; echo 0.2.4 > VERSION; sed -i 's/^## 0.1.0 /## 0.2.4 /' CHANGELOG.md; git commit -qam "0.2.4"; git push -q origin main; on_gh 2 v0.2.4 false; git checkout -q -b trial; note "all new"; git push -q origin trial; git checkout -q main
