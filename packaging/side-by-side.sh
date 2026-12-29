@@ -215,7 +215,7 @@ side() {
   check "really" diff "$t/rules-new" <(rules)
   sudo iptables -D DOCKER-USER -j HM-FORWARD
   refuses "hm setup --check sees a missing rule" "nothing leads to the chain HM-FORWARD.*may reach each other.*run: hm setup" hm setup --check
-  check "hm setup puts it back" bash -c "hm setup --yes | grep 'hm is ready'"
+  check "hm setup puts it back" bash -c "hm setup --yes 2>&1 | tee /dev/stderr | grep 'hm is ready'"
   check "all of them are as before" diff "$t/rules-new" <(rules)
   same "that restarts nothing either" "$n" systemctl show hm-docker -p MainPID
 

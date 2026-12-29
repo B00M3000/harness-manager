@@ -28,7 +28,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Its containers, volumes, networks and settings file, the machine's Docker process, and all firewall rules that are not
   `hm`'s were the same after every step
 - A failed `hm setup` left nothing behind
-- With `hm`'s firewall rules removed, new projects reached each other. `hm setup --check` said so, the next project that started warned,
+- With `hm`'s firewall rules removed, on a machine that forwards packets by default, new projects reached each other. `hm setup --check` said so, the next project that started warned,
   and `hm setup` put the rules back while everything went on
 - A service of the machine that listens on every address: without ufw, new projects and the network reached it. With ufw, neither did
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
@@ -85,8 +85,9 @@ all the time, and the firewall had a zone, saved rules and an unsaved rule of th
 - A port that is open to the network answered from outside only after `firewall-cmd --add-port`
 - The SELinux labels of the project folder stayed, and files that were moved into it could be read. In these tests SELinux denied
   nothing to new projects or to `hm-docker`
-- With a direct rule added after `hm setup`, a reload removed `hm`'s rules. Once it was gone, `hm setup` put them back, and changed nothing else
-- An isolated project reached a service of the machine that firewalld hides from the network.
+- With a direct rule added after `hm setup`, a reload removed `hm`'s rules. Once it was gone, `hm setup` put them back, and changed nothing else.
+  In between, the isolated project did not reach the other one, because this machine forwards nothing by default
+- An isolated project reached a service of the machine that firewalld hides from the network
 - `hm setup` refused direct rules, and `dnf` could not put 0.2 back while `hm-docker` was on
 - The sections `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's
 
