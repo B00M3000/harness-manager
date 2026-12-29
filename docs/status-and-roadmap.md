@@ -86,7 +86,7 @@ all the time, and the firewall had a zone, saved rules and an unsaved rule of th
 - The SELinux labels of the project folder stayed, and files that were moved into it could be read. In these tests SELinux denied
   nothing to new projects or to `hm-docker`
 - With a direct rule added after `hm setup`, a reload removed `hm`'s rules. Once it was gone, `hm setup` put them back, and changed nothing else.
-  In between, the isolated project did not reach the other one, because this machine forwards nothing by default
+  In between, the isolated project did not reach the other one
 - An isolated project reached a service of the machine that firewalld hides from the network
 - `hm setup` refused direct rules, and `dnf` could not put 0.2 back while `hm-docker` was on
 - The sections `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's
