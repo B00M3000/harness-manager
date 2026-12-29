@@ -26,7 +26,7 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   work with the `.deb`, but that is not promised.
 - A project can have 16384 processes and threads instead of 2048, so many agents and checks at once no
   longer make programs fail at random. Projects that are running get this with `hm up PROJECT`. If
-  you did not run `hm build` before it, that does not restart them. Only a project that
+  you did not run `hm build` or `hm init` before it, that does not restart them. Only a project that
   was last started by 0.1.0 or 0.2.0 can be restarted by it.
 - `hm` has a license now: [MIT](LICENSE).
 
