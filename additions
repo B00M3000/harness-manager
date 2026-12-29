@@ -1,0 +1,45 @@
+# What hm brings into a running project that an older hm made, without a restart. See docs/design.md.
+# One line for each thing, with a word in front for what belongs together. If a check of that word fails,
+# everything with that word is taken out again. "bring" reads this list, in this order: a program comes after what it needs.
+#
+#   WORD title TEXT               what the user reads if it does not work in a project
+#   WORD file MODE SOURCE TARGET  a file of hm. A new one also needs a line in packaging/build-deb.sh
+#   WORD link TO TARGET           a symbolic link
+#   WORD skill NAME               skills/NAME, where Claude Code and Qwen Code look. "harness" does Antigravity
+#   WORD line TEXT                a line in the .bashrc, which reads a file: ". FILE"
+#   WORD check COMMAND            runs as the user of the project, without network. It has to end with 0
+#
+# The other kinds are for one thing only: acp-claude, git-tool, git-helper, npm-acpx.
+# The process limit is not here: raise_process_limit in hm looks after it.
+# What the image gets is in the Dockerfile. smoke-test.sh checks that both are the same.
+
+models title new models for Qwen Code
+models file 755 qwen-models /opt/hm/libexec/qwen-models
+models check QWEN_HOME=/nowhere /opt/hm/libexec/qwen-models --now | grep "left alone"
+
+git title Git logins made with gh, gt or fj
+git file 755 git-login /opt/hm/libexec/git-login
+git git-tool gh
+git git-tool gt
+git git-tool fj
+git git-helper /opt/hm/libexec/git-login
+git check printf "protocol=https\nhost=hm.invalid\n\n" | /opt/hm/libexec/git-login get
+git check gh --version
+
+tools title the program that starts the tools
+tools acp-claude /opt/hm/libexec/claude-of-acp
+tools file 755 claude-worker /opt/hm/libexec/claude-worker
+tools file 755 harness /opt/hm/bin/harness
+tools link bin/harness /opt/hm/launch
+tools check d=~/.accounts/claude/default; [ -e $d ] || trap "rmdir $d" EXIT; harness claude --version
+tools check /opt/hm/libexec/claude-worker --version
+
+acpx title acpx, for agents that work together
+acpx npm-acpx acpx-packages
+acpx file 755 acpx /opt/hm/bin/acpx
+acpx file 644 acpx-completion.bash /opt/hm/acpx-completion.bash
+acpx line . /opt/hm/acpx-completion.bash
+acpx skill hm-agents
+acpx check test -x /opt/hm/launch && acpx config show | grep claude
+acpx check . /opt/hm/acpx-completion.bash && complete -p acpx
+acpx check grep "^name: hm-agents" ~/.agents/skills/hm-agents/SKILL.md /etc/claude-code/.claude/skills/hm-agents/SKILL.md

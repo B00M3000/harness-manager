@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Runs inside the container. Puts what is in the list "additions" into a running project, or takes it out again.
+# hm (additions.sh) sends this script along and calls its steps one after the other. "root" there has no
+# capabilities, so it cannot write files of the user dev, and the steps for the home folder run as dev.
+#   root: unpack    the files come as a tar on stdin. Prints the folder it made for them
+#         put       makes every file ready first, then puts them in place, each with a rename
+#         keep      they work: writes the record
+#         back      they do not, or something was cut off: the old state again
+#   dev:  home, home-back, check
+# Everything is in /opt/hm/additions, where agents cannot write: "record" (which version brought what), "before" (what
+# was replaced), and only during the change "busy" (what was done so far).
+set -euo pipefail
+d=/opt/hm/additions
+without=" ${WITHOUT:-} "   # words of the list that are left out
+rows() { sed -n '/^[a-z]/p' "$1"; }
+
+unpack() {
+  mkdir -p "$d"; rm -rf "$d"/new.*
+  local new; new="$(mktemp -d "$d/new.XXXXXX")"; mkdir "$new/from"
+  tar -x --no-same-owner -C "$new/from"
+  echo "$new"
+}
+
+# --- what is wanted, ready under $new/root with the path that it will have
+place() { mkdir -p "$new/root$(dirname "$1")"; echo "$1" >> "$new/targets"; }
+link() { place "$2"; ln -s "$1" "$new/root$2"; }   # TO TARGET
+want() {   # KIND ARGUMENTS
+  local f to
+  case "$1" in
+    file) place "$4"; install -m "$2" "$new/from/$3" "$new/root$4" ;;
+    link) link "$2" "$3" ;;
+    skill)
+      while IFS= read -r f; do place "/opt/hm/$f"; install -m 644 "$new/from/$f" "$new/root/opt/hm/$f"
+      done < <(cd "$new/from" && find "skills/$2" -type f)
+      link "/opt/hm/skills/$2" "/etc/claude-code/.claude/skills/$2" ;;
+    acp-claude)   # the Claude Code that came with the ACP adapter
+      f="$(find /opt/hm/node/lib/node_modules -path '*/claude-agent-sdk-linux-*/claude' -type f | grep -v musl | sed -n 1p)"
+      [ -z "$f" ] || link "$f" "$2" ;;
+    git-tool)
+      [ -x "/opt/hm/libexec/$2" ] || return 0   # an image can be without fj
+      place "/opt/hm/bin/$2"
+      printf '#!/bin/sh\nexec /opt/hm/libexec/git-login run %s "$@"\n' "$2" > "$new/root/opt/hm/bin/$2"
+      chmod 755 "$new/root/opt/hm/bin/$2" ;;
+    git-helper)
+      ! git config --system --get-all credential.helper | grep -qxF "$2" || return 0
+      place /etc/gitconfig; f="$new/root/etc/gitconfig"
+      if [ -e /etc/gitconfig ]; then cp -L --preserve=mode /etc/gitconfig "$f"; else install -m 644 /dev/null "$f"; fi
+      git config --file "$f" --add credential.helper "$2" ;;
+    npm-acpx)   # not sent if the project has this version. In a folder of its own, so workers that run keep theirs
+      [ -d "$new/from/npm" ] || return 0
+      local path name version cpu sum
+      to="/opt/hm/node/lib/acpx/$(sed -n '1s/^# acpx \([^ ]*\) .*/\1/p' "$new/from/$2")"; place "$to"
+      while read -r path name version cpu sum; do
+        f="$new/from/npm/${name//\//_}-$version.tgz"; [ -e "$f" ] || continue   # for another processor
+        mkdir -p "$new/root$to/$path"; tar -xz --no-same-owner --strip-components=1 -C "$new/root$to/$path" -f "$f"
+      done < <(rows "$new/from/$2")
+      chmod -R a+rX "$new/root$to"; chmod a+x "$new/root$to/node_modules/acpx/dist/cli.js"
+      link "../lib/acpx/${to##*/}/node_modules/acpx/dist/cli.js" /opt/hm/node/bin/acpx ;;
+    title|check|line) ;;
+    *) echo "unknown kind $1" >&2; return 1 ;;
+  esac
+}
+same() {   # TARGET: it is there already
+  local a="$new/root$1" b="$1"
+  if [ -L "$a" ] || [ -L "$b" ]; then [ -L "$a" ] && [ -L "$b" ] && [ "$(readlink "$a")" = "$(readlink "$b")" ]
+  elif [ -d "$a" ]; then [ -d "$b" ]   # only acpx's, which has its version in the name and comes complete or not at all
+  else [ -f "$b" ] && cmp -s "$a" "$b" && [ "$(stat -c %a "$a")" = "$(stat -c %a "$b")" ]; fi
+}
+put() {   # NEW
+  new="$1"; local word kind a b c t todo=()
+  [ ! -e "$d/busy" ] || back
+  rm -rf "$new/root" "$new/targets"; mkdir "$new/root"; : > "$new/targets"
+  while read -r word kind a b c; do
+    case "$without" in *" $word "*) continue ;; esac
+    want "$kind" "$a" "$b" "$c"
+  done < <(rows "$new/from/additions")
+  while IFS= read -r t; do same "$t" || todo+=("$t"); done < "$new/targets"
+  [ ${#todo[@]} -gt 0 ] || return 0
+  # After a power cut, a file must not be there with its name but without its content.
+  timeout 60 sync -f "$new" || true
+  rm -rf "$d/before"; mkdir "$d/before"; : > "$d/busy"
+  for t in "${todo[@]}"; do
+    if [ -e "$t" ] || [ -L "$t" ]; then
+      mkdir -p "$d/before$(dirname "$t")"; cp -a "$t" "$d/before$t"; echo "had $t" >> "$d/busy"
+    else echo "new $t" >> "$d/busy"; fi
+    mkdir -p "$(dirname "$t")"; mv -T "$new/root$t" "$t"
+  done
+}
+back() {   # can be cut off and started again
+  local how t
+  [ -e "$d/busy" ] || return 0
+  while read -r how t; do
+    if [ "$how" = had ]; then
+      mkdir -p "$d/new.back"; rm -rf "$d/new.back/x"; cp -a "$d/before$t" "$d/new.back/x"; mv -T "$d/new.back/x" "$t"
+    else rm -rf "$t"; rmdir -p --ignore-fail-on-non-empty "$(dirname "$t")" 2>/dev/null || true; fi
+  done < <(tac "$d/busy")
+  rm -rf "$d/busy" "$d/before" "$d/new.back"
+}
+record() {   # VERSION STATE: complete, offline (without acpx, try again) or failed (something was taken out)
+  { echo "$1 $2 $(date +%s)"; echo "Brought by hm $1 on $(date +%F). Left out:${WITHOUT:- nothing}"; } > "$d/record.new"
+  mv "$d/record.new" "$d/record"
+}
+keep() { [ ! -e "$d/busy" ] || mv "$d/busy" "$d/before/list"; record "$1" "$2"; rm -rf "$d"/new.*; }
+
+# --- the home folder, as dev
+home() {   # LIST, on stdin
+  local word kind rest file
+  while read -r word kind rest; do
+    case "$without" in *" $word "*) continue ;; esac
+    case "$kind" in
+      skill)
+        mkdir -p ~/.agents/skills
+        [ -e ~/.agents/skills/"$rest" ] || [ -L ~/.agents/skills/"$rest" ] || ln -s "/opt/hm/skills/$rest" ~/.agents/skills/"$rest" ;;
+      line)
+        touch ~/.bashrc
+        grep -qxF -- "$rest" ~/.bashrc || {
+          [ -z "$(tail -c 1 ~/.bashrc)" ] || echo >> ~/.bashrc
+          printf '%s\n' "$rest" >> ~/.bashrc; } ;;
+    esac
+  done < <(sed -n '/^[a-z]/p')
+}
+home_back() {   # LIST, on stdin, after "back": what is of no use now
+  local word kind rest at
+  while read -r word kind rest; do
+    case "$kind" in
+      skill)
+        at=~/.agents/skills/"$rest"
+        [ "$(readlink "$at")" != "/opt/hm/skills/$rest" ] || [ -e "$at" ] || rm "$at" ;;
+      line)
+        [ -e "${rest#. }" ] || ! grep -qxF -- "$rest" ~/.bashrc || {
+          grep -vxF -- "$rest" ~/.bashrc > ~/.bashrc.hm-new || true
+          cat ~/.bashrc.hm-new > ~/.bashrc; rm ~/.bashrc.hm-new; } ;;   # it can be a link
+    esac
+  done < <(sed -n '/^[a-z]/p')
+}
+check() {   # LIST, on stdin. Prints the words that do not work
+  local t word kind rest n=0; t="$(mktemp -d)"
+  while read -r word kind rest; do
+    [ "$kind" = check ] || continue
+    case "$without" in *" $word "*) continue ;; esac
+    n=$((n + 1))
+    { timeout -k 5 90 bash -c "set -o pipefail; $rest" </dev/null >"$t/said$n" 2>&1 \
+        || { echo "$word" >> "$t/bad"; { echo "$word: $rest"; tail -n 5 "$t/said$n"; } >&2; }; } &
+  done < <(sed -n '/^[a-z]/p')
+  wait
+  [ ! -e "$t/bad" ] || sort -u "$t/bad" | tr '\n' ' '
+  rm -rf "$t"
+}
+
+case "${1:-}" in
+  unpack|put|keep|back|home|check) "$@" ;;
+  home-back) home_back ;;
+  *) exit 2 ;;
+esac

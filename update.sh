@@ -28,11 +28,24 @@ install_package() {   # FILE
   sudo apt-get update -qq || true
   sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$1"
 }
-finish_update() {
+finish_update() {   # OLD, or nothing if hm was the newest already. Never fails because of a project
+  local reached=1; docker info >/dev/null 2>&1 || reached=''
+  # A terminal from before "hm setup" has no docker group yet. Then hm starts itself once more with it.
+  if [ -z "$reached" ] && (join_docker_group update --finish "${1:-$version}"; exit 9) </dev/null; then return; fi
   echo "Your projects, code and logins need no changes for hm $version."
-  echo "For each running project, first run: hm up PROJECT. That gives it the higher process limit, without a restart,"
-  echo "unless 0.1.0 or 0.2.0 started it. Do this before hm build and hm init, which can change the image of every project."
-  echo "To use what else is new inside them, run hm build once, then hm up PROJECT for each project."
+  if [ -z "$reached" ]; then
+    echo "Docker cannot be reached now, so your projects get what is new with their next hm up or hm enter."
+  else
+    echo "What is new in hm goes into your running projects now. Nothing is restarted: agents that are running keep what they"
+    echo "started with, and new ones get it. A stopped project gets it when you start it."
+    local name project
+    while IFS='|' read -r name project; do
+      [ "$name" = "$project" ] && [[ "$name" = hm-* ]] || continue
+      raise_process_limit "${name#hm-}" ''
+      bring "${name#hm-}"
+    done < <(docker ps --filter label=com.docker.compose.service=agent --format '{{.Names}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null)
+  fi
+  echo "Newer coding tools, or a newer base image, come with hm build, once, and then hm up PROJECT for each project."
   echo "That restarts the project and ends agents running in it. Code and logins stay."
 }
 hm_update() {
@@ -41,8 +54,8 @@ hm_update() {
     case "$a" in
       --yes) yes=1 ;;
       --check) check=1 ;;
-      --plan) echo "Your projects, code and logins need no changes for hm $version."; return ;;   # then the version you have
-      --finish) finish_update; return ;;
+      --plan) echo "Your projects, code and logins need no changes for hm $version. Running projects get what is new without a restart."; return ;;   # then the version you have
+      --finish) finish_update "${2:-}"; return ;;
       -h|--help) update_help; return ;;
       *) update_help >&2; exit 1 ;;
     esac

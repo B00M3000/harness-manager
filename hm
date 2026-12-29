@@ -126,7 +126,7 @@ enter_project() {   # [PROJECT] [--] [CMD...]
     if [ -f "$conf_dir/$name.env" ] || [ -z "$dir" ]; then load_project "$name"; else load_project "$dir"; fi
     name="$PROJECT_NAME" dir="$PROJECT_DIR"
     start_project "$name" >&2
-  fi
+  else bring "$name" quick; fi
   # Same folder as outside, when that is inside the project.
   at="$(pwd -P)"; case "$at/" in "$dir"/*) ;; *) at="$dir" ;; esac
   if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
@@ -151,6 +151,7 @@ keep_container() {   # NAME: true if it runs and stays as it is. Without a termi
   if [ -t 0 ]; then read -rp "Restart $1 now? [y/N]: " reply || reply=n; fi
   [[ "$reply" != [Yy]* ]]
 }
+. "$here/additions.sh"
 raise_process_limit() {   # NAME BEFORE: what container_now said before the start
   # Not in compose.yaml: with another value there, Compose would replace running containers,
   # and that ends the agents in them. A higher limit or none (0, -1, no number) is yours and stays.
@@ -192,7 +193,7 @@ start_project() {
   [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "There already is a project called $PROJECT_NAME, in $old"
   built="$(image_version)" || die "No image yet. Run: hm build${1:+ $1}"
   [ "$built" = "$version" ] \
-    || echo "Note: the image is from version ${built:-unknown}, hm is $version. For what is new inside it, run hm build, then hm up again. That restarts the project and ends agents running in it." >&2
+    || echo "Note: the image is from hm ${built:-unknown}. What is new in hm $version comes without a restart. For newer coding tools, run hm build, then hm up again. That restarts the project and ends agents running in it." >&2
   files=(-f "$here/compose.yaml")
   if [ "$HM_DOCKER" = 1 ]; then
     files+=(-f "$here/compose.docker.yaml")
@@ -216,8 +217,13 @@ start_project() {
     docker compose --progress quiet "${files[@]}" up -d --no-build --remove-orphans
   fi
   raise_process_limit "$PROJECT_NAME" "$before"
-  # For logins made before the image had this. Older images do not have it at all.
-  timeout 30 docker exec "hm-$PROJECT_NAME" /opt/hm/libexec/git-login sync </dev/null >/dev/null 2>&1 || true
+  bring "$PROJECT_NAME"
+  sync_logins "hm-$PROJECT_NAME"
+}
+sync_logins() {   # CONTAINER [-d]: SSH addresses over HTTPS, for logins made before the project had git-login
+  # A project with an SSH key of its own may use that for these addresses, so it stays as it is.
+  timeout 30 docker exec ${2:-} "$1" bash -c 'grep -qs "PRIVATE KEY-----" ~/.ssh/* || exec /opt/hm/libexec/git-login sync' \
+    </dev/null >/dev/null 2>&1 || true
 }
 need_running() {   # NAME: says what to do, where Docker would only name a container
   local running; running="$(docker inspect -f '{{.State.Running}}' "hm-$1" 2>/dev/null || true)"
@@ -341,10 +347,10 @@ case "${1:-}" in
     echo "Ready: hm run $PROJECT_NAME claude" ;;
   run)
     [ $# -ge 3 ] || usage
-    name="$2"; shift 2; need_running "$name"
+    name="$2"; shift 2; need_running "$name"; bring "$name" quick
     exec docker exec -it "hm-$name" harness "$@" ;;
   acp)
-    [ $# -eq 3 ] || usage; need_running "$2"
+    [ $# -eq 3 ] || usage; need_running "$2"; bring "$2" quick
     exec docker exec -i "hm-$2" harness --acp "$3" ;;   # no -t: a TTY corrupts the JSON
   auth)
     [ $# -ge 3 ] || usage
