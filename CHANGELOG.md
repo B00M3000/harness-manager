@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.8 - 2026-12-29
+
 - **New things reach running projects without a restart**, also those that 0.2.2 made. At its end, `hm update` puts
   `acpx`, `hm-msg` (below), the model refresh for Qwen Code, Git logins made with `gh`, `gt` or `fj`, the agents' instructions and the
   higher process limit into each running project. It is still the same container, and agents that are running go on.
