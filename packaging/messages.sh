@@ -69,6 +69,11 @@ messages() {   # [isolated]
   refuses "a worker of acpx gets no list" "not available to you" bash -c "docker exec -u dev -w '${folders%%:*}' hm-msg-one acpx --approve-all --format quiet claude-msg-b -s w 'SHELL hm-msg ls' 2>&1; exit 1"
   check "it has an inbox" test "$(inboxes)" -gt "$before"
   check "but is not listed" lists msg-one 3
+  said="$(in_msg msg-one acpx --approve-reads --format quiet claude-msg-b -s w "TELL $(inbox alice) please SHELL touch ${folders%%:*}/for-a-worker" 2>&1)"; echo "$said"
+  session msg-one say alice 'SHELL echo after the worker'
+  check "the session goes on" session msg-one saw msg-a '^after the worker'
+  check "a worker that may only read cannot message it" session msg-one never '<cross-session-message [^>]*>\nplease'
+  check "or have it make a file" in_msg msg-one test ! -e for-a-worker
   check "nothing reached the other project" session msg-two never 'while idle|while busy|may I|to the editor'
   same "Tab knows hm-msg" "complete -W 'ls' hm-msg" bash -c "hm run msg-one -- bash -ic 'complete -p hm-msg' 2>/dev/null"
 }

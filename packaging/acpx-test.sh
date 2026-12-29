@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$PWD" t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 if [ -z "${ACPX:-}" ]; then
-  npm install --silent --prefix "$t/npm" --ignore-scripts "acpx@$(sed -n 's/^ACPX_VERSION=\([^ ]*\).*/\1/p' guest/update-tools.sh)"
+  npm install --silent --prefix "$t/npm" --ignore-scripts "acpx@$(sed -n 's/^  "version": "\(.*\)",$/\1/p' guest/tools/acpx.json)"
   ACPX="$t/npm/node_modules/acpx/dist/cli.js"
 fi
 # What the calling agent or user has set must not decide the result.
@@ -108,11 +108,11 @@ case_callers_keys() {   # a worker gets the container's variables, and nothing o
     q qwen-work exec 'env CLAUDECODE ANTHROPIC_API_KEY OPENAI_BASE_URL OWN_KEY CONTAINER TERM HM_PROJECT HOME'
   rm "$H/environ"; try 2 "cannot read the container's variables" acpx qwen-work exec hi
 }
-case_claude_worker() {   # whatever mode its account is set to, it asks
+case_claude_worker() {   # whatever mode its account is set to, it asks, and it cannot message other sessions
   setup; printf '#!/bin/sh\necho "$@"\n' > "$H/bin/claude-of-acp"; chmod +x "$H/bin/claude-of-acp"
   export HM_CLAUDE_OF_ACP="$H/bin/claude-of-acp"
   local mode; for mode in auto acceptEdits bypassPermissions default; do
-    try 0 '-p --permission-mode=default auto' "$repo/guest/claude-worker" -p "--permission-mode=$mode" auto
+    try 0 '-p --permission-mode=default auto --disallowedTools SendMessage,ListAgents' "$repo/guest/claude-worker" -p "--permission-mode=$mode" auto
   done
   try 0 '--permission-mode=plan' "$repo/guest/claude-worker" --permission-mode=plan
 }
