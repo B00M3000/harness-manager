@@ -164,7 +164,7 @@ move() {
   hm run try -- sh -c 'mkdir -p ~/.accounts/claude/default; echo new > ~/.accounts/claude/default/history.jsonl'
 
   if older "$old_tag" 0.2.5; then
-    refuses "without a command, the project still has no acpx" "." in_app which acpx
+    refuses "without a command, the project still has no acpx" "not found" in_app acpx --version
     check "hm up app brings it" hm up app
     workers brought; its_accounts   # the workers wrote settings of their own
   fi
