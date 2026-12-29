@@ -5,7 +5,7 @@ name: package
 # commit that still has them there starts the old release job.
 on:
   push:
-    branches: [main]
+    branches: [main, release-026]
   pull_request:
     branches: [main]   # hm 0.3 has next.yml until it is on main
 
