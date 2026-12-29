@@ -12,7 +12,7 @@ root="$tmp/root"; share="$root/usr/share/harness-manager"
 # has a newer one than this cannot install the package. After a release of 0.2 this line is the ONLY one to change:
 # the package, its checks and all tests read it from here. "it.sh side" and "it.sh move" have to pass then.
 # v02=vNUMBER=COMMIT tests with a 0.2 before its release. Nothing with that in it can be released (publish.sh).
-v02=v0.2.6=5552c49f61204c35ceae85c1df93215dc6194953
+v02=v0.2.6
 from="refs/tags/$v02"; case "$v02" in *=*) from="${v02#*=}" v02="${v02%%=*}" ;; esac
 git rev-parse -q --verify "$from^{commit}" >/dev/null \
   || { echo "$from is missing, and the package contains the scripts of $v02. Get it with: git fetch --tags origin" >&2; exit 1; }
@@ -38,6 +38,7 @@ install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migra
 install -D -m 644 completion/hm.bash "$root/usr/share/bash-completion/completions/hm"
 install -D -m 644 completion/hm.fish "$root/usr/share/fish/vendor_completions.d/hm.fish"
 install -D -m 644 README.md "$root/usr/share/doc/harness-manager/README.md"
+install -m 644 LICENSE "$root/usr/share/doc/harness-manager/"
 install -m 644 zed-settings.json "$root/usr/share/doc/harness-manager/"
 ln -s ../share/harness-manager/hm "$root/usr/bin/hm"
 # A low number, so a file from you or another package wins over it.
@@ -104,7 +105,7 @@ Name: harness-manager
 Version: $version
 Release: 1
 Summary: $summary
-License: LicenseRef-Not-Specified
+License: MIT
 URL: $url
 BuildArch: noarch
 AutoReqProv: no
@@ -153,6 +154,7 @@ Depends: bash, python3 (>= 3.12), curl, ca-certificates, gpg, iproute2, iptables
 Recommends: bash-completion
 Suggests: docker-ce, docker-compose-plugin
 Homepage: $url
+License: MIT
 Description: $summary
 $(sed 's/^/ /' <<<"$about")
 EOT

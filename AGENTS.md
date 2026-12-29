@@ -47,6 +47,7 @@ changing how containers, logins or Docker work.
 | `guest/update-tools.sh` | Fills the tools volume, in a short-lived container |
 | `tests/` | Unit tests with a fake Docker (`tests/fake.py`) |
 | `install.sh` | One-line installer; downloads the latest release's `.deb` or `.rpm` |
+| `LICENSE` | MIT, for `hm` itself; `build-deb.sh` names it in both packages |
 | `packaging/build-deb.sh` | Builds the `.deb` and the `.rpm` into `dist/` (ignored by git). Names the 0.2 whose scripts are in them |
 | `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
 | `packaging/hm-docker-fedora.conf` | An addition to that service, in the `.rpm` only: hides firewalld from it |

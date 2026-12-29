@@ -325,3 +325,5 @@ If something does not work, start with `hm setup --check`. What has been tested,
 is in [docs/status-and-roadmap.md](docs/status-and-roadmap.md).
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md).
+
+`hm` is free software under the [MIT license](LICENSE). The tools it installs have their own.

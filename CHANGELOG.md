@@ -19,7 +19,8 @@ containers, databases and logins. 0.3 runs next to them, in a Docker service of 
   databases or sign-ins. Export databases first, and sign in once more. Going back
   with a project: `hm update --undo PROJECT`.
 - Going back altogether: `hm setup --undo`, then install 0.2 again. That is refused while the new setup is on.
-- Your old projects get the commands of the newest 0.2, also if you come from an older one.
+- Your old projects get the commands of the newest 0.2, also if you come from an older one. One that runs gets the higher
+  process limit of 0.2.6 with `hm up PROJECT`, without a restart if you did not run `hm build` before it. New projects have that limit from the start.
 - Needs Ubuntu 24.04 or 26.04, or Fedora 44 or 45. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
 - On Fedora, SELinux and firewalld stay on. `hm setup` adds the zone `hm-projects` to firewalld and does not reload it. A port
   of a new project that is open to your network now also needs `firewall-cmd --add-port`, as it needs `ufw allow` on Ubuntu.
@@ -86,15 +87,23 @@ What works differently in new projects:
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
 
-## 0.2.6 - not released yet
+## 0.2.6 - 2026-12-29
 
 - Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and
   `hm update` pick the right one. `hm` is tested on Fedora 44 and 45 with SELinux on. If you ran
   it from a clone, run the install command, then remove your link as it says.
+- `hm up` refuses your home folder and `/` as a project, like `hm init`: agents can edit everything in
+  a project. A project that already runs there goes on until you stop it. `hm up` then says how to
+  move it to another folder with its logins.
 - The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
   work with the `.deb`, but that is not promised.
+- A project can have 16384 processes and threads instead of 2048, so many agents and checks at once no
+  longer make programs fail at random. Projects that are running get this with `hm up PROJECT`. If
+  you did not run `hm build` before it, that does not restart them. Only a project that
+  was last started by 0.1.0 or 0.2.0 can be restarted by it.
+- `hm` has a license now: [MIT](LICENSE).
 
-## 0.2.5 - not released yet
+## 0.2.5 - 2026-12-29
 
 - **Agents work together.** Claude Code, Qwen Code and Antigravity can each give work to any of
   the three, under any account. Say "ask qwen to review this". They use the new `acpx` command
