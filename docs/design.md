@@ -183,7 +183,7 @@ the part on the host, and `bring` runs inside.
 - **acpx** is 42 packages. `acpx-packages` has their versions and the SHA-512 that npm has for them. The machine
   downloads them from npm's registry once, checks them, and keeps them in `~/.cache/harness-manager`. The container needs no npm.
   In a project, acpx's folder has its version in the name, so a worker that is running is not disturbed by a later one.
-  A project that has this version already downloads nothing. **Rejected:** putting it in the `.deb`, which would grow from 0.1 to
+  A project that has this version already downloads nothing. **Rejected:** putting it in the `.deb`, which would grow from 0.05 to
   13 MB for each processor; and running npm in the container, which not every base image has.
 - **Checks:** each word in the list has commands that must work as `dev` in the project. If one fails, the old files come back from
   `/opt/hm/additions/before`, and all is done once more without that word.

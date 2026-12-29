@@ -91,6 +91,7 @@ make many; was="$(state many)"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
 (echo "$init"; sleep 25) | timeout 60 hm acp many claude > /tmp/acp 2>/tmp/acp.err & jobs=($!)
 for _ in 1 2 3; do hm enter many -- true </dev/null & jobs+=($!); hm up "$HOME/ws/many" & jobs+=($!); done >/dev/null 2>&1
+script -qec "hm run many claude --version" /dev/null </dev/null | grep 'Claude Code' >/dev/null & jobs+=($!)
 for j in "${jobs[@]:1}"; do wait "$j" || fail "one of several hm commands failed"; done; wait "${jobs[0]}" || true
 complete many "after several at once"; same many "$was" "by several at once"
 [ "$(sed -n 1p /tmp/acp | jq -r .result.protocolVersion)" = 1 ] && [ "$(jq -c . < /tmp/acp | wc -l)" = "$(wc -l < /tmp/acp)" ] || fail "hm acp printed something else: $(head -c 600 /tmp/acp /tmp/acp.err)"
