@@ -48,8 +48,8 @@ still_runs() { [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" =
 
 # Files of acpx that are not in $packages/npm, or are damaged there, come from npm's registry. This needs no npm.
 fetch_acpx() {   # [quick]
-  local path name v cpu sum mine file sums='' urls='' patience=(--connect-timeout 10 --max-time 180 --retry 2)
-  [ -z "$1" ] || patience=(--connect-timeout 3 --max-time 20)
+  local path name v cpu sum mine file sums='' urls='' tries='1 2 3' patience=(timeout 200 curl --connect-timeout 10)
+  [ -z "$1" ] || tries=1 patience=(timeout 20 curl --connect-timeout 3)
   case "$(uname -m)" in x86_64) mine=x64 ;; aarch64|arm64) mine=arm64 ;; *) return 1 ;; esac
   while read -r path name v cpu sum; do
     case "$cpu" in any|"$mine") ;; *) continue ;; esac
@@ -57,10 +57,15 @@ fetch_acpx() {   # [quick]
     urls+="url=\"https://registry.npmjs.org/$name/-/${name##*/}-$v.tgz\""$'\n'"output=\"$file\""$'\n'
   done < <(grep -v '^#' "$here/acpx-packages")
   mkdir -p "$packages/npm" || return 1
-  ! (cd "$packages/npm" && sha512sum --check --status <<<"${sums%$'\n'}" 2>/dev/null) || return 0
-  ( new="$(mktemp -d "$packages/npm.XXXXXX")" && trap 'rm -rf "$new"' EXIT && cd "$new" \
-    && curl -fsS --parallel "${patience[@]}" -K - <<<"$urls" && sha512sum --check --status <<<"${sums%$'\n'}" \
-    && mv -f ./*.tgz "$packages/npm/" ) >/dev/null 2>&1
+  # Ubuntu 26.04 has another sha512sum, which prints names in spite of --status. And its curl never ends with
+  # --parallel and --retry if there is no network. So hm tries again by itself, and has a time limit around curl.
+  ! (cd "$packages/npm" && sha512sum --check --status <<<"${sums%$'\n'}") >/dev/null 2>&1 || return 0
+  ( new="$(mktemp -d "$packages/npm.XXXXXX")" && trap 'rm -rf "$new"' EXIT && cd "$new" || exit
+    for _ in $tries; do
+      "${patience[@]}" -fsS --parallel -K - <<<"$urls" && sha512sum --check --status <<<"${sums%$'\n'}" \
+        && mv -f ./*.tgz "$packages/npm/" && exit
+    done
+    exit 1 ) >/dev/null 2>&1
 }
 
 inside() { docker exec -w / -e "WITHOUT=$without" "$@" 2>>"$log"; }

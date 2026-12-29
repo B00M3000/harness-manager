@@ -46,6 +46,7 @@ said="$(offline hm up "$HOME/ws/one" 2>&1 | only_hm)" || fail "hm up without net
 if [ -n "$had_acpx" ]; then complete one "without network"
 else
   [[ "$said" = *"one has what is new in hm $version now, without a restart. Only acpx is missing, because it could not be downloaded. To try again: hm up one"* ]] || fail "without network, hm up said: $said"
+  [ "$(grep -c . <<<"$said")" -le 4 ] || fail "without network, hm up says too much: $said"
   [ "$(record one)" = "$version offline" ] || fail "the record says: $(record one)"
   docker exec hm-one sh -c '! ls /opt/hm/bin/acpx /etc/claude-code 2>/dev/null; harness claude --version && test -x /opt/hm/libexec/qwen-models' || fail "the rest is not there"
   said="$(offline hm enter one -- echo in 2>&1 | only_hm)" && [ "$said" = in ] || fail "hm enter tries again at once: $said"
