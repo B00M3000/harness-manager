@@ -174,7 +174,7 @@ that you installed by hand are lost. Code, logins and databases stay.
 | I want to | Command |
 |---|---|
 | Change its settings | Edit `~/.config/harness-manager/app.env`, then `up`, see above. After a change of the image or packages, `build` first |
-| Programs in it fail with "Resource temporarily unavailable" | `up`. It raises the limit of a project from before 0.2.6 to 16384 processes. No restart, if you did not run `build` or change its settings before it |
+| Programs in it fail with "Resource temporarily unavailable" | `up`. It raises the limit of a project from before 0.2.6 to 16384 processes. No restart, unless you ran `build` or changed its settings before it. After `build` it asks first, in a terminal |
 | Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
 | The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
 | Take it back | `hm update --undo app` |

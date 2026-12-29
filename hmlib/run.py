@@ -4,6 +4,7 @@ import os
 import sys
 
 from . import config, docker, plan, project, ui
+from .cli import version
 from .errors import HmError
 
 LAUNCH = "/opt/hm/launch"
@@ -88,7 +89,7 @@ def run(argv):
 
 def acp_parser():
     return ui.Parser(prog="hm acp", usage="hm acp [PROJECT] TOOL[@ACCOUNT]", description="For editors: connects one to a tool in the project, over ACP "
-                     "(Agent Client Protocol) on stdin and stdout.", epilog="How to set up an editor: https://github.com/B00M3000/harness-manager/blob/main/docs/editors.md")
+                     "(Agent Client Protocol) on stdin and stdout.", epilog=f"How to set up an editor: https://github.com/B00M3000/harness-manager/blob/v{version()}/docs/editors.md")
 
 
 def acp(argv):

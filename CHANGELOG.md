@@ -13,14 +13,15 @@ without a restart, agents get `sudo` and Docker inside, and nothing they install
 **Your projects of 0.2 are not touched.** They keep running in the old setup, with the same commands,
 containers, databases and logins. 0.3 runs next to them, in a Docker service of its own.
 
-- To try it: `hm setup`, then a second clone with `hm init`. To move a project later: `hm update PROJECT`. How: https://github.com/B00M3000/harness-manager/blob/main/docs/migrating.md
+- To try it: `hm setup`, then a second clone with `hm init`. To move a project later: `hm update PROJECT`. How: `hm help migrate`, or [the guide](docs/migrating.md)
 - The Docker on this machine does not change or restart. Nothing old is deleted.
 - A move brings settings, API keys, Git logins, and conversations along, also those of `acpx` workers. It does not bring
   databases or sign-ins. Export databases first, and sign in once more. Going back
   with a project: `hm update --undo PROJECT`.
 - Going back altogether: `hm setup --undo`, then install 0.2 again. That is refused while the new setup is on.
 - Your old projects get the commands of the newest 0.2, also if you come from an older one. One that runs gets the higher
-  process limit of 0.2.6 with `hm up PROJECT`, without a restart if you did not run `hm build` before it. New projects have that limit from the start.
+  process limit of 0.2.6 with `hm up PROJECT`, without a restart. If its image was built again since it started, `hm up` asks
+  first, in a terminal: then it restarts the project. New projects have that limit from the start.
 - Needs Ubuntu 24.04 or 26.04, or Fedora 44 or 45. New projects also need Docker 28 or newer, and about 15 GB of free disk space.
 - On Fedora, SELinux and firewalld stay on. `hm setup` adds the zone `hm-projects` to firewalld and does not reload it. A port
   of a new project that is open to your network now also needs `firewall-cmd --add-port`, as it needs `ufw allow` on Ubuntu.
@@ -99,7 +100,7 @@ What works differently in new projects:
   work with the `.deb`, but that is not promised.
 - A project can have 16384 processes and threads instead of 2048, so many agents and checks at once no
   longer make programs fail at random. Projects that are running get this with `hm up PROJECT`. If
-  you did not run `hm build` before it, that does not restart them. Only a project that
+  you did not run `hm build` or `hm init` before it, that does not restart them. Only a project that
   was last started by 0.1.0 or 0.2.0 can be restarted by it.
 - `hm` has a license now: [MIT](LICENSE).
 

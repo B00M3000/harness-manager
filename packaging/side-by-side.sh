@@ -120,7 +120,7 @@ old_works() {   # through the new hm
   check "$1: hm run old" bash -c "script -qec 'hm run old claude --version' /dev/null </dev/null | grep '[0-9]'"   # 0.2 needs a terminal
   check "$1: hm config, hm accounts" bash -c "hm config old | grep PROJECT_DIR && hm accounts old | grep claude"
   check "$1: hm up leaves a running project alone" hm up old
-  check "$1: hm up without a settings file" hm up "$HOME/ws/bare" --no-docker
+  check "$1: hm up without a settings file" hm up bare   # it was made with --no-docker, and hm finds that out
   same "$1: after hm up, 16384 processes in the same container" "16384 16384" bash -c "$(declare -f limit); echo \"\$(limit old) \$(limit bare)\""
   same "$1: a project called tools" up hm run tools -- echo up
   hm ls > "$t/ls" 2>&1; cat "$t/ls"
@@ -325,6 +325,13 @@ side() {
   check "install again" add_package "$t/new/harness-manager.$pkg"
   check "hm setup" hm setup --yes
   same "the new project survived that" keep hm run new -- sh -c 'cat ~/marker'
+  sudo systemctl stop hm-docker; check "with its service stopped, the new project goes on" pgrep -f 'containerd-shim.*-namespace hm'
+  check "remove the package then" remove_package
+  same "that stops the project too" "" bash -c "pgrep -a 'dockerd|containerd-shim|docker-proxy' | grep -E 'hm-docker|namespace hm' || true"
+  untouched "after that removal"
+  check "install again" add_package "$t/new/harness-manager.$pkg"
+  check "hm setup" hm setup --yes
+  same "the new project survived that too" keep hm run new -- sh -c 'cat ~/marker'
   check "hm rm" hm rm new --yes; check "hm rm" hm rm two --yes
   check "hm setup --undo" hm setup --undo --yes
   check "back to $old_tag" env HM_DOWNLOAD_URL="file://$t/old" bash "$repo/install.sh"

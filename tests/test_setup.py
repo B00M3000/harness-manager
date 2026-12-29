@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import subprocess
+from pathlib import Path
 from unittest import mock
 
 from hmlib import config, disk, docker, project, setup
@@ -518,6 +519,47 @@ class Undo(Machine):
         self.setup("--undo", "--yes")
         self.assertIn("goes on until this machine restarts", self.out.getvalue())
         self.assertFalse(self.enabled.is_symlink())
+
+
+class RemovalOfThePackage(HmTest):
+    """before_removal in build-deb.sh, which runs as root when the package is removed, with stand-ins for what it calls."""
+
+    def remove(self, answers):
+        """answers: does hm's Docker answer: at once, after a start of its service, or never"""
+        text = (Path(__file__).resolve().parent.parent / "packaging/build-deb.sh").read_text(encoding="utf-8")
+        script = text.partition("before_removal=\"$(cat <<'EOT'\n")[2].partition("\nEOT\n")[0]
+        there = self.home / "on"
+        there.symlink_to("x")
+        script = script.replace("/etc/systemd/system/multi-user.target.wants/hm-docker.service", str(there)).replace("/usr/share/harness-manager/hm-fw", "hm-fw")
+        (self.home / "bin").mkdir()
+        up = self.home / "up"
+        if answers == "at once":
+            up.touch()
+        for name, does in (("docker", f'[ -e {up} ] || exit 1\ncase "$*" in *" ps -q") echo c1 ;; esac'), ("hm-fw", ""),
+                           ("systemctl", f'case "$1 {answers}" in "start later") touch {up} ;; "start never") exit 1 ;; esac')):
+            (self.home / "bin" / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {self.home}/log\n{does}\n')
+            (self.home / "bin" / name).chmod(0o755)
+        done = subprocess.run(["sh", "-ec", script], env={**os.environ, "PATH": f"{self.home}/bin:{os.environ['PATH']}"}, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout, (self.home / "log").read_text()
+
+    def test_docker_answers(self):
+        said, ran = self.remove("at once")
+        self.assertRegex(ran, "stop -t 30 c1\n(?s:.*)disable --now hm-docker\nhm-fw down\n$")
+        self.assertNotIn("systemctl start", ran)
+        self.assertNotIn("goes on", said)
+
+    def test_its_service_was_stopped(self):
+        """The containers go on without it, and only it can stop them."""
+        said, ran = self.remove("later")
+        self.assertRegex(ran, "systemctl start hm-docker\n(?s:.*)stop -t 30 c1\n(?s:.*)disable --now hm-docker\nhm-fw down\n$")
+        self.assertNotIn("goes on", said)
+
+    def test_docker_does_not_answer(self):
+        said, ran = self.remove("never")
+        self.assertNotIn("stop -t", ran)
+        self.assertRegex(ran, "disable --now hm-docker\nhm-fw down\n$")
+        self.assertIn("What still runs in your new projects goes on until this machine restarts.", said)
 
 
 class Check(Machine):

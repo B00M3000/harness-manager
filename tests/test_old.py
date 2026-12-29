@@ -430,7 +430,7 @@ class TheRealScripts(HmTest):
         self.log = self.home / "log"
         (self.home / "bin").mkdir()
         stand_in = self.home / "bin/docker"
-        stand_in.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$*" in *"harness-manager.version"*) echo {tag[1:]} ;; *State.Running*) echo true ;; esac\n')
+        stand_in.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$*" in *"harness-manager.version"*) echo {tag[1:]} ;; "inspect -f {{{{.Config.WorkingDir}}}}{{{{println}}}}{{{{.Config.Env}}}} hm-bare") printf "%s\\n[A=b]\\n" {self.home}/ws/bare ;; *State.Running*) echo true ;; esac\n')
         stand_in.chmod(0o755)
 
     def test_with_a_new_project_beside_it(self):
@@ -452,3 +452,9 @@ class TheRealScripts(HmTest):
         self.assertEqual((said, ran.splitlines()[-1]), ("", "exec -i hm-app harness --acp claude@work"))
         self.assertIn(f"-f {self.v02}/compose.yaml up -d --no-build --remove-orphans", run(["up", "app"])[1])
         self.assertIn("-p hm-app down", run(["down", "app"])[1])
+        # One without a settings file, made with --no-docker. Without that, hm up would make its container again.
+        self.folder("ws/bare")
+        with mock.patch.object(old, "_look", return_value={"bare": old.Found(f"{self.home}/ws/bare", "running", "1 hour", None)}):
+            ran = run(["up", "bare"])[1]
+        self.assertIn("compose.yaml up -d", ran)
+        self.assertNotIn("compose.docker.yaml", ran)

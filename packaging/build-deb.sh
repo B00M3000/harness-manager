@@ -12,7 +12,7 @@ root="$tmp/root"; share="$root/usr/share/harness-manager"
 # has a newer one than this cannot install the package. After a release of 0.2 this line is the ONLY one to change:
 # the package, its checks and all tests read it from here. "it.sh side" and "it.sh move" have to pass then.
 # v02=vNUMBER=COMMIT tests with a 0.2 before its release. Nothing with that in it can be released (publish.sh).
-v02=v0.2.6
+v02=v0.2.7=b75ddaf4e3b50606d7acf6e7389f23b408b48d52
 from="refs/tags/$v02"; case "$v02" in *=*) from="${v02#*=}" v02="${v02%%=*}" ;; esac
 git rev-parse -q --verify "$from^{commit}" >/dev/null \
   || { echo "$from is missing, and the package contains the scripts of $v02. Get it with: git fetch --tags origin" >&2; exit 1; }
@@ -34,6 +34,7 @@ dpkg-deb -x "$tmp/v02/dist/latest/harness-manager.deb" "$tmp/v02/unpacked"
 mv "$tmp/v02/unpacked/usr/share/harness-manager" "$share/v02"
 install -m 755 packaging/hm-fw "$share/hm-fw"
 install -D -m 644 packaging/hm-docker.service "$root/usr/lib/systemd/system/hm-docker.service"   # hm setup turns it on
+sed -i "s|/blob/main/|/blob/v$version/|" "$root/usr/lib/systemd/system/hm-docker.service"   # a trial is not on main
 install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migrate prints it
 install -D -m 644 completion/hm.bash "$root/usr/share/bash-completion/completions/hm"
 install -D -m 644 completion/hm.fish "$root/usr/share/fish/vendor_completions.d/hm.fish"
@@ -81,7 +82,12 @@ before_removal="$(cat <<'EOT'
 if [ -L /etc/systemd/system/multi-user.target.wants/hm-docker.service ]; then
   echo "harness-manager: stopping the projects in hm's own Docker. Their data stays in /var/lib/hm-docker."
   docker="docker -H unix:///run/hm-docker.sock"
-  names="$($docker ps -q 2>/dev/null)" || names=
+  if ! names="$(timeout 60 $docker ps -q 2>/dev/null)"; then   # projects go on without the service, and only it can stop them
+    systemctl reset-failed hm-docker >/dev/null 2>&1 || true
+    timeout 60 systemctl start hm-docker >/dev/null 2>&1 || true
+    names="$(timeout 60 $docker ps -q 2>/dev/null)" \
+      || { names=; echo "harness-manager: hm's Docker does not answer. What still runs in your new projects goes on until this machine restarts."; }
+  fi
   if [ -n "$names" ]; then $docker stop -t 30 $names >/dev/null || true; fi
   systemctl disable --now hm-docker >/dev/null 2>&1 || true
   /usr/share/harness-manager/hm-fw down || true

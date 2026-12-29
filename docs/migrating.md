@@ -56,7 +56,7 @@ The [releases page](https://github.com/B00M3000/harness-manager/releases) lists 
 
 The package also has the scripts of the newest 0.2, and they do the work for your old projects.
 `/usr/share/harness-manager/v02/hm version` says which one that is. If yours were
-made with an older one, `hm up` may say that the image is older. You can ignore that: `hm build` and `hm up` bring them up to
+made with an older one, `hm up` may say that the image is older. You can ignore that: `hm build` and then `hm up` bring them up to
 date, and that makes their containers again. If you have a newer 0.2 than the package knows, it is not installed.
 
     hm setup
@@ -249,7 +249,9 @@ made again then:** what runs in it ends, and programs that you installed by hand
 `hm down app` ends and removes the same.
 
 A project from before 0.2.6 can have only 2048 processes and threads, and then programs fail with "Resource temporarily unavailable".
-`hm up app` raises that to 16384. It does not restart the project, if you did not run `hm build` or change its settings before it.
+`hm up app` raises that to 16384. It does not restart the project, unless its settings have changed or its image was built again, by
+`hm build` or the `hm init` of 0.2, also for another project. For a new image, `hm up` asks first, in a terminal. If you say no, the project
+goes on and still gets the higher limit.
 
 An old project cannot be your home folder or `/` any more. One that runs there goes on until you stop it, and `hm up` says how
 to move it with its logins. If it then names `hm init`, use the `hm init` of 0.2: `/usr/share/harness-manager/v02/hm init FOLDER --name app`.
