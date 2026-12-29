@@ -60,6 +60,9 @@ With `--approve-reads`, Antigravity may not run any command, not even `git show`
 `hm up` can restart the project and `hm down` removes its containers. Both end agents
 that are running in it.
 
+A project can have 16384 processes and threads. If programs fail with "Resource temporarily
+unavailable" in a project from before 0.2.6, run `hm up app` to raise its limit from 2048.
+
 ## Git logins
 
 | Server | Command |

@@ -79,6 +79,9 @@ Added in 0.2.6, on Fedora 44 and 45 in a virtual machine with SELinux enforcing 
 - SELinux denied nothing, except reading a file that was moved into the project, which is
   described in the README
 
+On Ubuntu 24.04, with running projects from 0.2.2 and 0.2.4: `hm up` without `hm build` raises the process
+limit from 2048 to 16384, and keeps the containers and a session that is open in them. A higher limit stays.
+
 Added in 0.2.6, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
 checksum, a package that cannot be installed, going back to an older version, and (not on
 Fedora) an update from the published 0.2.2, 0.2.3 and 0.2.4.

@@ -10,6 +10,10 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   it from a clone, run the install command, then remove your link as it says.
 - The supported systems are Ubuntu (24.04, 26.04) and Fedora (44, 45), and no others. Debian may
   work with the `.deb`, but that is not promised.
+- A project can have 16384 processes and threads instead of 2048, so many agents and checks at once no
+  longer make programs fail at random. Projects that are running get this with `hm up PROJECT`. If
+  you did not run `hm build` before it, that does not restart them. Only a project that
+  was last started by 0.1.0 or 0.2.0 can be restarted by it.
 
 ## 0.2.5 - not released yet
 

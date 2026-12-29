@@ -7,7 +7,8 @@ p="$HOME/ws/smoke" state="$HOME/.fedora-test"; mkdir -p "$state"
 fail() { echo "FAILED: $*"; docker logs hm-smoke-docker 2>&1 | tail -30 || true; exit 1; }
 in_c() { docker exec hm-smoke "$@"; }
 enforcing() { [ "$(getenforce)" = Enforcing ] || fail "SELinux is $(getenforce)"; }
-ready() { hm ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +~/ws/smoke$' "$state/ls" || fail "wrong state or folder"; }
+ready() { hm ls | tee "$state/ls"; grep -qE '^smoke +running \(.*\) +ready +~/ws/smoke$' "$state/ls" || fail "wrong state or folder"
+  [ "$(in_c cat /sys/fs/cgroup/pids.max)" = 16384 ] || fail "the process limit"; }
 answers() { [ "$(curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:3456/hello)" = "from the project" ] || fail "port 3456"; }
 serve() { docker exec -d hm-smoke sh -c 'for p in 3456 3457; do python3 -m http.server $p -d www & done; wait'; }
 

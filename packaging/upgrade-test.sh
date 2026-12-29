@@ -7,6 +7,18 @@ cd "$(dirname "$0")/.."
 from="$1" P="$HOME/ws/old" conf="$HOME/.config/harness-manager/old.env"
 fail() { echo "FAILED: $1" >&2; exit 1; }
 inside() { docker exec -w "$P" hm-old bash -c "$1"; }
+limit() { docker exec "hm-$1" cat /sys/fs/cgroup/pids.max; }
+agent() {   # PROJECT: a session that is open during the upgrade, like an agent in an editor
+  docker exec -i "hm-$1" sh -c 'echo $$ > /tmp/agent; exec sleep infinity' </dev/null >/dev/null 2>&1 &
+  for _ in {1..50}; do ! docker exec "hm-$1" test -s /tmp/agent || return 0; sleep 0.2; done; fail "no session in $1"
+}
+state() {   # PROJECT: other containers, another start, another process or other memory limits change this
+  docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' "hm-$1" "hm-$1-docker"
+  docker exec "hm-$1" sh -c 'p="$(cat /tmp/agent)"; echo "process $p, started at $(cut -d" " -f22 "/proc/$p/stat")"; cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max' 2>&1 || true
+}
+threads() {   # 3000 at once in the project, which the old limit does not allow
+  inside "python3 -c 'import threading as t; t.stack_size(65536); e = t.Event(); a = [t.Thread(target=e.wait, daemon=True) for _ in range(3000)]; [x.start() for x in a]; e.set()'" 2>/dev/null
+}
 
 # Built from its tag, because v0.1.0 was published without files. Needs the tags in the clone.
 old="$(mktemp -d)"; git archive "v$from" | tar -x -C "$old"; (cd "$old" && packaging/build-deb.sh)
@@ -17,6 +29,12 @@ printf '%s\n' "PROJECT_DIR=$P" HM_BASE_IMAGE=node:24-trixie HM_PACKAGES= HM_MEM=
 cp "$conf" /tmp/before.env
 hm build old; hm up old
 inside 'mkdir -p ~/.accounts/claude/work && echo login > ~/.accounts/claude/work/stand-in && echo token > ~/.config/stand-in && docker volume create keep'
+# A second project, with the default settings.
+hm init "$HOME/ws/plain" --yes --git-name T --git-email t@example.com
+agent old; agent plain; old_state="$(state old)" plain_state="$(state plain)"; echo "$old_state"; echo "$plain_state"
+[[ "$old_state" = *"process "[0-9]*", started at "[0-9]* ]] || fail "the test does not see the session"
+[ "$(limit old) $(limit plain)" = "2048 2048" ] || fail "$from has another process limit"
+if threads; then fail "3000 threads fit in the old limit, so this would not test the new one"; fi
 running="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)"
 
 check() {   # WHEN
@@ -40,12 +58,28 @@ else HM_DOWNLOAD_URL="file://$latest" bash install.sh; fi
 [ "$(hm version)" = "$new" ] || fail "the local build is not installed"
 [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)" = "$running" ] || fail "the upgrade touched a running project"
 check "after the upgrade"
+[ "$(state old) $(state plain)" = "$old_state $plain_state" ] || fail "the upgrade touched a session"
 # hm auth also works in a container that the new version did not build.
 said="$(HM_GIT_TOKEN=stand-in hm auth old gitea http://127.0.0.1:9 2>&1)" && fail "hm auth logged in to nothing"
 [[ "$said" = *"could not reach http://127.0.0.1:9"* ]] || fail "hm auth in the old container: $said"
+# "hm up" without "hm build" leaves the containers and the sessions in them, and raises the limit.
+# Not from 0.1.0: since 0.2.1 a port is open to this machine only, which needs a new container.
+if [ "$from" != 0.1.0 ]; then
+  bin="$(mktemp -d)"; printf '#!/bin/sh\n[ "$1" != update ] || exit 1\nexec "%s" "$@"\n' "$(command -v docker)" > "$bin/docker"; chmod +x "$bin/docker"
+  said="$(PATH="$bin:$PATH" hm up old 2>&1)" || fail "hm up stops when the limit cannot be raised: $said"
+  [[ "$said" = *"process limit of old could not be raised and stays at 2048"* ]] || fail "hm up without docker update said: $said"
+  for p in old plain old; do hm up "$p"; [ "$(limit "$p")" = 16384 ] || fail "the process limit of $p is $(limit "$p")"; done
+  threads || fail "3000 threads do not fit in the new limit"
+  docker update --pids-limit 20000 hm-plain >/dev/null; hm up plain; [ "$(limit plain)" = 20000 ] || fail "a higher limit became $(limit plain)"
+  docker update --pids-limit -1 hm-plain >/dev/null; hm up plain; [ "$(limit plain)" = max ] || fail "no limit became $(limit plain)"
+  diff <(echo "$old_state"; echo "$plain_state") <(state old; state plain) || fail "hm up without hm build touched a running project"
+  docker update --pids-limit 2048 hm-plain >/dev/null; docker stop hm-plain >/dev/null; hm up plain
+  [ "$(limit plain)" = 16384 ] || fail "a stopped project starts with the limit $(limit plain)"
+fi
 hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"
+[ "$(limit old)" = 16384 ] || fail "the process limit of a new container is $(limit old)"
 [[ "$(inside 'acpx config show')" = *'"claude-work"'* ]] || fail "acpx does not know the account that was already there"
 inside 'test -x /opt/hm/libexec/qwen-models' || fail "Qwen would not get new models"
 hm down old; hm up old
