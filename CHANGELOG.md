@@ -5,6 +5,15 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- `hm up` asks before it makes the container of a running project again because its image has changed.
+  That ends the agents in it. Not only `hm build` changes the image: `hm init` of another project does it
+  too, after an update. If you say no, the project goes on and still gets the higher process limit. Without a
+  terminal, `hm up` does not ask and restarts it, as before, but says so.
+- After `hm update`, run `hm up PROJECT` for each running project first, before `hm build` or `hm init`.
+  `hm update` and `hm up` now say this, and `hm up` says when it has raised the limit.
+- `hm up FOLDER` without `--no-docker` no longer restarts a project that was made with it and has no saved
+  settings. To give such a project its own Docker, run `hm down PROJECT` first.
+
 ## 0.2.6 - 2026-12-29
 
 - Fedora is supported: releases have an `.rpm` next to the `.deb`, and the install command and

@@ -58,10 +58,12 @@ With `--approve-reads`, Antigravity may not run any command, not even `git show`
 | Remove its containers | `hm down app`. Code, logins and images stay |
 
 `hm up` can restart the project and `hm down` removes its containers. Both end agents
-that are running in it.
+that are running in it. `hm up` restarts a running project if its settings have changed, or if its image was
+built again, by `hm build` or by `hm init` of another project. For a new image it asks first, in a terminal.
 
 A project can have 16384 processes and threads. If programs fail with "Resource temporarily
-unavailable" in a project from before 0.2.6, run `hm up app` to raise its limit from 2048.
+unavailable" in a project from before 0.2.6, run `hm up app` to raise its limit from 2048. That restarts
+nothing if you do it before `hm build` or `hm init`. Only a project last started by 0.1.0 or 0.2.0 is restarted.
 
 A project cannot be your home folder or `/`. If you have one there from before 0.2.6, `hm up` says
 how to move it.
@@ -96,7 +98,7 @@ push, with `https://` and with SSH addresses.
 | I want to | Command |
 |---|---|
 | See if there is a new version | `hm update --check` |
-| Upgrade `hm` | `hm update` |
+| Upgrade `hm` | `hm update`, then `hm up app` for each running project, before `hm build` or `hm init` |
 | Read how upgrades work | `hm update --help` |
 | Use what is new inside a project | `hm build` once, then `hm up app`. That ends agents running in it |
 | See the version | `hm version` |

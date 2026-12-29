@@ -177,7 +177,7 @@ S
   HM_MEM="$mem" DOCKER_MEM="$mem" HM_DOCKER="$docker" HM_PORTS="$list"
   finish_settings; save_config "$name"
   [ "$(image_version || true)" = "$version" ] || build_image
-  start_project "$name"
+  if [ -n "$yes" ]; then start_project "$name" </dev/null; else start_project "$name"; fi   # --yes asks nothing
   [ -z "$gname" ] || in_project git config --global user.name "$gname"
   [ -z "$gemail" ] || in_project git config --global user.email "$gemail"
   case "$host" in github) auth_github ;; gitea|forgejo) auth_server "$host" "$server" ;; esac

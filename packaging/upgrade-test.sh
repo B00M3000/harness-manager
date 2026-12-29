@@ -31,9 +31,13 @@ hm build old; hm up old
 inside 'mkdir -p ~/.accounts/claude/work && echo login > ~/.accounts/claude/work/stand-in && echo token > ~/.config/stand-in && docker volume create keep'
 # A second project, with the default settings.
 hm init "$HOME/ws/plain" --yes --git-name T --git-email t@example.com
+# And one without saved settings, made without Docker.
+mkdir -p "$HOME/ws/bare"; hm up "$HOME/ws/bare" --no-docker
+bare() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-bare; }; bare_state="$(bare)"
 agent old; agent plain; old_state="$(state old)" plain_state="$(state plain)"; echo "$old_state"; echo "$plain_state"
 [[ "$old_state" = *"process "[0-9]*", started at "[0-9]* ]] || fail "the test does not see the session"
-[ "$(limit old) $(limit plain)" = "2048 2048" ] || fail "$from has another process limit"
+if grep -q raise_process_limit "$old/hm"; then docker update --pids-limit 2048 hm-old hm-plain hm-bare >/dev/null; fi   # as from an older one
+[ "$(limit old) $(limit plain) $(limit bare)" = "2048 2048 2048" ] || fail "$from has another process limit"
 if threads; then fail "3000 threads fit in the old limit, so this would not test the new one"; fi
 # Before 0.2.6, "hm up" also took the home folder.
 home="$(basename "$HOME")"; grep -q check_folder "$old/hm" && home=''
@@ -76,9 +80,22 @@ if [ "$from" != 0.1.0 ]; then
   docker update --pids-limit 20000 hm-plain >/dev/null; hm up plain; [ "$(limit plain)" = 20000 ] || fail "a higher limit became $(limit plain)"
   docker update --pids-limit -1 hm-plain >/dev/null; hm up plain; [ "$(limit plain)" = max ] || fail "no limit became $(limit plain)"
   diff <(echo "$old_state"; echo "$plain_state") <(state old; state plain) || fail "hm up without hm build touched a running project"
+  said="$(hm up "$HOME/ws/bare" 2>&1)" || fail "hm up of a project without settings: $said"
+  [ "$(bare) $(limit bare)" = "$bare_state 16384" ] || fail "hm up without --no-docker made that project again: $(bare), limit $(limit bare)"
+  [[ "$said" = *"Raised the process limit of bare from 2048 to 16384, without a restart."* ]] || fail "hm up did not say that it raised the limit: $said"
+  # hm init of another project builds the image that the running ones share. In a terminal, hm up then asks first.
+  docker update --pids-limit 2048 hm-plain >/dev/null
+  hm init "$HOME/ws/other" --yes --no-docker; hm down other
+  said="$(script -qec "hm up plain" /dev/null <<<n)" || fail "hm up after hm init of another project: $said"
+  [[ "$said" = *"agents running in it end"*"plain goes on as it is."* ]] || fail "hm up did not ask before it makes the container again: $said"
+  diff <(echo "$plain_state") <(state plain) || fail "hm up after hm init of another project touched a running one"
+  [ "$(limit plain)" = 16384 ] || fail "the limit was not raised: $(limit plain)"
+  said="$(script -qec "hm up plain" /dev/null <<<y)" || fail "hm up with the new image: $said"
+  [ "$(docker inspect -f '{{.Id}}' hm-plain)" != "$(awk '$1=="/hm-plain" {print $2}' <<<"$plain_state")" ] || fail "a yes did not take the new image"
   docker update --pids-limit 2048 hm-plain >/dev/null; docker stop hm-plain >/dev/null; hm up plain
   [ "$(limit plain)" = 16384 ] || fail "a stopped project starts with the limit $(limit plain)"
 fi
+hm down bare
 hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"

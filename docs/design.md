@@ -34,7 +34,8 @@ processes and threads.
 - **`compose.yaml` still says 2048 processes**, and `hm` raises that with `docker update` after each start.
   Another value in the file changes Compose's hash of the container, so the next `hm up` would
   replace it and end the agents in it. A higher limit that you set with `docker update` stays until
-  the container is replaced. The sidecar has no limit from `hm`, only systemd's
+  the container is replaced. A changed image also makes Compose replace it, and `hm init` of another project
+  can change it. So `hm up` compares the two images first, and asks if there is a terminal. The sidecar has no limit from `hm`, only systemd's
   default for each container: 15 % of what the machine can run, about 17000 with 16 GB of memory.
 - **No memory cap by default**, at the maintainer's request. A project can then use all
   memory, so set `HM_MEM` and `DOCKER_MEM` where that matters. `none` is passed to

@@ -77,7 +77,12 @@ load_project() {  # PROJECT or DIR: sets PROJECT_NAME and settings
       [ -f "$f" ] && grep -qxF "PROJECT_DIR=$dir" "$f" || continue
       PROJECT_NAME="$(basename "$f" .env)"; read_config "$f"; break
     done
-    if [ -z "$PROJECT_DIR" ]; then PROJECT_DIR="$dir"; PROJECT_NAME="$(slug "$dir")"; fi
+    if [ -z "$PROJECT_DIR" ]; then
+      PROJECT_DIR="$dir"; PROJECT_NAME="$(slug "$dir")"
+      # Without saved settings, only its container knows that it was made with --no-docker.
+      f="$(docker inspect -f '{{.Config.WorkingDir}}{{println}}{{.Config.Env}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
+      [[ -n "${HM_DOCKER:-}" || "$f" != "$dir"$'\n'* || "$f" = *DOCKER_HOST=tcp://docker:* ]] || HM_DOCKER=0
+    fi
   else die "No project or folder called '$1'. Create one with: hm init"; fi
   finish_settings
 }
@@ -133,13 +138,29 @@ build_image() {
   AGY_REFRESH="$(date +%F)" docker compose -f "$here/compose.yaml" build --pull
 }
 image_version() { docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$HM_IMAGE" 2>/dev/null; }
-raise_process_limit() {   # NAME
+container_now() { docker inspect -f '{{.State.Running}} {{.Id}}' "hm-$1" 2>/dev/null || true; }
+# When a project's image has changed, Compose makes its container again. "hm init" and "hm build" of another
+# project can have changed it, because projects with the same base share one. So do not do that unasked.
+keep_container() {   # NAME: true if it runs and stays as it is. Without a terminal it is made again, as always
+  local from reply=y
+  [[ "$(container_now "$1")" = "true "* ]] || return 1
+  from="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.image"}}' "hm-$1" 2>/dev/null || true)"
+  [ "$from" != "$(docker image inspect -f '{{.Id}}' "$HM_IMAGE" 2>/dev/null)" ] || return 1
+  echo "$1 is running, and its image was built again since it was started. To use the new image, its container is" >&2
+  echo "made again: agents running in it end, and programs you installed by hand are lost. Code and logins stay." >&2
+  if [ -t 0 ]; then read -rp "Restart $1 now? [y/N]: " reply || reply=n; fi
+  [[ "$reply" != [Yy]* ]]
+}
+raise_process_limit() {   # NAME BEFORE: what container_now said before the start
   # Not in compose.yaml: with another value there, Compose would replace running containers,
   # and that ends the agents in them. A higher limit or none (0, -1, no number) is yours and stays.
   local now; now="$(docker inspect -f '{{.HostConfig.PidsLimit}}' "hm-$1" 2>/dev/null || true)"
   [[ "$now" =~ ^[1-9][0-9]*$ ]] && [ "$now" -lt 16384 ] || return 0
-  timeout 30 docker update --pids-limit 16384 "hm-$1" </dev/null >/dev/null 2>&1 \
-    || echo "Note: the process limit of $1 could not be raised and stays at $now." >&2
+  if ! timeout 30 docker update --pids-limit 16384 "hm-$1" </dev/null >/dev/null 2>&1; then
+    echo "Note: the process limit of $1 could not be raised and stays at $now." >&2
+  elif [[ "$2" = "true "* ]] && [ "$2" = "$(container_now "$1")" ]; then
+    echo "Raised the process limit of $1 from $now to 16384, without a restart." >&2
+  fi
 }
 # Not the home folder or /. With a PROJECT, it also says how to move one that is there already: before
 # 0.2.6, "hm up" took them. Its volumes have its name, so it keeps its logins if it keeps the name.
@@ -164,14 +185,14 @@ check_folder() {   # FOLDER [PROJECT]
   exit 1
 }
 start_project() {
-  local old built files p
+  local old built files p before
   [ -d "$PROJECT_DIR" ] || die "$PROJECT_DIR does not exist"
   check_folder "$PROJECT_DIR" "$PROJECT_NAME"
   old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
   [ -z "$old" ] || [ "$old" = "$PROJECT_DIR" ] || die "There already is a project called $PROJECT_NAME, in $old"
   built="$(image_version)" || die "No image yet. Run: hm build${1:+ $1}"
   [ "$built" = "$version" ] \
-    || echo "Note: the image is from version ${built:-unknown}, hm is $version. Run: hm build" >&2
+    || echo "Note: the image is from version ${built:-unknown}, hm is $version. For what is new inside it, run hm build, then hm up again. That restarts the project and ends agents running in it." >&2
   files=(-f "$here/compose.yaml")
   if [ "$HM_DOCKER" = 1 ]; then
     files+=(-f "$here/compose.docker.yaml")
@@ -188,9 +209,13 @@ start_project() {
     files+=(-f "$conf_dir/$PROJECT_NAME.ports.yaml")
   fi
   docker volume create hm-accounts >/dev/null
-  echo "Starting $PROJECT_NAME. The first time, this can take a minute." >&2
-  docker compose --progress quiet "${files[@]}" up -d --no-build --remove-orphans
-  raise_process_limit "$PROJECT_NAME"
+  before="$(container_now "$PROJECT_NAME")"
+  if keep_container "$PROJECT_NAME"; then echo "$PROJECT_NAME goes on as it is." >&2
+  else
+    echo "Starting $PROJECT_NAME. The first time, this can take a minute." >&2
+    docker compose --progress quiet "${files[@]}" up -d --no-build --remove-orphans
+  fi
+  raise_process_limit "$PROJECT_NAME" "$before"
   # For logins made before the image had this. Older images do not have it at all.
   timeout 30 docker exec "hm-$PROJECT_NAME" /opt/hm/libexec/git-login sync </dev/null >/dev/null 2>&1 || true
 }

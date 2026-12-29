@@ -65,7 +65,7 @@ shows a new model in `/model`, and a new ACP session has it. With `qwen-models` 
 keys, refused keys, redirects, bad and slow answers, changes to the file at the same time. A Qwen worker
 that `acpx` starts gets new models with its own key, also when the caller has another one.
 
-Running projects from 0.1.0, 0.2.2, 0.2.4 and 0.2.5 are upgraded, the last three with `hm update`.
+Running projects from 0.1.0, 0.2.2, 0.2.4, 0.2.5 and 0.2.6 are upgraded, the last four with `hm update`.
 
 Added in 0.2.6, on Fedora 44 and 45 in a virtual machine with SELinux enforcing and firewalld on:
 

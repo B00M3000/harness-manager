@@ -30,7 +30,9 @@ install_package() {   # FILE
 }
 finish_update() {
   echo "Your projects, code and logins need no changes for hm $version."
-  echo "To use what is new inside them, run hm build once, then hm up PROJECT for each project."
+  echo "For each running project, first run: hm up PROJECT. That gives it the higher process limit, without a restart,"
+  echo "unless 0.1.0 or 0.2.0 started it. Do this before hm build and hm init, which can change the image of every project."
+  echo "To use what else is new inside them, run hm build once, then hm up PROJECT for each project."
   echo "That restarts the project and ends agents running in it. Code and logins stay."
 }
 hm_update() {
