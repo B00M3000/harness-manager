@@ -9,6 +9,7 @@ import os
 import pwd
 import re
 import shlex
+import signal
 import subprocess
 import sys
 
@@ -22,9 +23,19 @@ runner = subprocess.run
 execvp = os.execvp
 
 
+def run_apart(run, command, **kw):
+    """run is subprocess.run, or what tests put in its place. A Ctrl-C or a closed terminal does not reach the command: it gets a
+    session of its own. But it is still in the one of the terminal for a moment, before it begins. A Ctrl-C right then ends it,
+    and it has done nothing yet. So it is started again."""
+    while True:
+        done = run(command, start_new_session=True, **kw)
+        if done.returncode not in (-signal.SIGINT, -signal.SIGHUP):
+            return done
+
+
 def _call(args, command=HM, **kw):
     try:
-        return runner([*command, *args], **({"start_new_session": True} if apart else {}), **kw)
+        return run_apart(runner, [*command, *args], **kw) if apart else runner([*command, *args], **kw)
     except FileNotFoundError:
         raise HmError("Docker is not installed. Run: hm setup") from None
 

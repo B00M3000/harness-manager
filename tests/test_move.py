@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pty
+import select
 import shutil
 import signal
 import subprocess
@@ -879,6 +880,46 @@ class Signals(MoveTest):
             self.assertIn(b"starting the old app again. Please wait", self.shown[0])
         self.assertFalse(docker.apart)
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+    def test_a_ctrl_c_that_ends_a_docker_command_before_it_begins(self):
+        """It is out of reach of the terminal only when it runs. Once in CI, a Ctrl-C came just before, and the old project stayed stopped."""
+        for at in range(12):   # each command of the way back, one at a time
+            self.again()
+            self.docker.on("exec /opt/hm/setup.sh", code=1)
+            real, count = self.docker_runner, []
+
+            def runner(argv, **kw):
+                if kw.get("start_new_session"):
+                    count.append(argv)
+                    if len(count) == at + 1:
+                        return subprocess.CompletedProcess(argv, -signal.SIGINT, b"", b"")
+                return real(argv, **kw)
+            with mock.patch.object(docker, "runner", runner), self.subTest(at), self.assertRaisesRegex(HmError, "The old one runs again"):
+                self.move()
+            self.assertGreater(len(count), at + 1)
+            self.assertEqual(count[at], count[at + 1])
+            self.assert_old()
+
+    def test_many_ctrl_c_on_a_real_terminal(self):
+        pid, terminal = pty.fork()
+        if pid == 0:
+            try:
+                with mock.patch.object(docker, "runner", subprocess.run), setup.finishing("wait"):
+                    os.write(1, b"ready\n")
+                    codes = {docker.try_run(["-c", "exit 3"], command=("sh",))[0] for _ in range(300)}
+                    os.write(1, f"codes {codes}.\n".encode())
+            finally:
+                os._exit(0)
+        shown = b""
+        with contextlib.suppress(OSError):   # it has ended
+            while b"}." not in shown[-100:] and (new := os.read(terminal, 1 << 16)):
+                shown += new
+                select.select([], [], [], 0.001)   # move.time.sleep does nothing here
+                os.write(terminal, b"\x03")   # it is shown as ^C, so the next one follows
+        os.close(terminal)
+        os.waitpid(pid, 0)
+        self.assertIn(b"codes {3}.", shown.replace(b"^C", b""))
+        self.assertGreater(shown.count(b"^C"), 50)
 
     def test_while_undo_starts_the_old_one(self):
         for words in ("stop -t 30 hm-app", "start hm-app-docker", "start hm-app"):

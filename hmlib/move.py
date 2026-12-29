@@ -368,11 +368,11 @@ def _move(p, again, size):
         else:
             config.save(p)   # from here on it is a new project
     except (Exception, KeyboardInterrupt) as e:
-        if config.exists(name):
-            say(f"{name} has moved. To see that all of it is done: hm update {name}")
-            raise
-        with setup.finishing(f"hm is starting the old {name} again. Please wait, this can take two minutes."):
-            _back_out(name, was, new_runs, e)
+        with setup.finishing(f"hm is starting the old {name} again. Please wait, this can take two minutes."):   # first of all: a second Ctrl-C can come at once
+            if not config.exists(name):
+                _back_out(name, was, new_runs, e)
+        say(f"{name} has moved. To see that all of it is done: hm update {name}")
+        raise
     _forget(name)
     return differ, sign_in
 
@@ -626,7 +626,7 @@ def _v02(command, name, there):
     """The scripts of hm 0.2 know how its containers are made. Without a settings file they know a project by its folder."""
     what = name if old.env_file(name).is_file() else there.get(f"hm-{name}", {}).get("folder", name)
     # Not straight to the terminal: when that is gone, the script would end at its first message.
-    done = runner([str(old.V02), command, what], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    done = docker.run_apart(runner, [str(old.V02), command, what], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     say(docker._text(done.stdout).strip())
     if done.returncode != 0:
         raise HmError(f"hm {command} of 0.2 failed, see above.")
