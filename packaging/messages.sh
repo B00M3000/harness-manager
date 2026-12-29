@@ -35,7 +35,8 @@ messages() {   # [isolated]
   check "one in another project" start_session msg-two eve msg-b 4000 --permission-mode default
   bob="$(inbox /4000.sock)"
   check "hm-msg ls has the two of this project" lists msg-one 2 "$bob"
-  refuses "and not the third" "bob" bash -c "docker exec -u dev hm-msg-one hm-msg ls | tee /dev/stderr | grep eve"
+  # Not by its name: with shared accounts, eve's session wrote over the file that has the name of bob's.
+  refuses "and not the third" "msg-b" bash -c "docker exec -u dev hm-msg-one hm-msg ls | tee /dev/stderr | grep eve"
   check "which has the same address over there" lists msg-two 1 "$bob"
 
   session msg-one say alice 'SHELL hm-msg ls'
