@@ -187,7 +187,10 @@ the sender hears of that.
   is what Claude Code uses for replies, but its documentation does not promise it for a first message.
   `hm-msg-image-test.sh` does all of it with the Claude Code of the image, and fails if a new version changes it.
 - **Workers of `acpx`** have an inbox too, but are not listed, and get no list: `acpx` is the way to them. That is
-  a guard, not a barrier.
+  a guard, not a barrier. `claude-worker` also takes `SendMessage` and `ListAgents` away from a worker's Claude. Claude does
+  not ask before it sends, so a worker that may only read could have a session that runs commands without asking change
+  files for it. With `--approve-all` a worker has a shell, and this stops nothing. Its own subagents still
+  work, but it cannot continue one that has finished.
 
 ## What is new reaches running projects
 
@@ -209,6 +212,8 @@ the part on the host, and `bring` runs inside.
   13 MB for each processor; and running npm in the container, which not every base image has.
 - **Checks:** each word in the list has commands that must work as `dev` in the project. If one fails, the old files come back from
   `/opt/hm/additions/before`, and all is done once more without that word.
+- **A full disk** must not hide a failure or keep the old files from coming back. So the result of a check is its exit code and
+  not a file, the record is written before `busy` goes away, and old files come back with a rename.
 - **Cut off:** Ctrl-C before the first rename leaves the project as it was. After that, the rest takes a few seconds and runs in
   a process group of its own, so Ctrl-C or a closed terminal does not reach it. After a power cut, a file `busy` shows how
   far it was, and the next `hm` command puts the old state back and starts again. Until then every

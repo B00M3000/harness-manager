@@ -55,7 +55,7 @@ changing how containers, logins or Docker work.
 | `packaging/docs-test.sh` | Checks that help text, cheat sheet, links and this file map match the code |
 | `packaging/qwen-models-test.py` | Tests `qwen-models` with stand-in servers; `smoke-test.sh` runs it with the real Qwen Code too |
 | `packaging/upgrade-test.sh` | Upgrades a running project from an older release, with `hm update` where that has it; checks nothing is lost |
-| `packaging/additions-test.sh` | What hm brings into running projects when something is in the way: no network, a broken addition, Ctrl-C, several at once. `upgrade-test.sh` runs it |
+| `packaging/additions-test.sh` | What hm brings into running projects when something is in the way: no network, a broken addition, a full disk, Ctrl-C, several at once. `upgrade-test.sh` runs it |
 | `packaging/acpx-packages.sh` | Writes `acpx-packages` again after a change of `ACPX_VERSION` |
 | `packaging/fedora-vm.sh` | Starts an official Fedora Cloud image in a virtual machine with KVM, installs the `.rpm` and runs `fedora-test.sh` in it |
 | `packaging/fedora-test.sh` | Tests `hm` on Fedora with SELinux enforcing, and lists what SELinux denied |

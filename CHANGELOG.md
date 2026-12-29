@@ -15,11 +15,15 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
   `hm update` tries again.
 - `hm build` and `hm up` are now needed only for newer coding tools or a newer base image. They still
   restart the project.
+- You can ignore the steps for existing projects in the notes of 0.2.3 to 0.2.7. `hm update` does what is needed,
+  without a restart.
 - A project that has an SSH key of its own keeps its SSH addresses when `hm up` finds older Git logins.
 - **Messages between Claude Code sessions** that are open in the same project, also under different accounts. Say
   "tell the session api that ...". Claude Code could do this only inside one account. The new command `hm-msg ls`
   in the project lists the sessions of all accounts. If only one of the two skips permission questions, the one
   that gets the message asks you first. Sessions that are open during the upgrade can get messages and answer them.
+- A Claude worker of `acpx` cannot send messages to other sessions any more. Without `--approve-all`, it could ask
+  one to change files for it. A worker that is running keeps this until it ends, 5 minutes after its last job.
 
 ## 0.2.7 - 2026-12-29
 

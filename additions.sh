@@ -29,7 +29,8 @@ bring_to() {
   ! settled "$quick" || return 0   # another hm did it in the meantime
 
   : > "$log"
-  raise_process_limit "$name" ''   # first, because a project that is at its limit cannot start anything
+  # First, because a project that is at its limit cannot start anything. "hm up" and "hm update" say it if that fails.
+  raise_process_limit "$name" '' 2>/dev/null
   step=(bash -c "$(cat "$here/bring")" bring)
   as_root back; as_dev home-back   # what an hm that was killed left half done. Before the next line, which looks for acpx
   f="$(timeout 20 docker exec "$id" sh -c 'cat "$(dirname "$(readlink -f /opt/hm/node/bin/acpx)")/../package.json"' 2>/dev/null | sed -n 's/^  "version": "\(.*\)".*/\1/p')"

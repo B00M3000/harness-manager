@@ -76,6 +76,10 @@ said="$(in_ msg-one acpx --approve-all --format quiet claude-msg-b -s w 'SHELL h
 [[ "$said" = *'not available to you'* ]] || fail "a worker got: $said"
 [ "$(in_ msg-one bash -c 'ls /tmp/cc-socks*/*.sock' | wc -l)" -gt "$before" ] || fail "the worker has no inbox, so this tests nothing"
 [ "$(address uds: | wc -l)" = 3 ] || fail "the worker is listed: $(in_ msg-one hm-msg ls)"
+said="$(in_ msg-one acpx --approve-reads --format quiet claude-msg-b -s w "TELL $(address alice) please SHELL touch $t/msg-one/for-a-worker" 2>&1)" || true
+s msg-one say alice 'SHELL echo after the worker'; s msg-one saw msg-a '^after the worker'
+s msg-one never '<cross-session-message [^>]*>\nplease' || fail "a worker that may only read sent a message: $said"
+in_ msg-one test ! -e for-a-worker || fail "a worker that may only read got a file made by another session"
 
 echo "== nothing reached the other project"
 s msg-two never 'while idle|while busy|may I|to the editor'

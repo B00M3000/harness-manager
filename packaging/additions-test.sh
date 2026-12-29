@@ -29,6 +29,7 @@ complete() {   # PROJECT WHEN: all of it is there, once, and nothing is left ove
   [ "$(docker exec "$c" git config --system --get-all credential.helper)" = /opt/hm/libexec/git-login ] || fail "$1 $2: Git's helper"
   [ "$(docker exec "$c" grep -cxF '. /opt/hm/acpx-completion.bash' /home/dev/.bashrc)" = 1 ] || fail "$1 $2: the line in .bashrc"
   docker exec "$c" sh -c 'test -x /opt/hm/libexec/qwen-models && test -x /opt/hm/libexec/claude-worker && test -x /opt/hm/launch && hm-msg ls >/dev/null' || fail "$1 $2: a program is missing"
+  docker exec "$c" cat /opt/hm/libexec/claude-worker | cmp - "$share/claude-worker" || fail "$1 $2: a worker still starts Claude the old way"
   docker exec "$c" sh -c '! ls -d /opt/hm/additions/new.* /opt/hm/additions/busy 2>/dev/null' || fail "$1 $2: something is left over"
 }
 same() { [ "$(state "$1")" = "$2" ] || fail "$1 was touched $3: $2, now $(state "$1")"; }
@@ -87,6 +88,38 @@ for f in acpx harness git-login qwen-models hm-msg; do printf '#!/bin/sh\nexit 3
 hm enter nothing -- true 2>/dev/null || fail "hm enter fails when nothing works"
 diff <(echo "$before") <(files nothing) || fail "the old state is not back"
 restore; same nothing "$was" "when nothing worked"; hm down nothing >/dev/null 2>&1; hm down broken >/dev/null 2>&1
+
+echo "== a full disk"
+make full; was="$(state full)" agent="$(docker exec hm-full cat /tmp/agent)"
+mounts() { sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' hm-full)" -m -p "$@"; }   # a small disk of its own, for one folder
+fill() { docker exec -u 0 hm-full sh -c "head -c 1G /dev/zero > $1/fill" 2>/dev/null || true; }
+mounts mount -t tmpfs -o size=16k,mode=1777 tmpfs /tmp; docker exec hm-full sh -c "echo $agent > /tmp/agent"; fill /tmp
+printf '#!/bin/sh\nexit 3\n' | sudo tee "$share/harness" >/dev/null
+said="$(hm enter full -- echo in 2>&1)" || fail "hm enter fails with a full disk: $said"
+[[ "$said" = *"did not work there, so hm put back what was there before: "*"the program that starts the tools"* ]] || fail "a broken harness and a full disk: $said"
+[ "$(record full)" = "$version failed" ] || fail "with a full disk, the record says: $(record full)"
+restore; mounts umount -l /tmp
+docker exec hm-full harness claude --version || fail "a program that does not work stayed, because the disk was full"
+hm down full >/dev/null 2>&1; make full; was="$(state full)"
+docker exec -u 0 hm-full mkdir -p /opt/hm/additions; mounts mount -t tmpfs -o size=500m tmpfs /opt/hm/additions
+bin="$(mktemp -d)"   # a docker command that fills this disk right before the record is written
+cat > "$bin/docker" <<S
+#!/bin/bash
+case " \$* " in *" bring keep "*) "$(command -v docker)" exec -u 0 hm-full sh -c 'head -c 1G /dev/zero > /opt/hm/additions/fill' 2>/dev/null ;; esac
+exec "$(command -v docker)" "\$@"
+S
+chmod +x "$bin/docker"
+said="$(PATH="$bin:$PATH" hm enter full -- echo in 2>&1)" || fail "hm enter fails when there is no room for the record: $said"
+[[ "$said" = *"full stays as it was: "* ]] || fail "without room for the record: $said"
+diff <(echo "$before") <(files full) || fail "hm says that it stays as it was, but it does not"
+docker exec hm-full sh -c '! test -e /opt/hm/additions/record && ! test -e /opt/hm/additions/busy' || fail "without room for the record, something is left over"
+mounts umount -l /opt/hm/additions
+echo "== with room again, and a process limit that cannot be raised"
+docker update --pids-limit 2048 hm-full >/dev/null
+printf '#!/bin/sh\n[ "$1" != update ] || exit 1\nexec "%s" "$@"\n' "$(command -v docker)" > "$bin/docker"
+said="$(PATH="$bin:$PATH" HM_LATEST="$version" hm update 2>&1)"
+[ "$(grep -c 'process limit of full could not be raised' <<<"$said")" = 1 ] || fail "hm update does not say once that the limit stays: $said"
+complete full "with room again"; same full "$was" "by a full disk"; hm down full >/dev/null 2>&1
 
 echo "== a project that has almost no memory left"
 export HM_MEM=700m; make tight; unset HM_MEM; docker exec hm-tight sh -c 'kill "$(cat /tmp/agent)"; rm /tmp/agent'

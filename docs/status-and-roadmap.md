@@ -53,7 +53,8 @@ Added in 0.2.5, with the real tools and a made-up model instead of logins:
   directions. Every worker uses its own account's key and address, also when the project's `.env`
   has another key. Antigravity's come from an `env` in acpx's settings in this test
 - No tool can make a file without `--approve-all`, and each can with it. For Claude also after a
-  restart. A review works with `--approve-reads`; Antigravity has to get the text for it
+  restart. A review works with `--approve-reads`; Antigravity has to get the text for it. A Claude worker
+  cannot message another session either, which could make the file for it (since 0.2.8)
 - Conversations go on after `docker restart` and after `hm down` and `hm up`, also when a worker
   was busy. A problem with Antigravity is only a warning, because it is not pinned: read the
   log of the `acpx` job
