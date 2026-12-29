@@ -248,6 +248,12 @@ To change the settings of an old project, edit `~/.config/harness-manager/app.en
 made again then:** what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay.
 `hm down app` ends and removes the same.
 
+A project from before 0.2.6 can have only 2048 processes and threads, and then programs fail with "Resource temporarily unavailable".
+`hm up app` raises that to 16384. It does not restart the project, if you did not run `hm build` or change its settings before it.
+
+An old project cannot be your home folder or `/` any more. One that runs there goes on until you stop it, and `hm up` says how
+to move it with its logins. If it then names `hm init`, use the `hm init` of 0.2: `/usr/share/harness-manager/v02/hm init FOLDER --name app`.
+
 An editor keeps its settings, before and after a move: `hm acp app claude` finds the right side.
 
 **Do not run `docker volume prune -a`.** It has nothing to do with hm, but it deletes the volumes of every old

@@ -59,6 +59,9 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
   old projects also work before `hm setup` and while that service is down.
 - **One set of commands for both.** `hm run app -- COMMAND`, `hm git` and `hm window` become what 0.2 has for them; `hm set`, `hm stop`
   and `hm rm` say what to do instead. `hm update tools` is about the tools, so an old project of that name stays old.
+- **A name whose old data is still there is refused** by `hm init`. After `hm down`, an old project without a settings file is only
+  volumes, and a new one with its name would look like the old one without its logins. `hm up` of 0.2.6 also names `hm init`
+  as the way out of the home folder, so `hm` then says how to go on with the scripts of 0.2.
 - **Refused:** Docker's nftables rules, which ignore `DOCKER-USER`, and Docker older than 28, which was never tried. Outside
   Fedora also firewalld and SELinux. The refusal comes before `hm setup` installs Docker.
 - **Rejected:** changing the machine's Docker and moving all projects at once. It was built, and one failed step
@@ -301,6 +304,12 @@ listens on the host and forwards to `portd.py` in the project, which connects to
 
 No cap by default, at the maintainer's request. Docker cannot remove a cap from a running
 container, so `none` after a cap means all the memory and swap the machine has.
+
+## Process limit
+
+A project can have 16384 processes and threads. They count together with those of its own Docker, which is in
+the same container. The limit stops one project from exhausting the machine (inferred). Old projects had 2048 until 0.2.6. Their `hm up` raises that
+with `docker update`, in the running container, because another value in their Compose file would replace it.
 
 ## hm window
 

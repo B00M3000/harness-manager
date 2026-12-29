@@ -18,7 +18,7 @@ not use `hm` itself:
 Its test of an escape from a privileged nested container proved nothing, because that container
 never started. The break-out tests below replace it.
 
-**Beside a real project of 0.2.2, 0.2.4, or 0.2.6 as it was before its release, in the CI job `side-by-side`** (Ubuntu 24.04 with
+**Beside a real project of 0.2.2, 0.2.4 or 0.2.6, in the CI job `side-by-side`** (Ubuntu 24.04 with
 and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 0.3 was installed, set up, used, restarted, stopped, undone and removed:
 
@@ -28,13 +28,16 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Its containers, volumes, networks and settings file, the machine's Docker process, and all firewall rules that are not
   `hm`'s were the same after every step
 - A failed `hm setup` left nothing behind
+- The install did not change the process limit of projects from 0.2.2 and 0.2.4. `up` raised it from 2048 to 16384, in the same containers, and
+  3000 threads fit then. It stayed after going back to the older version
+- A project of 0.2.2 or 0.2.4 in the home folder kept its Git login when it moved to another folder with the commands that `hm` names
 - With `hm`'s firewall rules removed, on a machine that forwards packets by default, new projects reached each other. `hm setup --check` said so, the next project that started warned,
   and `hm setup` put the rules back while everything went on
 - A service of the machine that listens on every address: without ufw, new projects and the network reached it. With ufw, neither did
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
 
-**Moving a real project of 0.2.2, 0.2.4, or 0.2.6 as it was before its release, and taking it back, in the CI job `move`**
+**Moving a real project of 0.2.2, 0.2.4 or 0.2.6, and taking it back, in the CI job `move`**
 (Ubuntu 24.04 with Docker 28.0.4 and 29.10.2, and 26.04 with 29.10.2):
 
 - Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
@@ -50,6 +53,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - A whole life of a project on Ubuntu 24.04 and 26.04: `hm init`,
   Docker and Compose inside, `sudo apt install`, two accounts at once, ACP with all three tools,
   ports and memory without a restart, a restart of Docker, a container removed by hand, `hm rm`
+- Its limit of 16384 processes and threads: processes of a container in it count, and at the limit none start there either
 - Isolated projects: no host mount except `hm`'s guest folder, their own accounts, with and without
   Docker inside
 - Git logins with real Gitea and Forgejo servers, for https and SSH addresses, also when `gt` or `fj`
@@ -61,8 +65,8 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - All base images in the menu, and Debian 12
 - Tab in bash, zsh and fish, and how `hm` looks on several kinds of terminal, without Docker
 - `install.sh` and `hm update` with both packages, in containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45 without a
-  running Docker: refused downloads, a package that cannot be installed, from 0.2.6 as it was before its release to 0.3 and back,
-  and (not on Fedora) from the published 0.2.2, 0.2.3 and 0.2.4
+  running Docker: refused downloads, a package that cannot be installed, from 0.2.6 to 0.3 and back,
+  and (not on Fedora) from the published 0.2.2 to 0.2.5
 - Agents that work together, with the real tools and a made-up model: Claude Code, Qwen Code and Antigravity
   each give work to all three, in a normal and in an isolated project. Every worker uses its own account's key
   and address, also when the project's `.env` has another key. No tool can make a file without `--approve-all`,
@@ -70,12 +74,12 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   busy. A problem with Antigravity is only a warning, because it is not pinned
 - New models for Qwen Code, with the real Qwen and a stand-in server: from `hm run`, `hm window`, `hm acp`, a
   plain `qwen` in `hm enter`, and as a worker with its own key
-- Releases with most of the scripts that 0.3.0 uses: v0.2.3 and v0.2.4 came out that way. `package.yml` of 0.3.0
-  has other test jobs before `release`, and has not published anything yet. No trial version and no `.rpm` came out yet.
+- Releases with most of the scripts that 0.3.0 uses: v0.2.3 to v0.2.6 came out that way. `package.yml` of 0.3.0
+  has other test jobs before `release`, and has not published anything yet. No trial version came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
 **On Fedora, in the CI job `fedora`:** Fedora 44 and 45, each with Fedora's own `moby-engine` and with Docker from
-get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.6, as it was before its release, ran
+get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.6 ran
 all the time, and the firewall had a zone, saved rules and an unsaved rule of the owner:
 
 - `hm setup`, a normal and an isolated project, and `hm setup --undo` changed nothing in the old project, in the machine's

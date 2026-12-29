@@ -48,7 +48,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 
 | Section | Covers |
 |---|---|
-| `core` | `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost` and a nested memory limit; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
+| `core` | `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost`, a nested memory limit, and the process limit, which counts for both together; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
 | `isolated` | No host mount but the guest folder; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
@@ -56,7 +56,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 | `agents [isolated]` | With a made-up model: Claude, Qwen and Antigravity give work to each other through `acpx`, in nine directions; the right key and address for each account; what a worker may do with and without `--approve-all`; Antigravity's terminal sandbox; the same from `hm run`, `hm enter`, `hm window` and `hm acp`; Tab for `acpx` |
 | `agents_restart` | Conversations with workers, idle and busy, go on after `hm stop` and in a new container |
 | `qwen` | New models reach the real Qwen Code from `hm run`, `hm window`, `hm acp`, a plain `qwen` in `hm enter` and a worker of `acpx`, also in an isolated project; turned off for an account |
-| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the 0.2 that the package brings, also when that is not released yet. A number such as `0.2.4`: with that release |
+| `side [WORD...]` | **The first rule.** The released 0.2.2 with real projects, while this `hm` is installed, set up, used, restarted, undone and removed beside it. Connections and an editor session of the old project stay open all the time. `up` raises the process limit of its container and keeps it. `ufw`: the same with that firewall on. `boot`: restarts and an update of the machine's Docker, and what a start of the machine does, in both orders. `current`: with the Docker that `docker_version` in `side-by-side.sh` names, from the start. `newest`: begins with the 0.2 that the package brings, also when that is not released yet. A number such as `0.2.4`: with that release |
 | `move [WORD...]` | A project of the released 0.2.2 with a database, logins and conversations moves with `hm update app` and comes back, twice. `hm` is killed on the way three times, loses its terminal once, and gets Ctrl-C at the worst moments. Databases and a volume go along with the commands that `docs/migrating.md` has. The private Docker is broken once, and its network is removed once. Another old project is watched all the time, as in `side`. The words are the same; `current` also adds MySQL and MariaDB. From 0.2.3 on, a login made with `gt` itself comes along, and from 0.2.5 on, conversations with workers of `acpx` |
 
 **Antigravity is not pinned**, so a direction with it that fails is only a warning. Read the log of the
@@ -110,7 +110,7 @@ The token is read-only except in `release`.
 | `bases` | Every base image, two per job |
 | `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04: from 0.2.2 and from `newest`, each also with `current`, from 0.2.4 on 24.04, with `boot` on both, and with `ufw` on 24.04 |
 | `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, from 0.2.2 and `newest`; with `current` from 0.2.4 and `newest`; and on 26.04 with `current`, from 0.2.2 and `newest` |
-| `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: also a missing checksum, a package that cannot be installed, both ways between 0.2 and 0.3, and `hm update` from the published 0.2.2, 0.2.3 and 0.2.4 (`.deb` only) |
+| `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: also a missing checksum, a package that cannot be installed, both ways between 0.2 and 0.3, and `hm update` from the published 0.2.2 to 0.2.5 (`.deb` only) |
 | `fedora` | `fedora-vm.sh` on Fedora 44 and 45. `life`, on both with Fedora's `moby-engine` and with Docker from get.docker.com: new projects beside one of 0.2, with firewall rules of the owner, while firewalld is reloaded, restarted and given a direct rule, each Docker restarts and the machine reboots; then undo. `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's |
 | `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
@@ -159,10 +159,9 @@ A trial version comes from the branch `trial`, while `main` and normal updates s
 `install.sh` do not offer it. People get it with its number, as in `docs/migrating.md`. The next one gets a new number.
 
 - `main` can release lower numbers after it, for example 0.2.7 after the trial 0.3.0, because `publish.sh` leaves trials out when it
-  looks for the newest number. **`main` has that from 0.2.6 on, so release 0.2.6 before the first trial.** The older script would say
-  that 0.2.6 is older than what is released, and publish nothing.
-- **The first trial needs the released 0.2.6 for another reason too:** its package has the scripts of that release. Until it is out,
-  `v02` in `build-deb.sh` names a commit, and `release.sh` and `publish.sh` refuse. Afterwards write `v02=v0.2.6` there.
+  looks for the newest number. `main` has that since 0.2.6.
+- **Its package has the scripts of the newest 0.2.** When another 0.2 comes out before the trial, `v02` in `build-deb.sh` has to name it first,
+  or CI stops. With a commit in that line, `release.sh` and `publish.sh` refuse.
 - The number of a trial is taken: with a trial 0.3.0, `release.sh minor` on 0.2.x says that v0.3.0 is released already.
 - When the trial is good, merge `trial` into `main` and release a new number there. A trial does not turn into a normal release.
 

@@ -183,7 +183,7 @@ out="$(update /srv/new 99.0.0 --yes)" || fail "hm update of $v02: $out"   # that
 says "go on as before, with the same commands: old" "$out" "$v02 did not show what 0.3 says"
 [ "$(hm version)" = 99.0.0 ] || fail "$v02 did not install it: $out"
 if [ $kind = deb ]; then
-  for v in 0.2.2 0.2.3 0.2.4; do
+  for v in 0.2.2 0.2.3 0.2.4 0.2.5; do
     echo "== from the published $v, whose hm update knows only the .deb"
     out="$(dev "cat /repo/install.sh | HM_INSTALL_VERSION=$v bash")" && [ "$(hm version)" = $v ] || fail "$v was not installed: $out"
     out="$(update /srv/new 99.0.0 --yes)" && [ "$(hm version)" = 99.0.0 ] || fail "hm update of $v: $out"
