@@ -39,15 +39,16 @@ make one; was="$(state one)" before="$(files one)"
 had_acpx=''; ! docker exec hm-one test -e /opt/hm/bin/acpx || had_acpx=1
 
 echo "== without network, from $from"
-offline() { sudo unshare -n -- sudo -u "$USER" env "HOME=$HOME" "$@" 2> >(grep -v '^sudo: unable to resolve host' >&2); }
+offline() { sudo unshare -n -- sudo -u "$USER" env "HOME=$HOME" "$@"; }
+only_hm() { grep -v '^sudo: unable to resolve host' || true; }   # sudo's own complaint
 ! offline curl -s -m 5 -o /dev/null https://registry.npmjs.org || fail "there is network, so this would not test it"
-said="$(offline hm up "$HOME/ws/one" 2>&1)" || fail "hm up without network: $said"
+said="$(offline hm up "$HOME/ws/one" 2>&1 | only_hm)" || fail "hm up without network: $said"
 if [ -n "$had_acpx" ]; then complete one "without network"
 else
   [[ "$said" = *"one has what is new in hm $version now, without a restart. Only acpx is missing, because it could not be downloaded. To try again: hm up one"* ]] || fail "without network, hm up said: $said"
   [ "$(record one)" = "$version offline" ] || fail "the record says: $(record one)"
   docker exec hm-one sh -c '! ls /opt/hm/bin/acpx /etc/claude-code 2>/dev/null; harness claude --version && test -x /opt/hm/libexec/qwen-models' || fail "the rest is not there"
-  said="$(offline hm enter one -- echo in 2>&1)" && [ "$said" = in ] || fail "hm enter tries again at once: $said"
+  said="$(offline hm enter one -- echo in 2>&1 | only_hm)" && [ "$said" = in ] || fail "hm enter tries again at once: $said"
   said="$(hm up "$HOME/ws/one" 2>&1)"; [[ "$said" = *"one has what is new in hm $version now, without a restart."* ]] || fail "with network again: $said"
   complete one "with network again"
 fi
