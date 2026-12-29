@@ -227,3 +227,8 @@ The maintainer considered this and put it off. If it is picked up later, use a s
 apt repository with unattended-upgrades. Never restart containers automatically: that
 cuts off running agents. `hm update`
 (since 0.2.2) is started by hand.
+
+### Ideas, not planned yet
+
+- **A kanban board.** What its cards are, such as tasks, agents or projects, is still open. It could be part
+  of the terminal interface that is meant for 0.4.0.
