@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.7 - 2026-12-29
+
 - `hm up` asks before it makes the container of a running project again because its image has changed.
   That ends the agents in it. Not only `hm build` changes the image: `hm init` of another project does it
   too, after an update. If you say no, the project goes on and still gets the higher process limit. Without a
