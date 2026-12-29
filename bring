@@ -42,7 +42,7 @@ want() {   # KIND ARGUMENTS
       printf '#!/bin/sh\nexec /opt/hm/libexec/git-login run %s "$@"\n' "$2" > "$new/root/opt/hm/bin/$2"
       chmod 755 "$new/root/opt/hm/bin/$2" ;;
     git-helper)
-      ! git config --system --get-all credential.helper | grep -qxF "$2" || return 0
+      ! grep -qxF "$2" <<<"$(git config --system --get-all credential.helper)" || return 0
       place /etc/gitconfig; f="$new/root/etc/gitconfig"
       if [ -e /etc/gitconfig ]; then cp -L --preserve=mode /etc/gitconfig "$f"; else install -m 644 /dev/null "$f"; fi
       git config --file "$f" --add credential.helper "$2" ;;
@@ -104,7 +104,7 @@ keep() { [ ! -e "$d/busy" ] || mv "$d/busy" "$d/before/list"; record "$1" "$2"; 
 
 # --- the home folder, as dev
 home() {   # LIST, on stdin
-  local word kind rest file
+  local word kind rest
   while read -r word kind rest; do
     case "$without" in *" $word "*) continue ;; esac
     case "$kind" in

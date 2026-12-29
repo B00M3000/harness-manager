@@ -39,7 +39,7 @@ make one; was="$(state one)" before="$(files one)"
 had_acpx=''; ! docker exec hm-one test -e /opt/hm/bin/acpx || had_acpx=1
 
 echo "== without network, from $from"
-offline() { sudo unshare -n -- sudo -u "$USER" env "HOME=$HOME" "$@"; }
+offline() { sudo unshare -n -- sudo -u "$USER" env "HOME=$HOME" "$@" 2> >(grep -v '^sudo: unable to resolve host' >&2); }
 ! offline curl -s -m 5 -o /dev/null https://registry.npmjs.org || fail "there is network, so this would not test it"
 said="$(offline hm up "$HOME/ws/one" 2>&1)" || fail "hm up without network: $said"
 if [ -n "$had_acpx" ]; then complete one "without network"
@@ -158,7 +158,7 @@ docker exec hm-nokey git config --get-all url.https://github.com/.insteadOf >/de
 hm down key >/dev/null 2>&1; hm down nokey >/dev/null 2>&1
 
 echo "== not for others"
-docker run -d --name hm-foreign harness-manager:latest >/dev/null; f="$(files foreign)"
+docker run -d --name hm-foreign -w /tmp harness-manager:latest >/dev/null; f="$(files foreign)"
 hm enter foreign -- true </dev/null
 [ "$(files foreign)" = "$f" ] && [ -z "$(record foreign)" ] || fail "hm changed a container that is not one of its projects"
 docker rm -f hm-foreign >/dev/null
