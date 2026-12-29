@@ -5,8 +5,8 @@
 No Docker needed:
 
 ```bash
-for f in hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
-shellcheck -s bash -S error hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}
+for f in hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
+shellcheck -s bash -S error hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}
 python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models packaging/*.py
 packaging/docs-test.sh
 packaging/release-test.sh   # needs only git
@@ -38,7 +38,7 @@ packaging/install-test.sh ubuntu:24.04   # or fedora:45; in a container, with ma
 packaging/smoke-test.sh
 packaging/init-test.sh
 packaging/acpx-image-test.sh
-packaging/upgrade-test.sh 0.2.4   # installs that version first; needs the git tags
+packaging/upgrade-test.sh 0.2.4   # installs that version first; needs the git tags. Runs additions-test.sh too
 ```
 
 For Fedora, `packaging/fedora-vm.sh` starts an official Cloud image in a virtual machine, with its own
@@ -77,12 +77,12 @@ goes to both sides.
 | Job | Runs on | Covers |
 |---|---|---|
 | `build` | `main`, pull requests | Docs match the code; `release.sh` and `publish.sh`; `git-login` and `qwen-models` against stand-in servers; `VERSION` has notes in `CHANGELOG.md`; whether `VERSION` is new; both packages build |
-| `package` | same, after `build` | The `.deb` installs; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; new models reach a running Qwen and an ACP session; nested Docker build, run and bind mount; no memory cap, and a 2g one |
+| `package` | same, after `build` | The `.deb` installs; image build; tool versions; two Claude accounts (`--version` only); ACP `initialize` for all three; new models reach a running Qwen and an ACP session; nested Docker build, run and bind mount; no memory cap, and a 2g one; a new image has all that is in the list `additions` |
 | `install` | same | In clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: `install.sh`, with a damaged download, a missing checksum, a package that cannot be installed, and a second run; Tab completion is found; `hm` without a new login; `hm update`, with the same failures and a new version that refuses; back to an older version; and from the published 0.2.2 to 0.2.5 (`.deb` only) |
-| `fedora` | same | The `.rpm` in a virtual machine with SELinux enforcing: Fedora 44 with its own `moby-engine`, Fedora 45 with Docker from get.docker.com. Image build, `hm init` with options, `hm enter`, tools, ACP, the three tools giving work to each other as in `acpx`, new models for Qwen, Docker inside, ports and the firewall, `hm down` and `hm up`, `hm update` and back next to a running project, a reboot |
+| `fedora` | same | The `.rpm` in a virtual machine with SELinux enforcing: Fedora 44 with its own `moby-engine`, Fedora 45 with Docker from get.docker.com. Image build, `hm init` with options, `hm enter`, tools, ACP, the three tools giving work to each other as in `acpx`, new models for Qwen, Docker inside, ports and the firewall, `hm down` and `hm up`, `hm update` and back next to a running project, and one that 0.2.2 made gets what is new without a restart; a reboot |
 | `init` | same | Refused bad input; `hm init` with questions and with options; `hm enter`; private GitHub clone; private clone and push on Gitea and Forgejo 10, over HTTPS and every kind of SSH address, logged in with `hm` and with `gt` or `fj` only; a second and a refused login; an image without `fj`; logins stay in their project and survive `down`/`up`; the Python, Go, Rust, Java and Ubuntu bases |
 | `acpx` | same | The `acpx` command with a made-up agent. In the image, the three tools give work to each other in all nine directions, with a made-up model; the right key for each account; reviews and writes with and without `--approve-all`; conversations after a restart and in a new container; a Qwen worker gets new models with its own key. A problem with Antigravity is only a warning |
-| `upgrade` | same | A running project from 0.1.0, 0.2.2, 0.2.4, 0.2.5 and 0.2.6 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container; from 0.2.2 on, `hm up` without `hm build` raises the process limit and touches no container or open session, also for a project without settings; after `hm init` of another project, it asks first; `acpx` and `qwen-models` are there after `hm build` and `hm up`. From 0.2.2 on, the upgrade is `hm update` |
+| `upgrade` | same | A running project from 0.1.0, 0.2.2, 0.2.4, 0.2.5 and 0.2.6 keeps its settings, code, logins and Docker data, and is not restarted by the upgrade; `hm auth` runs in its old container; what is new is in the running projects without a restart, next to an agent and an open terminal, and works there (the nine directions of `acpx`, new models for Qwen); a stopped project gets it at its start, and a new container from the old image too; from 0.2.2 on, the same without network, with a damaged download, a broken addition, several `hm` commands at once, Ctrl-C at 13 moments, a killed `hm`, an SSH key of the project, and (0.2.2 only) the Python and Ubuntu bases; `hm up` without `hm build` raises the process limit and touches no container or open session, also for a project without settings; after `hm init` of another project, it asks first; `acpx` and `qwen-models` are there after `hm build` and `hm up`. From 0.2.2 on, the upgrade is `hm update` |
 | `release` | `main`, if `VERSION` is new and every job above passed | If the commit is still the newest on `main`: publishes the release, then installs from it |
 
 Forks and other branches never publish.
@@ -160,7 +160,7 @@ publishes the release if the tests pass, so say that in the pull request.
 | Tool | Where | Pinned |
 |---|---|---|
 | Claude Code, its ACP adapter, Qwen Code, `gt`, `fj` | `ARG *_VERSION` in `Dockerfile` | Yes |
-| `acpx` | `ARG ACPX_VERSION` in `Dockerfile` | Yes; small versions change its command line, so run both acpx tests |
+| `acpx` | `ARG ACPX_VERSION` in `Dockerfile`, then `packaging/acpx-packages.sh` | Yes; small versions change its command line, so run both acpx tests |
 | Docker CLI | two `COPY --from=docker:29-cli` lines in `Dockerfile` | Major only |
 | Docker daemon | `docker:29-dind-rootless` in `compose.docker.yaml` | Major only; match the CLI |
 | `gh` | GitHub's apt repo | No |
@@ -172,7 +172,18 @@ publishes the release if the tests pass, so say that in the pull request.
 ACP adapter together, then let the ACP test confirm that they work.
 
 Docker caches layers, so `gh` is refreshed only when its layer is rebuilt. Users get
-new tools with `hm update`, then running `hm build` and `hm up PROJECT`.
+new tools with `hm update`, then running `hm build` and `hm up PROJECT`. What is in the list `additions` reaches
+running projects with `hm update` alone.
+
+## A new feature for running projects
+
+1. Add its files to the `Dockerfile`, for new images, and to `packaging/build-deb.sh`.
+2. Add a few lines to `additions`: a title, the files, a skill if it has one, and at least one check that starts it. The file says
+   how. `bring` and `additions.sh` stay as they are, unless it needs a new kind of line.
+3. Add what it does to `brought` in `packaging/upgrade-test.sh`. `smoke-test.sh` finds out by itself
+   if the image and the list differ.
+
+If one does not arrive, look at `~/.cache/harness-manager/PROJECT.log` on the machine and `/opt/hm/additions` in the project.
 
 ## Gotchas
 

@@ -41,7 +41,7 @@ That is all you need. Three habits help:
 - Start `tmux` on the machine before `hm run`, so a dropped SSH connection does not
   cut you off from the agent.
 - Push your work to Git often.
-- Upgrade with `hm update`, never by hand. It says how to get what is new into your projects.
+- Upgrade with `hm update`, never by hand. It brings what is new into your running projects without a restart.
 
 Next: the [cheat sheet](cheatsheet.md) has every command. The [README](../README.md)
 explains the choices, and its Limits section says what `hm` does not protect you from.

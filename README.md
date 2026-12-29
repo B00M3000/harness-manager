@@ -50,19 +50,22 @@ what is kept and what is not.
 Versions before 0.2.2 do not have it: run the install command once more instead.
 Projects, code and logins from 0.1.0 and later work as they are.
 
-`hm update` does not touch running projects. Run `hm up PROJECT` for each of them after it: that raises the
-process limit of an older project without a restart. Do this before `hm build` or `hm init`.
+At the end, `hm update` puts what is new in `hm` into every running project, also one that 0.2.2 made: `acpx`, the
+model refresh for Qwen, Git logins made with `gh`, `gt` or `fj`, the higher process limit, and what comes later. **Nothing is restarted.** Agents that are running
+go on with what they started with, and new ones get the new things. `hm` checks each of them in the project, and takes out again
+what does not work there. A stopped project gets it when you start it, and `hm enter`, `hm run` and `hm acp` look
+too. `acpx` is downloaded once, about 13 MB from npm; without network the rest comes and `hm up PROJECT` tries it again.
 
-What else is new inside a project, such as newer tools or `acpx`, comes with two more commands:
+What cannot come this way is newer coding tools and a newer base image. They need two more commands:
 
 ```bash
 hm build            # once, for all projects
 hm up PROJECT       # once for each project
 ```
 
-`hm up` then restarts the project and **ends agents that are running in it**. Logins,
+In a terminal, `hm up` asks first. It then restarts the project and **ends agents that are running in it**. Logins,
 code and Docker images inside it are kept. `hm init` can build that image too, because projects with the
-same base image and packages share it. In a terminal, `hm up` asks before it restarts a running project for a new image.
+same base image and packages share it.
 
 ## Set up a project
 

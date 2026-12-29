@@ -167,6 +167,37 @@ background process per conversation until 5 minutes after its last job.
   Antigravity account. **Rejected:** lines in `CLAUDE.md` or `AGENTS.md`, which cost tokens in every
   turn and belong to the user.
 
+## What is new reaches running projects
+
+Agents run in a project for days, and a new image needs a new container, which ends them. So `hm` brings
+everything that needs no restart into the running container of an older `hm`: at the end of `hm update`, in `hm up`,
+and in `hm enter`, `hm run` and `hm acp` if it is missing. The file `additions` is the list, `additions.sh` is
+the part on the host, and `bring` runs inside.
+
+- **Which projects:** running ones with Compose's labels of `hm`, whose image and record are not from this `hm` or a newer one.
+  `/opt/hm/additions/record` says what was brought and by which version. It is in the container, so a new
+  container from the old image has none and gets everything again.
+- **How:** the files go in as a tar over `docker exec`. The container has no capabilities, so its root cannot write files of `dev`:
+  the link and the line in the home folder are made by `dev`. Everything is made ready first in `/opt/hm/additions`, then each file gets its
+  place with a rename, in an order in which every step works. A script that is running keeps its old file.
+- **acpx** is 42 packages. `acpx-packages` has their versions and the SHA-512 that npm has for them. The machine
+  downloads them from npm's registry once, checks them, and keeps them in `~/.cache/harness-manager`. The container needs no npm.
+  In a project, acpx's folder has its version in the name, so a worker that is running is not disturbed by a later one.
+  A project that has this version already downloads nothing. **Rejected:** putting it in the `.deb`, which would grow from 0.1 to
+  13 MB for each processor; and running npm in the container, which not every base image has.
+- **Checks:** each word in the list has commands that must work as `dev` in the project. If one fails, the old files come back from
+  `/opt/hm/additions/before`, and all is done once more without that word.
+- **Cut off:** Ctrl-C before the first rename leaves the project as it was. After that, the rest takes a few seconds and runs in
+  a process group of its own, so Ctrl-C or a closed terminal does not reach it. After a power cut, a file `busy` shows how
+  far it was, and the next `hm` command puts the old state back and starts again. Until then every
+  program works, old or new.
+- **Several `hm` commands** wait for each other with a lock on the host. The later ones then find nothing to do.
+- **Time:** a project that has everything costs one `docker inspect` and one `docker exec` per command. What did not work is tried again by `hm up`
+  and `hm update` only; a download also by the others, after 10 minutes.
+- **Git:** the new credential helper works at once for agents that are running. SSH addresses are sent over HTTPS only if the
+  project has no SSH key of its own in `~/.ssh`.
+- **What cannot come this way:** newer coding tools, a new base image or packages, ports, and settings of the container.
+
 ## Git logins
 
 `/home/dev/.config` is a volume per project (`git-auth`). It holds the commit

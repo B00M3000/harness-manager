@@ -86,17 +86,22 @@ Behaviour:
 - Never change the path `/opt/hm/launch` or the arguments in `acpx`'s agent entries: acpx
   finds a saved conversation by the exact command.
 - acpx is pinned, because small versions change its command line. Update it only when
-  `acpx-test.sh` and `acpx-image-test.sh` pass with the new version.
+  `acpx-test.sh` and `acpx-image-test.sh` pass with the new version, and run `packaging/acpx-packages.sh` with it.
 - A worker gets the container's variables, never the caller's: they hold the caller's keys.
 - A worker may change files only if the caller passes `--approve-all`. Never make that
   the default, and never let a worker start workers.
 - Do not restart containers automatically: that cuts off running agents.
+- What `hm` brings into a running project may not stop, replace or break anything there. Every file is replaced by a
+  rename, the old one is kept, and it is put back if a check fails. `hm update` never fails because of a project.
 - Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.
 - Keep the plain line of the `.deb` the only plain one in `SHA256SUMS`: `hm update` in
   0.2.2 to 0.2.5 refuses the file otherwise.
 
 When you add something:
 
+- **Any feature:** say in `CHANGELOG.md` whether it reaches running projects. If it needs no restart, it must: add it to
+  the list `additions`, with a check, and to the `Dockerfile` for new images. Its test starts from a running
+  project of 0.2.2, in `packaging/upgrade-test.sh`. If it needs a restart or a new container, say that instead.
 - **A command:** add it to the `case` in `hm` and to the comment block at the top.
   Say in `suggest` in `complete.sh` what Tab offers after it.
   `usage` prints lines 2-21, so change that range if the block grows.
@@ -121,8 +126,8 @@ with only its standard library.
 Without Docker, from the repo root:
 
 ```bash
-for f in hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
-shellcheck -s bash -S error hm harness git-login claude-worker *.sh *.bash packaging/*.{sh,bash}
+for f in hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
+shellcheck -s bash -S error hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}
 python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' acpx qwen-models packaging/*.py
 packaging/docs-test.sh
 packaging/release-test.sh

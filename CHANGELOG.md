@@ -5,6 +5,18 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+- **New things reach running projects without a restart**, also those that 0.2.2 made. At its end, `hm update` puts
+  `acpx`, the model refresh for Qwen Code, Git logins made with `gh`, `gt` or `fj`, the agents' instructions and the
+  higher process limit into each running project. It is still the same container, and agents that are running go on.
+  They keep what they started with; new ones get the new things. A stopped project gets them at its next start, and
+  `hm up`, `hm enter`, `hm run` and `hm acp` bring them if they are missing.
+- `hm` checks each addition in the project. What does not work there is taken out again, and `hm` says so. `acpx`
+  is downloaded from npm once for all projects, about 13 MB, and its checksums are checked. Without network the rest comes, and
+  `hm up PROJECT` tries again.
+- `hm build` and `hm up` are now needed only for newer coding tools or a newer base image. They still
+  restart the project.
+- A project that has an SSH key of its own keeps its SSH addresses when `hm up` finds older Git logins.
+
 ## 0.2.7 - 2026-12-29
 
 - `hm up` asks before it makes the container of a running project again because its image has changed.

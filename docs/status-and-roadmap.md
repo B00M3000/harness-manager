@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Written on 2026-12-28, last changed for 0.2.6. Check the releases page and the
+Written on 2026-12-28, last changed after 0.2.7. Check the releases page and the
 latest CI run for the current state. Ignore v0.1.0: it has no files.
 
 ## Verified by CI
@@ -82,6 +82,11 @@ Added in 0.2.6, on Fedora 44 and 45 in a virtual machine with SELinux enforcing 
 On Ubuntu 24.04, with running projects from 0.2.2 and 0.2.4: `hm up` without `hm build` raises the process
 limit from 2048 to 16384, and keeps the containers and a session that is open in them. A higher limit stays.
 
+After 0.2.7: what is new reaches running projects from 0.2.2, 0.2.4, 0.2.5 and 0.2.6 with `hm update`, and from 0.1.0
+with `hm enter`, without a restart: same container, and an agent process and an open terminal in it go on. The nine directions
+of `acpx` and new models for Qwen work there. Also without network, with a damaged download, with an addition that does not work,
+with several `hm` commands at once, with Ctrl-C, after a killed `hm`, on the Python and Ubuntu bases, and on Fedora with SELinux enforcing.
+
 Added in 0.2.6, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
 checksum, a package that cannot be installed, going back to an older version, and (not on
 Fedora) an update from the published 0.2.2 to 0.2.5.
@@ -94,6 +99,7 @@ Fedora) an update from the published 0.2.2 to 0.2.5.
   and worked once Antigravity ran the command outside it
 - A worker's job of more than 10 minutes. The 150 to 400 MB for a worker were measured once, outside a container
 - Real harness logins and prompts. CI has no accounts
+- What is new in a running project, next to agents with real logins that are at work, and a real power cut in the middle of it
 - New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
 - `gh` login in the browser, and pushes to GitHub
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that
