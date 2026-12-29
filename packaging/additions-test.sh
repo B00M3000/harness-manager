@@ -79,7 +79,7 @@ said="$(hm enter broken -- echo in 2>&1)" || fail "hm enter fails because of an 
 [ "$(record broken)" = "$version failed" ] || fail "the record says: $(record broken)"
 docker exec hm-broken sh -c 'test -x /opt/hm/libexec/qwen-models && harness claude --version' || fail "the rest is gone too"
 if [ -n "$had_acpx" ]; then docker exec hm-broken acpx --version || fail "the acpx that was there before is not back"
-else docker exec hm-broken sh -c '! grep acpx-completion ~/.bashrc && ! ls /opt/hm/bin/acpx /opt/hm/skills 2>/dev/null' || fail "it was not taken out"; fi
+else docker exec hm-broken sh -c '! grep acpx-completion ~/.bashrc && ! test -e /opt/hm/bin/acpx && ! test -e /opt/hm/skills' || fail "it was not taken out"; fi
 said="$(hm enter broken -- echo in 2>&1)" && [ "$said" = in ] || fail "hm enter tries again each time: $said"
 restore; hm up "$HOME/ws/broken" >/dev/null 2>&1; complete broken "after the repair"; same broken "$was" "by an addition that did not work"
 make nothing; was="$(state nothing)"
