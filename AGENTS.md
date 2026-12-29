@@ -53,6 +53,7 @@ changing how containers, logins or Docker work.
 | `packaging/publish.sh` | Run by CI only: publishes the tested packages, which makes the tag |
 | `packaging/release-test.sh` | Tests those two with throwaway repositories and a stand-in `gh` |
 | `.github/workflows/package.yml` | CI, and publishing when `VERSION` on `main` is new |
+| `.github/workflows/next.yml`, `break-out.yml` | The CI of hm 0.3, for its own branches. Here only because GitHub refuses to publish a trial whose workflow files are not those of `main` |
 
 On a user's machine: settings are in `~/.config/harness-manager/PROJECT.env`,
 containers are `hm-PROJECT` and `hm-PROJECT-docker`, harness logins are in the

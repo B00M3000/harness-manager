@@ -1,0 +1,50 @@
+name: break-out
+# An optional extra: acts as a hostile agent and tries to get out of throwaway containers on
+# GitHub's test machines. It is for hm 0.3. next.yml, which publishes it, does not know about it.
+on:
+  workflow_dispatch:         # GitHub offers this only once the file is on the default branch
+  push:
+    branches: [break-out, redesign, next-030]    # until then
+
+permissions:
+  contents: read
+
+jobs:
+  break-out:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+        docker: ["", current]   # "current" is the version that side-by-side.sh names, otherwise the one of the test machine
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }   # the tags: the package contains the scripts of hm 0.2
+      - if: matrix.docker == 'current'
+        run: |
+          version="$(sed -n 's/^docker_version=\([0-9.]*\).*/\1/p' packaging/side-by-side.sh)"
+          curl -fsSL https://get.docker.com | sudo VERSION="$version" sh >/dev/null
+          sleep 3; docker version -f '{{.Server.Version}}' | grep -x "$version"
+      - run: shellcheck -s bash -S error packaging/break-out.sh packaging/it.sh
+      - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
+      - run: packaging/build-deb.sh
+      - run: packaging/break-out.sh
+
+  # In a virtual machine, with SELinux enforcing and firewalld on. With moby, SELinux would also hold the "control" checks.
+  fedora:
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [44-1.7, 45-1.4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: packaging/build-deb.sh
+      - run: packaging/fedora-vm.sh ${{ matrix.release }} ce break-out

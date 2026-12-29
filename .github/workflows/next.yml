@@ -1,0 +1,237 @@
+name: package 0.3
+# CI of hm 0.3, for as long as its branches are not on main. There, package.yml tests and releases hm 0.2.
+# Both files are the same on main and on trial, and they have to be: GitHub lets a workflow release only a
+# commit whose workflow files are those of main. Neither runs on the other's branches. release.sh checks it.
+# A push to trial with a new number in VERSION is a trial version, which nobody gets who does not ask for it:
+# if every job passes, and no newer commit is on trial by then, the last job publishes it and makes the tag.
+on:
+  push:
+    branches: [trial, redesign, next-030]
+  pull_request:
+    branches: [trial, redesign, next-030]
+
+permissions:
+  contents: read
+
+jobs:
+  # Fast checks, and the one .deb and .rpm that the other jobs test and that get published.
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20   # it takes 7 or 8
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # for the tags: the package contains the scripts of hm 0.2
+      - name: Unit tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh fish >/dev/null   # some tests need them
+          python3 -m unittest discover -s tests -t .
+      - name: Shell files
+        run: |
+          scripts="$(awk 'FNR==1 && /^#!.*sh/ {print FILENAME} {nextfile}' $(git ls-files))"
+          for f in $scripts; do bash -n "$f"; done
+          shellcheck -s bash -S error $scripts
+      - name: Documentation
+        run: packaging/docs-test.sh
+      - run: packaging/git-login-test.sh
+      - run: packaging/release-test.sh
+      - name: Check that VERSION has release notes, and whether it is new
+        id: version
+        run: packaging/publish.sh --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: packaging/build-deb.sh
+      - name: The scripts of hm 0.2 in the package are those of the newest 0.2
+        run: |
+          v02="$(sed -n 's/^v02=//p' packaging/build-deb.sh)"
+          newest="$(git tag --list 'v0.2.*' --sort=-v:refname | sed -n 1p)"
+          case "$v02" in *=*)   # from a commit, as long as that 0.2 is not released
+            v02="${v02%%=*}"
+            [ "$newest" != "$v02" ] && [ "$(printf '%s\n' "$v02" "$newest" | sort -V | tail -n 1)" = "$v02" ] \
+              || { echo "$newest is released. Write v02=$newest in packaging/build-deb.sh."; exit 1; }
+            echo "::warning::The package has the scripts of $v02 from a commit. It cannot be released before $v02 is."; exit ;;
+          esac
+          [ "$v02" = "$newest" ] || { echo "$newest is released. Put it into v02= in packaging/build-deb.sh, or nobody who has it can install this."; exit 1; }
+          curl -fsSL --retry 5 -o /tmp/old.deb "https://github.com/B00M3000/harness-manager/releases/download/$v02/harness-manager.deb"
+          dpkg-deb -x /tmp/old.deb /tmp/old; dpkg-deb -x dist/latest/harness-manager.deb /tmp/new
+          diff -r /tmp/old/usr/share/harness-manager /tmp/new/usr/share/harness-manager/v02
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: dist
+          if-no-files-found: error
+          overwrite: true   # when the whole run is started again
+
+  # The acpx command itself, with a made-up agent and without Docker.
+  acpx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }   # as in the shared tools
+      - run: packaging/acpx-test.sh
+
+  test:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        # agents: every tool gives work to every other through acpx. A problem with Antigravity is only a warning.
+        section: [core, isolated, git, window, "window debian:12", agents, "agents isolated", agents_restart, qwen]
+        include:
+          - { os: ubuntu-26.04, section: core }
+    name: ${{ matrix.section }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh ${{ matrix.section }}
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_REPO_TOKEN: ${{ github.token }}
+
+  bases:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        bases: [node python, go rust, java ubuntu, "fedora debian:12"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh bases ${{ matrix.bases }}
+
+  # The first rule: projects of hm 0.2 on the same machine do not notice hm 0.3. "current" has the Docker that is
+  # named in side-by-side.sh, from the start. "newest" begins with the 0.2 whose scripts the package has. Without that
+  # or a number, it is 0.2.2.
+  side-by-side:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, variant: "" }
+          - { os: ubuntu-24.04, variant: current 0.2.4 }
+          - { os: ubuntu-24.04, variant: current newest }
+          - { os: ubuntu-26.04, variant: newest }
+          - { os: ubuntu-26.04, variant: current }
+          - { os: ubuntu-26.04, variant: current newest }
+          - { os: ubuntu-24.04, variant: boot }
+          - { os: ubuntu-26.04, variant: boot }
+          - { os: ubuntu-24.04, variant: ufw newest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # for the commit of a 0.2 that is not released
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh side ${{ matrix.variant }}
+
+  # One project of hm 0.2 moves to the new setup and back, while another one keeps working. The words are those of
+  # side-by-side. Without "current", Ubuntu 24.04 has the oldest Docker that hm supports. From 0.2.5 on, there are
+  # conversations with workers of acpx.
+  move:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, variant: "" }
+          - { os: ubuntu-24.04, variant: newest }
+          - { os: ubuntu-24.04, variant: current 0.2.4 }
+          - { os: ubuntu-24.04, variant: current newest }
+          - { os: ubuntu-26.04, variant: current }
+          - { os: ubuntu-26.04, variant: current newest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/it.sh move ${{ matrix.variant }}
+
+  # install.sh and hm update on clean systems, with the scripts of 0.2 as a release before it. Debian is not promised.
+  install:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "fedora:44", "fedora:45"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # it builds packages
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: packaging/install-test.sh ${{ matrix.image }}
+
+  # The same on a real Fedora, in a virtual machine, with SELinux enforcing and firewalld on. moby is Fedora's own
+  # Docker, which also confines the containers of the machine; ce is the one that "hm setup" installs. "life" is one long
+  # story beside a project of 0.2: reloads and restarts of firewalld, both Dockers and the machine. The others are it.sh.
+  fedora:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [44-1.7 moby, 45-1.4 ce]
+        what: [life, core, isolated, side newest, move newest]
+        include:
+          - { machine: 44-1.7 ce, what: life }
+          - { machine: 45-1.4 moby, what: life }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils gpgv >/dev/null
+      - run: |
+          case "$WHAT" in
+            life) packaging/fedora-vm.sh $MACHINE old build project mine new setup beside enter tools acp inner port newport \
+                    reload direct olddocker downup moved reboot kept keptnew undo back ;;
+            *) packaging/fedora-vm.sh $MACHINE "it $WHAT" ;;
+          esac
+        env:
+          MACHINE: ${{ matrix.machine }}
+          WHAT: ${{ matrix.what }}
+
+  # Only for a new number on main or trial, and only if every job above passed. The optional break-out.yml is not
+  # one of them. It checks for the branch itself, because of the list at the top.
+  release:
+    needs: [unit, acpx, test, bases, side-by-side, move, install, fedora]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trial') && needs.unit.outputs.new == 'true' && !github.event.repository.fork
+    concurrency: release   # one at a time; the next one sees what this one published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deb, path: dist }
+      - id: publish
+        run: packaging/publish.sh dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Install from the published release
+        if: steps.publish.outputs.published != 'false'   # false: a newer commit is on the branch
+        run: |
+          tag="v$(cat VERSION)"
+          if [ "$GITHUB_REF_NAME" = trial ]; then export HM_INSTALL_VERSION="${tag#v}"; fi   # otherwise it installs the latest
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/install.sh" | bash
+          test "v$(hm version)" = "$tag"
