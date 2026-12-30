@@ -88,13 +88,17 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   has other test jobs before `release`, and has not published anything yet. No trial version came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
-**After 0.3.0, on real Docker on Ubuntu 24.04 and 26.04, and on Fedora 44 and 45:** the ways that `hm` names after a project folder was renamed, put behind a link
-or replaced while it ran, and after a lost settings file, each keep a volume in the project's Docker. `hm stop` names a job in `hm window` and what runs in the
-Docker inside. The next command waits for a setup that was cut off. `hm update tools` removes an old image only if nothing uses it. The commands of "Backup, and another machine" save a normal project with a small Postgres
-database and an isolated one, and bring them back after everything of them was removed. A Git token that was removed on real Gitea and
-Forgejo servers: Git names the command, also the second time. A program that the kernel stops at a project's memory cap: `hm window` names the cap.
-Going back after a move finds the volumes of a real 0.2. Only with stand-ins: a conversation that Claude deleted, one that ended with an error, a machine without memory,
-and old volumes that are gone.
+**After 0.3.0, on real Docker in CI:**
+
+- On Ubuntu 24.04 and 26.04, and Fedora 44 and 45: the ways that `hm` names after a project folder was renamed, put behind a link or replaced while it ran, and
+  after a lost settings file, each keep a volume in the project's Docker. `hm stop` names a job in `hm window` and what runs in the Docker inside. The next
+  command waits for a setup that was cut off. `hm update tools` removes an old image only if nothing uses it
+- On Ubuntu 24.04, and Fedora 44 and 45: the commands of "Backup, and another machine" save a normal project with a small Postgres database and an isolated one,
+  and bring them back after everything of them was removed
+- On Ubuntu 24.04: with a Git token that was removed on real Gitea and Forgejo servers, Git names the command, also the second time. When the kernel stops a program
+  at a project's memory cap, `hm window` names the cap
+- Going back after a move finds the volumes of a real 0.2
+- Only with stand-ins: a conversation that Claude deleted, one that ended with an error, a machine without memory, and old volumes that are gone
 
 **On Fedora, in the CI job `fedora`:** Fedora 44 and 45, each with Fedora's own `moby-engine` and with Docker from
 get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.8 ran
