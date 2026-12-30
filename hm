@@ -142,15 +142,17 @@ container_now() { docker inspect -f '{{.State.Running}} {{.Id}}' "hm-$1" 2>/dev/
 # Compose makes a container again if the hash of its settings or its image is another one than when it was made. hm
 # compares the same two, for the project and for its private Docker, so it knows this before. What "docker update" changed is
 # not in the hash. A newer Compose can count another hash for the same settings, and then makes it again too.
-changes() {   # NAME COMPOSE-FILES...: "PART RUNNING REASON" for each part (agent, docker) that Compose would make again
+changes() {   # NAME COMPOSE-FILES...: "PART RUNNING REASON" for each part (agent, docker) that has to be made again or started
   local name="$1" now hashes part running hash image from; shift
-  now="$(docker ps -aq --filter "label=com.docker.compose.project=hm-$name" | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.config-hash"}}|{{index .Config.Labels "com.docker.compose.image"}}|{{.Config.Image}}')"
-  [ -n "$now" ] || return 0
+  now="$(docker ps -aq --filter "label=com.docker.compose.project=hm-$name" | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.config-hash"}}|{{index .Config.Labels "com.docker.compose.image"}}|{{.Config.Image}}')" || return
   hashes="$(docker compose "$@" config --hash '*')" || return
   while IFS='|' read -r part running hash image from; do
-    if ! grep -qxF "$part $hash" <<<"$hashes"; then echo "$part $running settings"   # or it is not wanted any more
-    elif [ "$image" != "$(docker image inspect -f '{{.Id}}' "$from" 2>/dev/null)" ]; then echo "$part $running image"; fi
+    if [ -z "$part" ]; then continue
+    elif ! grep -qxF "$part $hash" <<<"$hashes"; then echo "$part $running settings"   # or it is not wanted any more
+    elif [ "$image" != "$(docker image inspect -f '{{.Id}}' "$from" 2>/dev/null)" ]; then echo "$part $running image"
+    elif [ "$running" != true ]; then echo "$part false stopped"; fi
   done <<<"$now"
+  while read -r part hash; do grep -q "^$part|" <<<"$now" || echo "$part false missing"; done <<<"$hashes"
 }
 confirm() {   # QUESTION. Without a terminal the answer is yes: scripts go on as always
   local reply; [ -t 0 ] || return 0
@@ -241,9 +243,11 @@ start_project() {
   if keep_running "$PROJECT_NAME" "$new"; then
     [[ "$before" = "true "* ]] || die "$PROJECT_NAME was not started."   # only its private Docker is running
     echo "$PROJECT_NAME goes on as it is." >&2
-  else
-    # Nobody was asked, so Compose may not make anything again for another reason, such as a network that was disconnected.
-    [ -n "$new" ] || [[ "$before" != "true "* ]] || options+=(--no-recreate)
+  elif [ -n "$new" ]; then
+    # Compose has more reasons to stop something, such as a network that was disconnected. So it is not started if all runs
+    # as it should, and it does not hear of the agents if only their private Docker is not as it should be. Not the other
+    # way round: before 2.29.3, Compose counts another hash for the project without its private Docker.
+    [ "$HM_DOCKER" != 1 ] || [[ "$new" = *agent* ]] || options+=(--no-deps docker)
     echo "Starting $PROJECT_NAME. The first time, this can take a minute." >&2
     docker compose --progress quiet "${files[@]}" up -d --no-build "${options[@]}"
   fi

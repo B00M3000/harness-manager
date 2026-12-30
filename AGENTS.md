@@ -96,7 +96,7 @@ Behaviour:
 - A worker may change files only if the caller passes `--approve-all`. Never make that
   the default, and never let a worker start workers.
 - Do not restart containers automatically: that cuts off running agents. Whatever makes a running container again asks first
-  (`keep_running` in `hm`), goes on without it after a no, and says so if there is no terminal to ask. Use Compose's own hash to decide.
+  (`keep_running` in `hm`), goes on without it after a no, and says so if there is no terminal to ask. Use Compose's own hash to decide, and do not start Compose if nothing has to change.
 - What `hm` brings into a running project may not stop, replace or break anything there. Every file is replaced by a
   rename, the old one is kept, and it is put back if a check fails. `hm update` never fails because of a project.
 - Keep SELinux and AppArmor on. Never tell users to turn them off, and never do it in a test.

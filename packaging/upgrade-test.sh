@@ -106,7 +106,7 @@ brought() {   # PROJECT
   docker exec "$c" cat /opt/hm/skills/hm-agents/SKILL.md | cmp - skills/hm-agents/SKILL.md || fail "old instructions for the agents in $1"
   # A login that was made long ago and is not accepted any more: Git deletes it, and then git-login says what to do.
   [[ "$(docker exec "$c" sh -c 'export HM_GIT_CONF=/tmp/conf GIT_TERMINAL_PROMPT=0; mkdir -p /tmp/conf/git
-    git config --file /tmp/conf/git/config credential.https://git.invalid.helper x; echo url=https://git.invalid | git credential fill' 2>&1)" \
+    git config --file /tmp/conf/git/config credential.https://git.invalid.helper "store --file=/tmp/conf/git/credentials"; echo url=https://git.invalid | git credential fill' 2>&1)" \
     = *"The login for https://git.invalid does not work any more"*"hm auth "* ]] || fail "$1 does not say that a Git login is gone"
   [ "$(limit "$1")" = 16384 ] || fail "the process limit of $1 is $(limit "$1")"
 }
@@ -187,13 +187,22 @@ if [ "$from" != 0.1.0 ]; then
   set_to HM_PORTS 3000; set_to DOCKER_MEM 5g; said="$(answer n "hm up old")" || fail "only the private Docker: $said"
   [[ "$said" = *"$settings"*"hm restarts the private Docker of old: "*"agents go on"*"Restart the private Docker of old now? [y/N]"*"old goes on as it is."* ]] || fail "other memory for Docker, and hm up said: $said"
   same_old "a no did not keep the private Docker"
+  # Without its network, Compose alone would make the agent again too. hm said that agents go on.
+  docker network disconnect hm-old_default hm-old
   inner="$(docker inspect -f '{{.Id}}' hm-old-docker)"; said="$(answer y "hm up old")" || fail "a yes for the private Docker: $said"
   [ "$(docker inspect -f '{{.Id}}' hm-old-docker)" != "$inner" ] || fail "the private Docker did not get its new memory"
   diff <(grep -v hm-old-docker <<<"$now") <(state old | grep -v hm-old-docker) || fail "a yes for the private Docker ended the agent"
+  docker network connect --alias agent hm-old_default hm-old
   inside 'for i in $(seq 30); do docker volume inspect keep >/dev/null && exit; sleep 1; done; exit 1' || fail "the project does not reach its new Docker, or its data is gone"
   now="$(state old)"; said="$(answer n "hm up old")" && [[ "$said" != *"Restart"* ]] || fail "it asks once more: $said"; same_old "hm up once more touched the project"
   said="$(answer n "HM_MEM=5g hm up $HOME/ws/bare")" || fail "a project without settings: $said"
   [[ "$said" = *"bare is running, and $settings"*"bare goes on as it is."* ]] && [ "$(bare)" = "$bare_state" ] || fail "a project without settings, $(bare): $said"
+  # Compose also stops what is running if a network has another hash, which another Compose can have counted.
+  net="$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}}{{end}}' hm-bare)"
+  docker network disconnect "$net" hm-bare; docker network rm "$net" >/dev/null
+  docker network create --label com.docker.compose.project=hm-bare --label com.docker.compose.network=default --label com.docker.compose.config-hash=another "$net" >/dev/null
+  docker network connect "$net" hm-bare; hm up "$HOME/ws/bare"
+  [ "$(bare)" = "$bare_state" ] || fail "hm up restarted a project because of its network, and did not ask"
   docker network disconnect hm-plain_default hm-plain; now="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-plain)"; hm up plain   # Compose has reasons of its own too
   [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-plain)" = "$now" ] || fail "hm up restarted a project and did not ask"
   docker network connect hm-plain_default hm-plain

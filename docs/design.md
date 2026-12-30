@@ -43,8 +43,9 @@ processes and threads.
   (`docker compose config --hash '*'`) and compares them with the labels. `docker update` does not change the labels.
   Tested with Compose 2.24.6, 2.29.1, 2.29.7, 2.40.3, 5.0.0 and 5.8.1, each after each: `hm` said every time exactly what Compose then
   did. From 2.29.1 to 2.29.7 the hash of a project with a private Docker changed, and to and from 5.0.0 every hash.
-  If nothing differs, `hm up` passes `--no-recreate`, because Compose has reasons that are not in the hash, such
-  as a network that was disconnected (seen with 2.40.3 and later). After a no it does not call Compose at all, and what is new comes as with `hm update`.
+  Compose has reasons that are not in the hash: a network that was disconnected, or one with another hash of its own. The second one stops
+  containers even with `--no-recreate`. So `hm up` does not call Compose if everything runs as it should, or after a no, and what
+  is new comes as with `hm update`. If only the sidecar is not as it should be, Compose does not hear of the project's container (`up --no-deps docker`).
 - **No memory cap by default**, at the maintainer's request. A project can then use all
   memory, so set `HM_MEM` and `DOCKER_MEM` where that matters. `none` is passed to
   Compose as 0.
