@@ -34,8 +34,17 @@ one `hm` user.
 **On Fedora**, leave SELinux and firewalld on. `hm setup` adds a zone of its own to firewalld, `hm-projects`, and never
 reloads it. Your zones, rules and the labels of your files stay as they are. Fedora's own Docker (`moby-engine`) and the one from
 Docker both work. `hm setup` stops without a change if firewalld has direct rules or uses its old iptables backend.
-New projects, also isolated ones, reach services of this machine that firewalld hides from your network, such as a database that
-listens on every address. On Ubuntu, `ufw` hides those from new projects too; without `ufw`, both your network and new projects reach them.
+
+**Services of this machine**, such as a database: while a firewall is on, new projects do not reach them, isolated ones neither. That is
+firewalld on Fedora, and `ufw` on Ubuntu. Without one, both your network and new projects reach every service that does not
+listen on `localhost` only. On Fedora, this opens port 5432 for all new projects, and not for your network:
+
+```bash
+sudo firewall-cmd --permanent --zone=hm-projects --add-port=5432/tcp && sudo firewall-cmd --reload
+```
+
+The reload drops firewall rules that you have not saved. Nothing else stops.
+
 On Ubuntu a project without Docker inside also has Docker's AppArmor profile. On Fedora it has neither that nor SELinux in its place.
 With Fedora's own Docker, an agent cannot read a file that you *moved* into a project of 0.2, only copied ones:
 `chcon -R --reference=. .` in the project folder corrects that. New projects do not have this problem.
@@ -269,8 +278,8 @@ so you log in again there. Get changes out with `git push`. **`hm rm` deletes th
 is nowhere else.
 
 This lowers the risk; it does not remove it. The project shares the kernel, can reach the
-internet, your local network and services of this machine that do not listen on `localhost` only, and can use every login you
-give it. `ufw` on Ubuntu hides such services from it, firewalld on Fedora does not.
+internet and your local network, and can use every login you give it. It also reaches services of this machine that
+do not listen on `localhost` only, unless `ufw` or firewalld is on.
 
 ## Editors
 

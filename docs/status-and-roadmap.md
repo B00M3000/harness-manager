@@ -32,8 +32,10 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   brought what is new in 0.2.8 (`acpx`, `hm-msg`, the instructions for the agents) and raised the limit from 2048 to 16384, in the same containers:
   3000 threads fit then. All of it stayed after going back to the older version
 - A project of 0.2.2 or 0.2.4 in the home folder kept its Git login when it moved to another folder with the commands that `hm` names
-- With `hm`'s firewall rules removed, on a machine that forwards packets by default, new projects reached each other. `hm setup --check` said so, the next project that started warned,
-  and `hm setup` put the rules back while everything went on
+- With `hm`'s firewall rules removed, they came back by themselves within half a minute, exactly as before, and `hm ls` said so once. Nothing restarted, and
+  no probe of the old project failed. The same in `core` after `iptables -F` for the whole machine, and there the new project had internet again
+- With the service `hm-fw` stopped, on a machine that forwards packets by default, new projects without the rules reached each other. `hm setup --check` said so, the next
+  project that started warned, and `hm setup` put the rules back while everything went on
 - A service of the machine that listens on every address: without ufw, new projects and the network reached it. With ufw, neither did
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
@@ -96,9 +98,10 @@ all the time, and the firewall had a zone, saved rules and an unsaved rule of th
 - A port that is open to the network answered from outside only after `firewall-cmd --add-port`
 - The SELinux labels of the project folder stayed, and files that were moved into it could be read. In these tests SELinux denied
   nothing to new projects or to `hm-docker`
-- With a direct rule added after `hm setup`, a reload removed `hm`'s rules. Once it was gone, `hm setup` put them back, and changed nothing else.
-  In between, the isolated project did not reach the other one
-- An isolated project reached a service of the machine that firewalld hides from the network
+- With a direct rule added after `hm setup`, a reload removed `hm`'s rules. They came back by themselves, and with the service `hm-fw` stopped, `hm setup`
+  put them back once the direct rule was gone. Nothing else changed
+- A service of the machine that firewalld hides from the network: a project of 0.2 reached it, a normal and an isolated new project did not, before and
+  after each of these reloads and restarts. The command in the README opened that port for new projects, and no other one, and not for the network
 - `hm setup` refused direct rules, and `dnf` could not put 0.2 back while `hm-docker` was on
 - The sections `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's
 
@@ -178,9 +181,8 @@ a new one without saying so; Antigravity cannot ask the coordinator multiple-cho
   first trial; they come with the first project that moves.
 - The old containers and volumes of a project that moved stay. There is no command yet that removes them.
 - `hm` does not work with Docker's nftables rules, or with Docker older than 28. With firewalld and SELinux it works only on
-  Fedora, and not when firewalld has direct rules or uses iptables. Did you add a direct rule after `hm setup`? Then the next reload
-  of firewalld removes `hm`'s rules, and new projects may reach each other. `hm setup --check` names it, and `hm setup` puts them back
-  once the direct rule is gone.
+  Fedora, and not when firewalld has direct rules or uses iptables. Did you add a direct rule after `hm setup`? Then each reload
+  of firewalld removes `hm`'s rules, and new projects may reach each other for up to half a minute. `hm setup --check` names it.
 - **On Fedora, SELinux does not hold back what is in a new project.** The user namespace and seccomp do, as on Ubuntu. But there, a project
   without Docker inside also has Docker's AppArmor profile, and on Fedora nothing takes its place. Projects of
   0.2 with Fedora's own Docker do have that extra protection. It could come later for isolated projects, which share no folder.
@@ -191,9 +193,9 @@ a new one without saying so; Antigravity cannot ask the coordinator multiple-cho
   projects are closed for some seconds.
 - At most 128 projects, with IPv4 only.
 - A VPN that starts later can use the same addresses as `hm`'s projects. `hm setup --check` names it.
-- Something that empties the firewall, such as `iptables -F`, removes `hm`'s rules. New projects then have no internet, or can reach each
-  other, until you run `hm setup`. `hm setup --check` names it, and so does a project that starts while another one runs. **Projects that run
-  already say nothing.** The machine's Docker loses its rules too, and needs a restart of its own service.
+- Something that empties the firewall, such as `iptables -F`, removes `hm`'s rules. For up to half a minute, new projects then have no internet, or can reach each
+  other. Then `hm` puts its rules back, and says so with your next command. The machine's Docker loses its rules too, and needs a restart of its own service.
+- On Fedora, `hm-projects` is one zone for all new projects. A port that you open in it is open to every one of them, also to isolated ones.
 - Both Dockers share the disk, the memory and the kernel. Give new projects a memory cap.
 ## Known security limits
 
@@ -211,8 +213,7 @@ limits below, but not the others.
 - **An escape from a normal project's `dev` user lands as you.** From root, or from an isolated
   project, it lands as an unused user.
 - **No outbound firewall.** An agent can send anything it can read to any server, and reach services
-  on the VM and your local network. On Fedora that includes services that firewalld hides from the network;
-  on Ubuntu, ufw hides them.
+  on your local network. It also reaches services on the VM that do not listen on `localhost` only, unless ufw or firewalld is on.
 - **The `docker` group equals root** on the VM, and `hm setup` adds you to it.
 - **Tools are not pinned**, so `hm update tools` trusts whatever is current.
 

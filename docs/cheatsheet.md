@@ -132,6 +132,7 @@ with `https://` and with SSH addresses.
 | This machine, on another port because 3000 is taken here | `hm set app port-=3000 port+=3001:3000` |
 | Your network | `hm set app port+=0.0.0.0:3000:3000` |
 | Your network, when this machine has a firewall | Also `sudo ufw allow 3000/tcp`, or on Fedora `sudo firewall-cmd --add-port=3000/tcp`, and again with `--permanent` |
+| The other way: new projects should reach port 5432 of this machine, on Fedora | `sudo firewall-cmd --permanent --zone=hm-projects --add-port=5432/tcp && sudo firewall-cmd --reload` |
 | Your laptop | `hm set app port+=3000`, then `ssh -L 3000:localhost:3000 your-server` |
 
 `hm ls app` shows the open ports, and `hm set app port-=3000` closes one.

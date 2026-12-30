@@ -48,7 +48,7 @@ HM_THROWAWAY=1 packaging/it.sh core
 
 | Section | Covers |
 |---|---|
-| `core` | **Every project keeps its version:** with a made-up 0.3.99, another 0.3.99 and a 0.3.98 installed over it, a running and a stopped project have the same files, container and programs; an editor, a window and a port go on; new projects get the new version. And what later versions will do: one running project gets another version and goes back, the complete older `hm` works, unused copies go away. Also `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost`, a nested memory limit, and the process limit, which counts for both together; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
+| `core` | **From the released 0.3.0:** what runs in `hm`'s Docker and its open connection to this machine notice nothing when the new package is installed, and the new firewall rules hold without `hm setup`. **Another program empties the firewall:** the rules come back by themselves, and `hm ls` says so once. **Every project keeps its version:** with a made-up 0.3.99, another 0.3.99 and a 0.3.98 installed over it, a running and a stopped project have the same files, container and programs; an editor, a window and a port go on; new projects get the new version. And what later versions will do: one running project gets another version and goes back, the complete older `hm` works, unused copies go away. Also `hm init` and what it refuses; Docker inside with a build, Compose, services on `localhost`, a nested memory limit, and the process limit, which counts for both together; `sudo`; file owners; exit codes; unchanged bytes; two accounts at once; ACP `initialize` for the three tools; ports, memory and tool updates without a restart; a restart of Docker and of the project; a container removed by hand; that no container name is shown; stop and `hm rm` |
 | `isolated` | No host mount but `hm`'s scripts; separate accounts; no `sudo`; code and home after a restart and after losing the container; Docker inside |
 | `git` | GitHub, Gitea and Forgejo: private clone, push, every kind of SSH address, logging in twice, a wrong token, a login made with `gt` or `fj` alone, `hm git` in a project made without Git, saved logins, logins that stay in their project |
 | `bases BASE...` | One or more base images: tools, compiler, `sudo`, file owners, Docker inside, restart |
@@ -115,7 +115,7 @@ The token is read-only except in `release`.
 | `side-by-side` | `it.sh side` on Ubuntu 24.04 and 26.04: from 0.2.2 and from `newest`, each also with `current`, from 0.2.4 on 24.04, with `boot` on both, and with `ufw` on 24.04 |
 | `move` | `it.sh move` on Ubuntu 24.04 with its Docker 28, from 0.2.2 and `newest`; with `current` from 0.2.4 and `newest`; and on 26.04 with `current`, from 0.2.2 and `newest` |
 | `install` | `install-test.sh` on clean Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: also a missing checksum, a package that cannot be installed, both ways between 0.2 and 0.3, and `hm update` from the published 0.2.2 to 0.2.5 (`.deb` only) |
-| `fedora` | `fedora-vm.sh` on Fedora 44 and 45. `life`, on both with Fedora's `moby-engine` and with Docker from get.docker.com: new projects beside one of 0.2, with firewall rules of the owner, while firewalld is reloaded, restarted and given a direct rule, each Docker restarts and the machine reboots; then undo. `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's |
+| `fedora` | `fedora-vm.sh` on Fedora 44 and 45. `life`, on both with Fedora's `moby-engine` and with Docker from get.docker.com: new projects beside one of 0.2, with firewall rules of the owner, while firewalld is reloaded, restarted and given a direct rule, and services of the machine that they do not reach until a port is opened for them, each Docker restarts and the machine reboots; then undo. `core`, `isolated`, `side newest` and `move newest` of `it.sh`, on 44 with `moby-engine` and on 45 with Docker's |
 | `release` | Only for a new `VERSION` on `main` or `trial`, after all others: publishes, makes the tag, then installs from it |
 
 Each run's summary page has a table of all checks.
@@ -125,7 +125,7 @@ the tagged commit, so on an older commit, or a branch that was not updated since
 still starts the old `release` job. That one waits for fewer tests and publishes before
 the files are there. To close this for a branch, merge `main` into it.
 
-After 0.3.0 is released, add a section that upgrades from it: the same containers must still be running.
+`core` begins with the released 0.3.0. It does not make a project with that version yet. Add that before a release that changes something in projects.
 
 ## How a version says what projects need
 

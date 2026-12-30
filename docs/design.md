@@ -48,10 +48,17 @@ machine's Docker, and shares nothing else with it: socket `/run/hm-docker.sock`,
 - **Addresses** come from 10.213.0.0/16, or the next free range up to 10.254. The choice is in `/etc/hm/net` and stays,
   because existing networks have addresses from it.
 - **Other programs can remove these rules**, such as `iptables -F`, or firewalld after a direct rule. Then projects have no internet or can
-  reach each other, and everything else goes on. So `hm setup` looks at the rules each time and puts them back with `hm-fw up`, without a
-  restart. Only root can look at them, and other commands never ask for a password. So a project that starts tries whether it reaches
-  `portd.py` in up to three others, and warns. That takes half a second, so a project that runs already is not tried.
-- **Rejected for now:** a timer that puts the rules back by itself. It would change the firewall without a question.
+  reach each other, and everything else goes on. So the service `hm-fw` runs `hm-fw watch`. It looks every half minute, which takes about
+  40 ms, and puts back what is `hm`'s own. Nothing restarts. `hm-docker.service` starts it, and a stop of that one does not stop it, because
+  projects go on then. `hm-fw down`, which the undo and the packages run, stops it first. A lock on `/etc/hm/net` keeps both apart.
+- **It changes nothing of others.** Whether the machine forwards packets at all is not a rule of `hm`: when that is turned off, it only says so, and
+  `hm setup` turns it on after a yes. The rules of the machine's Docker, which `iptables -F` also removes, only come back with a restart of that Docker.
+- **You learn of it with your next command.** The service has no terminal, so it writes a line to `/var/lib/harness-manager/firewall`. `hm`
+  says it once on stderr: on a terminal, or in `hm ls`. An editor or a script would swallow it. What could not be put back is a warning with every command.
+- **Rejected:** a systemd timer. It writes several lines to the journal each time, also when all is well. **Rejected:** `nft monitor`, which acts at once.
+  It is another program to depend on, and it sees each change that Docker makes.
+- **A project that starts** still tries whether it reaches `portd.py` in up to three others, and warns. That takes half a second, so a
+  project that runs already is not tried.
 - **Rules of yours in `DOCKER-USER`** do not count for new projects, because `HM-FORWARD` comes first there and ends with
   "accept". Behind them, Docker's own rules would drop everything. `hm setup` says so when it finds any.
 - **Old projects** keep the unchanged scripts of 0.2, in the folder `v02` of the package. They are from the newest 0.2, and
@@ -115,7 +122,7 @@ beginning, because a mount can never change without a new container.
   root inside undoes the read-only mount. `break-out.sh` tries it.
 - **A later `hm` works with older scripts.** What `hmlib/` starts in `/opt/hm` keeps its names and arguments. For a project that cannot
   move at all, the copy has the host side too: `/var/lib/harness-manager/versions/ID/hm` is a complete older `hm`. The scripts of 0.2 are not in it.
-- **Not part of a version:** `hm-fw`, the service file and the AppArmor profile. A machine has them once, from the newest package, and the profile keeps its
+- **Not part of a version:** `hm-fw`, the service files and the AppArmor profile. A machine has them once, from the newest package, and the profile keeps its
   name. Docker reads `seccomp.json` only when it makes a container. A port gets `relay.js` as an argument and the
   tools container is gone after a minute, so neither needs a copy to stay.
 - **Nothing is cleaned up yet.** Later, `hm update` may remove a copy when no settings file names it and no project ran with it since its last
@@ -559,18 +566,25 @@ firewalld has its own nftables table. It refuses what no zone of it allows, even
 
 - **`hm-fw` adds one zone**, `/etc/firewalld/zones/hm-projects.xml`, with every bridge of `hm` in it (`hmbr+`) and the target
   `ACCEPT`, as Docker does for its bridges. It lets projects out. What keeps them apart is still `HM-FORWARD`.
+- **The machine itself is closed.** The target also counts for servers of the machine, so with it alone projects reached what firewalld hides from
+  the network. That was so in 0.3.0, and still is for containers of the machine's Docker. Now the zone allows names (DNS) and has a rich
+  rule that refuses the rest. Its priority, 32767, puts it behind everything that the owner allows in the zone, so `--add-port` opens
+  a port. It counts for new connections to the machine only. With such a rule there is no need for a policy of `hm`'s own, which firewalld would only take up
+  with a reload.
+- **IPv6:** projects have none, but root in one can give itself an address on its bridge. The rule in `trusted` is for `hm`'s IPv4 addresses only, as that zone may
+  have interfaces of the owner. So one rule of `ip6tables` drops what comes from `hm`'s bridges to the machine.
 - **`hm` never reloads firewalld.** firewalld takes up a new zone only then, but a reload drops every rule that the owner
   has not saved. So until the owner, an update or a reboot does it, its zone `trusted` has the bridges, in memory only. There
-  they are called `hmb+`: one name in two zones is a conflict, and `firewall-cmd --runtime-to-permanent` could save it.
+  they are called `hmb+`: one name in two zones is a conflict, and `firewall-cmd --runtime-to-permanent` could save it. The two rules for the machine
+  itself are there too, for `hm`'s addresses only.
+- **While firewalld runs, `hm-fw` gives it the zone with `firewall-cmd --permanent`.** It does not notice a file that something else
+  puts into its folder, and would later write over it. This needs no reload.
 - **`hm`'s Docker does not see firewalld.** Docker makes a zone and a policy there and reloads it, also when it writes no
   firewall rules. A drop-in for `hm-docker.service`, only in the `.rpm`, gives it an address for D-Bus where nothing is.
 - **Refused:** direct rules, and `FirewallBackend=iptables`. In both cases a reload of firewalld empties iptables. Docker writes
-  its rules again, but `hm`'s would be gone, and projects could reach each other.
+  its rules again at once, but `hm`'s would be gone for up to half a minute each time.
 - **Ports** of new projects go through `docker-proxy`, a program on the machine. So firewalld counts for them, as ufw does.
-- **Less closed than Ubuntu with ufw:** the target `ACCEPT` also counts for the machine itself. So projects, also isolated ones, reach
-  servers of the machine that firewalld hides from the network. ufw hides them from projects too. This is like containers of the machine's Docker. A policy of `hm`'s own that
-  refuses them could come later.
-- **`hm setup --undo`** removes the zone file and the entry in `trusted`. In memory, the empty zone stays until the next reload.
+- **`hm setup --undo`** removes the zone file, also with ports that you added to it, and what is in `trusted`. In memory, the empty zone stays until the next reload.
 
 **SELinux stays enforcing, but does not hold back what is in a new project.** `hm-docker` runs without Docker's option
 `selinux-enabled`, as Docker's own packages do. The user namespace and seccomp hold projects back, as on Ubuntu. There, a project
@@ -589,7 +603,8 @@ A `.deb` for Ubuntu and an `.rpm` for Fedora put everything in `/usr/share/harne
 AppArmor profile, only the `.rpm` the drop-in for firewalld, and zsh looks for its completion in another folder on each. The `.deb` cannot install Docker from
 `postinst`, since apt holds its lock then, so `hm setup` does that. Both raise the kernel's limit
 on file watchers, which all projects share, and never lower it. They bring `hm-docker.service`, which
-stays off until `hm setup`. An update never restarts it, and removing the package stops it and keeps its data.
+stays off until `hm setup`. An update never restarts it, only the small `hm-fw.service`, so that the
+firewall rules of the new version hold. Removing the package stops both and keeps the data.
 The build takes the scripts of 0.2 from the tag in `v02` of `build-deb.sh`.
 
 `install.sh` and `hm update` check a SHA-256 file from the same release: that catches damaged downloads, not a

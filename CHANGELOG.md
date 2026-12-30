@@ -5,6 +5,27 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+### Upgrade notes
+
+Do you have 0.3.0 with new projects? Then `hm update` is all you need. It restarts no project and no Docker, and every connection that is open stays open.
+You do not need `hm setup`.
+
+- **On Fedora, new projects no longer reach services of this machine**, such as a database, a proxy or a model server. firewalld hides them from your
+  network, and 0.3.0 still let projects in, isolated ones too. This starts with the update, for new connections. A project also no longer reaches ports of
+  other projects through this machine's address. Do your projects use such a service? This opens port 5432 for all of them:
+  `sudo firewall-cmd --permanent --zone=hm-projects --add-port=5432/tcp && sudo firewall-cmd --reload`.
+  The reload drops firewall rules that you have not saved.
+- What stays: the internet, names, your local network, `localhost` in a project with everything that runs in its Docker, and opened ports. Projects of 0.2 and
+  Ubuntu do not change: `ufw` hides such services from new projects already, and without `ufw` they reach them as before.
+
+### Fixed
+
+- **`hm` puts its own firewall rules back** when another program removes them, such as `iptables -F` or a firewall tool that starts later. In 0.3.0,
+  new projects then had no internet or could reach each other until you ran `hm setup`, and nobody said so. Now it takes half a minute at most, nothing restarts, and
+  your next `hm` command says that it happened. `hm` changes no rules of anybody else. A small service, `hm-fw`, does this. `hm setup --undo` and removing the
+  package stop it.
+- If `hm` cannot repair its rules, every `hm` command says what is wrong and what to do. `hm setup --check` also shows what happened before.
+
 ## 0.3.0 - 2026-12-29
 
 Every project is now one container that is made once and kept. Tools, ports and memory change

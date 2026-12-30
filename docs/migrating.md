@@ -72,12 +72,16 @@ It stops without a change if something does not fit, such as an older Docker. Up
 restarts the containers of your old projects, so do that when no agent works.
 
 On Fedora, it also stops if firewalld has direct rules, or `FirewallBackend=iptables` in `/etc/firewalld/firewalld.conf`. A
-reload of firewalld would then remove the rules that keep new projects apart. Rich rules and policies do the same as direct rules
+reload of firewalld would then remove the rules that keep new projects apart, until `hm` puts them back. Rich rules and policies do the same as direct rules
 and are fine. SELinux and firewalld stay on. `hm` adds one zone to firewalld and does not reload it, so your old projects and your rules do not notice.
 
-New projects, also isolated ones, reach services of this machine, except those that listen on `localhost` only. On Fedora that includes
-services that firewalld hides from your network. On Ubuntu, `ufw` hides them from new projects too. Without `ufw`, your
-network reaches them as well.
+**New projects do not reach services of this machine**, such as a database, while firewalld (Fedora) or `ufw` (Ubuntu) is on. Your
+old projects do on Fedora, so look at this before you move one. This opens port 5432 for all new projects, and not for your network:
+
+    sudo firewall-cmd --permanent --zone=hm-projects --add-port=5432/tcp && sudo firewall-cmd --reload
+
+The reload drops firewall rules that you have not saved. Without a firewall, both your network and new projects reach every
+service that does not listen on `localhost` only.
 
 ## 2. Try it with a second clone
 

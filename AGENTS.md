@@ -28,6 +28,7 @@ changing how containers, logins or Docker work.
 | `hmlib/old.py` | Projects of hm 0.2: finds them, and hands their commands to the scripts of 0.2 |
 | `hmlib/oldcommands.py` | The commands of 0.2 for new projects. They keep working until at least 1.0 |
 | `hmlib/move.py` | `hm update PROJECT` and `--undo PROJECT`: moves one project of 0.2, and takes it back |
+| `hmlib/firewall.py` | Says once that another program removed hm's firewall rules |
 | `hmlib/update.py`, `disk.py` | `hm update`; checks for free disk space |
 | `hmlib/gitcmd.py` | `hm git`, and the Git questions that `hm init` shares with it |
 | `hmlib/gitauth.py`, `accounts.py` | Git logins; harness accounts |
@@ -55,7 +56,7 @@ changing how containers, logins or Docker work.
 | `packaging/made-up.sh` | Makes a later version that nobody will release, for tests |
 | `packaging/hm-docker.service` | The Docker service for `hm`'s projects |
 | `packaging/hm-docker-fedora.conf` | An addition to that service, in the `.rpm` only: hides firewalld from it |
-| `packaging/hm-fw` | Its firewall rules, and on Fedora its zone in firewalld |
+| `packaging/hm-fw`, `hm-fw.service` | Its firewall rules, and on Fedora its zone in firewalld; puts them back when another program removes them |
 | `packaging/apparmor-profile` | Installed as `/etc/apparmor.d/harness-manager` by the `.deb` only. Lets the Docker inside work; it is no protection |
 | `packaging/it.sh` | Tests on real Docker, in sections |
 | `packaging/side-by-side.sh`, `side-by-side.py` | Its section `side`: a real 0.2 project does not notice 0.3; the probes for that |
