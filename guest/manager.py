@@ -272,7 +272,7 @@ def ended(name, code, memory):
     if code:
         settle()
     killed, capped = (now > before for now, before in zip(out_of_memory(), memory))
-    if code == -signal.SIGKILL and killed:
+    if code in (-signal.SIGKILL, 128 + signal.SIGKILL) and killed:   # the second one from a tool that started itself once more
         project = safe(os.environ.get("HM_PROJECT") or os.uname().nodename)
         if capped and has_cap():
             return f"{name} was stopped because {project} reached its memory cap. More for it, without a restart, on the machine:\nhm set {project} memory=SIZE"

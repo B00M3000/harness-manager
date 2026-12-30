@@ -87,6 +87,12 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   has other test jobs before `release`, and has not published anything yet. No trial version came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
+**After 0.3.0, on real Docker on Ubuntu 24.04 and 26.04:** the commands of "Backup, and another machine" save a normal project with a small Postgres
+database and an isolated one, and bring them back after everything of them was removed. A Git token that was removed on real Gitea and
+Forgejo servers: Git names the command, also the second time. A program that the kernel stops at a project's memory cap: `hm window` names the cap.
+Going back after a move finds the volumes of a real 0.2. Only with stand-ins: a conversation that Claude deleted, one that ended with an error, a machine without memory,
+and old volumes that are gone.
+
 **On Fedora, in the CI job `fedora`:** Fedora 44 and 45, each with Fedora's own `moby-engine` and with Docker from
 get.docker.com, in virtual machines with SELinux enforcing and firewalld on. A project of 0.2.8 ran
 all the time, and the firewall had a zone, saved rules and an unsaved rule of the owner:
@@ -140,7 +146,9 @@ kernel refuses it a new `/sys`. It starts with `-v /sys:/sys`, and the attempts 
 - New models for Qwen Code from a real LiteLLM, vLLM or other server, and an answer over https
 - Break-out attempts from an isolated project with Docker inside, and through holes in the kernel. Break-out attempts
   from a new project against the old ones, other than reaching their ports
-- `gh` login in the browser, and pushes to GitHub
+- `gh` login in the browser, and pushes to GitHub. A GitHub login that has expired: only with a stand-in for `gh`
+- Signing in without a browser, with real accounts, and `agy login --no-browser`
+- A backup that really goes to another machine: the test removes everything and brings it back on the same one
 - Git with a browser login of `fj` or `gt` (OAuth). `fj auth login` needs a browser that can reach port
   26218 inside the container, so use `fj --host URL auth add-token`
 - Zed, or any other real editor

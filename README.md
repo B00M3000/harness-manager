@@ -140,7 +140,7 @@ start `hm window` inside your own tmux, copied text only reaches your clipboard 
 `set -s set-clipboard on` in that machine's `~/.tmux.conf`; `hm` does not edit it.
 
 After a restart of the project
-or the machine, the chooser lists the conversations that were cut off. Enter continues one.
+or the machine, and when a tool ended with an error, the chooser lists the conversations that were cut off. Enter continues one.
 Nothing starts by itself.
 
 **Usage:** the last line shows the account, the model, how full the context is, and

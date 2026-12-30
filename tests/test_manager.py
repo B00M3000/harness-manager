@@ -274,22 +274,26 @@ class ChooserTest(unittest.TestCase):
         machine = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         cap, none = 1 << 28, machine // 4096 * 4096   # hm gives a project without a cap the size of the machine
         for count, (after, limit, says) in enumerate((((4, 3), cap, "because app reached its memory cap."), ((4, 2), cap, "because the machine ran out of memory."),
-                                                      ((4, 3), none, "because the machine ran out of memory."), ((3, 2), cap, "by signal 9.")), 1):
+                                                      ((4, 3), none, "because the machine ran out of memory."), ((3, 2), cap, "by signal 9."),
+                                                      ((4, 3), cap, "stopped because app reached its memory cap.")), 1):
             with self.subTest(says=says, after=after):
+                end = "exit 137" if says.startswith("stopped") else "crash"
                 self.memory(3, 2, limit)
                 d = self.start(columns=100)
                 d.press("c")
                 self.last(count)
                 d.see("RUNNING")
                 self.memory(*after, limit)
-                d.type("crash")
-                screen = d.see("claude@work was stopped", "Enter continues it")
+                d.type(end)
+                screen = d.see("claude@work was stopped", "x Close")
                 self.assertIn(says, " ".join(screen.split()))
                 (self.assertIn if "memory" in says else self.assertNotIn)("\n hm set app memory=SIZE\n", screen)
-                d.press("f")
-                d.see("Forget claude@work?")
-                d.type("y")
-                d.gone("Cut off")
+                if end == "crash":
+                    d.see("Enter continues it")
+                    d.press("f")
+                    d.see("Forget claude@work?")
+                    d.type("y")
+                    d.gone("Cut off")
                 d.press("x")
 
     def test_out_of_memory_on_a_phone(self):
