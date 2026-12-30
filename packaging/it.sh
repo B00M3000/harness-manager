@@ -126,10 +126,41 @@ from_0_3_0() {   # its firewall rules opened this machine to projects on Fedora,
   check "back to 0.3.0" put_package "$t/harness-manager.$pkg"
   same "that ends the service" "inactive gone" bash -c "echo \"\$(systemctl is-active hm-fw) \$(ls /usr/lib/systemd/system/hm-fw.service 2>/dev/null || echo gone)\""
   check "its own firewall rules are complete" fw check
+  if [ $pkg = rpm ]; then   # now as after a restart of the machine: firewalld has read the zone of 0.3.0, and there is a port of the owner in it
+    sudo firewall-cmd -q --permanent --delete-zone=hm-projects; fw up; sudo firewall-cmd -q --reload
+    sudo firewall-cmd -q --permanent --zone=hm-projects --add-port=7011/tcp; sudo firewall-cmd -q --reload
+    same "0.3.0 lets projects reach services of this machine" open open 7010
+  fi
   check "the new package again" put_package ./dist/harness-manager[-_]*."$pkg"
   check "its rules too" retry 15 fw check
+  if [ $pkg = rpm ]; then
+    refuses "it closes a zone that firewalld uses already" "refused|unreachable" open 7010
+    check "and keeps the port of the owner" sudo firewall-cmd --zone=hm-projects --query-port=7011/tcp
+    check "also in the file" sudo firewall-cmd --permanent --zone=hm-projects --query-port=7011/tcp
+  fi
   same "nothing restarted at all" "$last" bash -c "echo \"\$(systemctl show hm-docker -p MainPID) \$(docker inspect -f '{{.State.StartedAt}}' before)\""
   docker rm -f before >/dev/null; docker network rm before >/dev/null; kill "$n"
+}
+backends() {   # hm-fw with both kinds of iptables, in a network of its own. This machine and its Dockers do not notice
+  local kind name; [ $pkg = deb ] || return 0   # Fedora has only one kind
+  for kind in nft legacy; do
+    mkdir "$t/$kind"; for name in iptables iptables-save iptables-restore; do ln -s "$(command -v "${name/iptables/iptables-$kind}")" "$t/$kind/$name"; done
+    ln -s /bin/true "$t/$kind/systemctl"   # "down" would stop the real service
+    sudo unshare -n "$t/$kind/iptables" -S >/dev/null 2>&1 || { note "iptables-$kind" "this kernel does not have it"; continue; }
+    check "the firewall rules with iptables-$kind" sudo unshare -n env PATH="$t/$kind:$PATH" bash -xeuc '
+      fw=/usr/share/harness-manager/hm-fw; rules() { iptables-save | grep -v "^[#:]"; }
+      iptables --version | grep "$1"; iptables -A FORWARD -s 192.0.2.9 -j ACCEPT; iptables -t nat -A POSTROUTING -s 192.0.2.0/24 -j MASQUERADE
+      $fw up; $fw check; good="$(rules)"
+      for _ in 1 2 3; do
+        iptables -F HM-FORWARD; iptables -D DOCKER-USER -j HM-FORWARD; iptables -t nat -D POSTROUTING -s "$(sed -n s/HM_NET=//p /etc/hm/net).0.0/16" ! -o hmbr+ -j MASQUERADE
+        if $fw check; then exit 1; fi
+        $fw own; $fw check; diff <(echo "$good") <(rules)
+      done
+      iptables -F; $fw own; $fw check
+      iptables-save > "$2"; iptables-restore --noflush < "$2"; $fw down   # now some are there twice
+      if rules | grep -E "hmbr|HM-"; then exit 1; fi
+      rules | grep 192.0.2.0' _ "${kind/nft/nf_tables}" "$t/$kind/saved"
+  done
 }
 flushed() {   # another program empties the firewall, and nobody runs hm
   local n; n="$(facts proj '{{.State.StartedAt}}')"
@@ -278,7 +309,7 @@ C
   check "one project in full" full
   same "nothing restarted" "$n" facts proj '{{.State.StartedAt}}'
 
-  echo "== another program empties the firewall"; flushed
+  echo "== another program empties the firewall"; backends; flushed
 
   echo "== stop, restart, Docker restarts"
   refuses "hm stop asks, and no terminal means no" "nothing was changed" hm stop proj
