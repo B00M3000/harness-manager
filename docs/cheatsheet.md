@@ -69,7 +69,7 @@ no network. Run `hm update` again; it restarts nothing. The same goes for "hm-ms
   start it. It does not say so. If the settings file does not exist yet, make it with `{"cleanupPeriodDays": 365}` in it.
 - **More memory:** write the same into `app.env` too (`HM_MEM=12g`, and `DOCKER_MEM=12g` for the private Docker). It counts from the
   next restart. Until then `hm up app` asks if it may restart the project, and you can say no.
-- **An update of Docker restarts every project, and that ends the agents.** On Ubuntu, `docker-ce` is what `hm setup` installs. With
+- **An update of Docker can restart every project, and that ends the agents.** On Ubuntu, `docker-ce` is what `hm setup` installs. With
   Ubuntu's own Docker the names are `docker.io containerd`. When your agents are done: `sudo apt-mark unhold` with the same names, then
   update. On Fedora, update without the option.
 - **Before a restart,** let workers finish: jobs that wait in a queue are lost. In a new conversation instead of the same one,
