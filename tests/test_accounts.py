@@ -1,6 +1,7 @@
 """Accounts on this machine and in an isolated project. The fake Docker runs `docker exec` commands for
 real, in a folder that stands for the project's volume. gpg and tar are the real ones."""
 import contextlib
+import errno
 import io
 import json
 import os
@@ -138,6 +139,15 @@ class AccountsTest(Base):
         with self.assertRaisesRegex(HmError, "no account claude@nope"):
             self.hm("unset", "claude@nope", "X")
         self.assertFalse((self.root / "claude/nope").exists())
+
+    def test_a_full_disk(self):
+        for key, value in (("ANTHROPIC_AUTH_TOKEN", KEY), ("ANTHROPIC_BASE_URL", "https://router.example")):
+            with self.subTest(key), mock.patch.object(accounts.json, "dump", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+                with self.assertRaises(HmError) as e:
+                    self.hm("set", "claude@router", key, stdin=value + "\n")
+                self.assertEqual(str(e.exception), f"There is no space left for {self.root}. Free some space there first.")
+                self.assertEqual(os.listdir(self.root / "claude/router"), [])
+        self.no_secrets(KEY)
 
     def test_bad_input(self):
         for argv, stdin, why in ((("claude@router", "BAD-KEY"), "x\n", "Bad key name"), (("claude@router", f"KEY={KEY}"), "x\n", "never part of the command"),

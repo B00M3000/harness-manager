@@ -615,6 +615,13 @@ class Lost(ProjectTest):
         self.docker.on("container inspect hm-app", out=json.dumps([found]))
         self.assertIn("--no-docker --memory 1024m --ports", project.lost("app"))
 
+    def test_with_little_disk_space(self):
+        """Without this, the first two commands work and the last one does not, and then hm does not know the project at all."""
+        self.lose()
+        self.assertNotIn("free", project.lost("app"))
+        with mock.patch.object(disk, "free", lambda *_: 5 << 30):
+            self.assertIn("in it stay. The last one needs 10 GB of free disk space, and 5.0 GB is free: free some first.\n    docker ", project.lost("app"))
+
     def test_isolated(self):
         self.lose(**{"hm.isolated": "1"})
         text = project.lost("app")

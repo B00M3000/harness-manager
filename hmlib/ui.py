@@ -68,8 +68,8 @@ def clean(text):
 
 
 def _fold(text, stream, start="", indent=""):
-    """The text for this stream. On a terminal lines break between words, but never in a command, because
-    that is copied. start comes before the first line, and indent before all others."""
+    """The text for this stream. On a terminal lines break between words, but never in a command or in a line that begins
+    with four spaces, because those are copied. start comes before the first line, and indent before all others."""
     text = clean(text)
     if not terminal(stream):
         return text
@@ -80,7 +80,7 @@ def _fold(text, stream, start="", indent=""):
     for line in text.split("\n"):
         inner = line[:len(line) - len(line.lstrip(" "))]
         lines += textwrap.wrap(line.strip(" "), room - 2, initial_indent=indent + inner, subsequent_indent=indent + inner,
-                               break_long_words=False, break_on_hyphens=False) if "   " not in line.strip() else [indent + line]
+                               break_long_words=False, break_on_hyphens=False) if "   " not in line.strip() and len(inner) < 4 else [indent + line]
         lines += [] if line.strip() else [""]
     text = "\n".join(lines).replace("\0", " ")
     text = re.sub("\1(.*?)\2", lambda m: paint(m[1], "cyan", stream), text)

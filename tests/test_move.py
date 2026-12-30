@@ -566,16 +566,28 @@ class Merging(MoveTest):
 
     def test_what_claude_does_not_get(self):
         """You signed in at app-try first, so these files are on both sides. A list of names does not say what that means."""
-        self.machine.volume("hm-accounts", {"claude/work/.claude.json": '{"mcpServers": {"db": {}}}', "claude/work/settings.json": '{"hooks": {}}',
-                                            "claude/default/history.jsonl": "old\n", "qwen/default/settings.json": "{}"})
+        servers, rules = '{"mcpServers": {"db": {}}}', '{"hooks": {"Stop": [1]}, "permissions": {"allow": ["Read"]}}'
+        self.machine.volume("hm-accounts", {"claude/work/.claude.json": servers, "claude/work/settings.json": rules, "claude/default/settings.json": '{"hooks": {"Stop": [1]}}',
+                                            "claude/default/.claude.json": '{"projects": {"/ws/app": {"mcpServers": {"db": {}}}}}', "claude/default/history.jsonl": "old\n",
+                                            "qwen/default/settings.json": rules, "claude/broken/settings.json": "[1"})
         self.new({"claude/work/.claude.json": '{"userID": "1"}', "claude/work/settings.json": '{"model": "opus"}', "claude/default/settings.json": '{"model": "opus"}',
-                  "claude/default/history.jsonl": "new\n", "qwen/default/settings.json": '{"a": 1}'})
+                  "claude/default/.claude.json": '{"projects": []}', "claude/default/history.jsonl": "new\n", "qwen/default/settings.json": '{"a": 1}', "claude/broken/settings.json": "{}"})
         text = " ".join(self.move().split())
-        self.assertIn("Claude's MCP servers and hooks and permission rules from the old setup are not active in claude@work", text)
-        self.assertIn(f"copy what you miss from .claude.json and settings.json in {self.data}/from-0.2/claude/work into the same file in {self.accounts}/claude/work", text)
-        self.assertIn("Claude's hooks and permission rules from the old setup are not active in claude@default", text)
-        self.assertEqual(text.count("not active in"), 2)
-        self.assertEqual((self.data / "from-0.2/claude/work/.claude.json").read_text(), '{"mcpServers": {"db": {}}}')
+        self.assertIn("From the old setup, these of Claude are not active in claude@work, because it has files of its own already: MCP servers, hooks, permission rules. Nothing is lost: "
+                      f"copy what you miss from .claude.json and settings.json in {self.data}/from-0.2/claude/work into the same file in {self.accounts}/claude/work", text)
+        self.assertIn("not active in claude@default, because it has files of its own already: MCP servers, hooks. Nothing", text)
+        self.assertIn("not active in claude@broken, because it has files of its own already: hooks, permission rules. Nothing", text)   # hm cannot see what is in it
+        self.assertEqual(text.count("not active in"), 3)
+        self.assertEqual((self.data / "from-0.2/claude/work/.claude.json").read_text(), servers)
+
+    def test_claude_misses_nothing(self):
+        """After a sign-in in both setups, .claude.json is always different. Without MCP servers in the old one, or after you have copied them, nothing is missing."""
+        self.machine.volume("hm-accounts", {"claude/work/.claude.json": '{"userID": "1", "projects": {"/ws/app": {"mcpServers": {}}}}', "claude/work/settings.json": '{"model": "opus", "hooks": {}}',
+                                            "claude/default/.claude.json": '{"mcpServers": {"db": {}}}'})
+        self.new({"claude/work/.claude.json": '{"userID": "2"}', "claude/work/settings.json": '{"model": "sonnet"}', "claude/default/.claude.json": '{"userID": "2", "mcpServers": {"db": {}, "x": {}}}'})
+        text = self.move()
+        self.assertIn("are not the same", text)
+        self.assertNotIn("not active", text)
 
     def test_claude_gets_everything(self):
         self.assertNotIn("not active", self.move())

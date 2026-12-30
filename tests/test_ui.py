@@ -134,6 +134,15 @@ class Pieces(unittest.TestCase):
             screen = mock.Mock(isatty=lambda: True)
             self.assertEqual([ui.home(p, screen) for p in ("/home/me/ws", "/home/me", "/home/mean", "/srv")], ["~/ws", "~", "/home/mean", "/srv"])
 
+    def test_a_line_to_copy_is_never_broken(self):
+        """Broken after "rm LINK &&", it would remove the link and put nothing in its place. Half a line in /etc/fstab is a mistake there."""
+        screen = mock.Mock(isatty=lambda: True, encoding="utf-8")
+        copy = ["    rm /home/me/ws/app && mkdir /home/me/ws/app && sudo mount --bind /mnt/big/app /home/me/ws/app", "    /mnt/big/app /home/me/ws/app none bind,nofail 0 0"]
+        with mock.patch.object(ui, "width", return_value=40), mock.patch.dict(os.environ, NO_COLOR="1"):
+            lines = ui._fold("\n".join(["You moved it yourself, so put a folder there:", copy[0], "To keep it, add this line to /etc/fstab, please:", copy[1]]), screen).split("\n")
+        self.assertEqual([line for line in lines if line.startswith("    ")], copy)
+        self.assertLess(max(len(line) for line in lines if line not in copy), 40)
+
     def test_a_command_is_never_broken(self):
         screen = mock.Mock(isatty=lambda: True, encoding="utf-8")
         with mock.patch.object(ui, "width", return_value=40), mock.patch.dict(os.environ, NO_COLOR="1"):

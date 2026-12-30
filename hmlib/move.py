@@ -405,17 +405,31 @@ def _import_first(volumes):
     return "" if volumes == [] else f"Its private Docker is empty.{had} {when} the app runs, start only the database and import your export: hm help migrate, step 4."
 
 
+def _claude_has(file):
+    """{what: its entries} in a file of Claude's. None if hm cannot read it: agents write these files, so they can hold anything."""
+    try:
+        data = json.loads(accounts.read_some(str(file)))
+        if str(file).endswith("/settings.json"):
+            return {"hooks": dict(data.get("hooks") or {}), "permission rules": dict(data.get("permissions") or {})}
+        places = {"": data, **(data.get("projects") or {})}
+        return {"MCP servers": {(place, name): its for place, there in places.items() for name, its in (there.get("mcpServers") or {}).items()}}
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        return None
+
+
 def _claude_differs(differ):
-    """What is in these files does not work after the move, and a list of names does not tell that."""
-    found = {}
-    for path in differ:
-        m = re.fullmatch(rf"claude/({accounts.ACCOUNT})/(\.claude\.json|settings\.json)", path)
-        if m:
-            found.setdefault(m[1], []).append(m[2])
-    for account, files in found.items():
-        what = " and ".join((["MCP servers"] if ".claude.json" in files else []) + (["hooks and permission rules"] if "settings.json" in files else []))
-        ui.note(f"Claude's {what} from the old setup are not active in claude@{account}, because it has files of its own already. Nothing is lost: "
-                f"copy what you miss from {' and '.join(sorted(files))} in {_kept_dir()}/claude/{account} into the same file in {accounts._root()}/claude/{account}")
+    """What is in these files does not work after the move, and a list of names does not tell that. Only what is missing now:
+    after a sign-in on both sides, .claude.json is always different."""
+    for account in dict.fromkeys(path.split("/")[1] for path in differ if path.startswith("claude/")):
+        files, what = [], []
+        for file, all_of_it in ((".claude.json", ["MCP servers"]), ("settings.json", ["hooks", "permission rules"])):
+            if f"claude/{account}/{file}" in differ:
+                had, has = _claude_has(_kept_dir() / "claude" / account / file), _claude_has(f"{accounts._root()}/claude/{account}/{file}") or {}
+                missing = all_of_it if had is None else [name for name, its in had.items() if any(has.get(name, {}).get(k) != v for k, v in its.items())]
+                files, what = files + [file] * bool(missing), what + missing
+        if what:
+            ui.note(f"From the old setup, these of Claude are not active in claude@{account}, because it has files of its own already: {', '.join(what)}. Nothing is lost: "
+                    f"copy what you miss from {' and '.join(files)} in {_kept_dir()}/claude/{account} into the same file in {accounts._root()}/claude/{account}")
 
 
 def _done(p, differ, sign_in, docker_note=""):

@@ -129,9 +129,14 @@ def change_key(root, tool, account, key, value):
             raise ValueError(f"{tool}@{account} has no {key}.")
         keys[key] = value
         temp = f".hm-env.json.{os.getpid()}"
-        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=at), "w", encoding="utf-8") as f:
-            json.dump({k: v for k, v in keys.items() if v is not None}, f, indent=2)
-        os.replace(temp, ".hm-env.json", src_dir_fd=at, dst_dir_fd=at)
+        try:
+            with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=at), "w", encoding="utf-8") as f:
+                json.dump({k: v for k, v in keys.items() if v is not None}, f, indent=2)
+            os.replace(temp, ".hm-env.json", src_dir_fd=at, dst_dir_fd=at)
+        except OSError:   # a full disk. The key must not stay there in a file that nobody knows
+            with suppress(OSError):
+                os.unlink(temp, dir_fd=at)
+            raise
     finally:
         os.close(at)
 
@@ -239,7 +244,9 @@ def _on(p, func, *args):
     try:
         if p is None:
             return func(_root(), *args)
-    except (OSError, ValueError) as e:
+    except OSError as e:   # it names no file, or only the last part of it
+        raise HmError(config.trouble(OSError(e.errno, e.strerror, str(config.paths().data_dir / "accounts")))) from None
+    except ValueError as e:
         raise HmError(str(e)) from None
     source = "\n".join(["import glob, json, os, re, shutil, stat, sys, tempfile", "from contextlib import suppress", f"DAMAGED, ACCOUNT = {DAMAGED!r}, {ACCOUNT!r}",
                         *map(inspect.getsource, SENT), MAIN])

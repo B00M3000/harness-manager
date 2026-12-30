@@ -110,10 +110,11 @@ def lost(name):
              for inside, those in ((docker.inspect(port) or {}).get("HostConfig", {}).get("PortBindings") or {}).items() for b in those]
     if ports:
         again += ["--ports", " ".join(ports)]
+    space = f" The last one needs {disk.RESERVE // disk.GB} GB of free disk space, and {disk.free() / disk.GB:.1f} GB is free: free some first." if disk.warning() else ""
     return (f"{name} is still there, with its databases and logins. Only its settings file is gone: {config.settings_file(name)}\n"
             "Do you have a copy of that file? Put it back, and everything is as before. Nothing stops.\n"
             f"Otherwise these commands take {name} back. What runs in it ends, and changes to its system{'' if isolated and not inner else ' other than packages'} are lost. "
-            f"{'Its code, databases' if isolated else 'Databases'}, logins and the home folder in it stay.\n"
+            f"{'Its code, databases' if isolated else 'Databases'}, logins and the home folder in it stay.{space}\n"
             f"    {docker_hm} stop -t {STOP_SECONDS} {' '.join(found)}\n    {docker_hm} rm {' '.join(found)}\n    {shlex.join([*again, '--yes'])}")
 
 
