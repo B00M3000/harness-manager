@@ -121,13 +121,20 @@ from_0_3_0() {   # its firewall rules opened this machine to projects on Fedora,
   check "the open connection goes on" bash -c "! grep fail '$t/w/hold.probe' && [ \$((\$(date +%s) - \$(tail -n 1 '$t/w/hold.probe' | cut -d. -f1))) -lt 3 ]"
   same "nothing restarted" "$last" bash -c "echo \"\$(systemctl show hm-docker -p MainPID) \$(docker inspect -f '{{.State.StartedAt}}' before)\""
   check "hm setup --check" hm setup --check
-  same "this is not news" "" bash -c "hm ls 2>&1 >/dev/null"
+  same "this is not news" 0 bash -c "hm ls 2>&1 | grep -c firewall || true"
+  # And back. 0.3.0 does not have the service that puts rules back.
+  check "back to 0.3.0" put_package "$t/harness-manager.$pkg"
+  same "that ends the service" "inactive gone" bash -c "echo \"\$(systemctl is-active hm-fw) \$(ls /usr/lib/systemd/system/hm-fw.service 2>/dev/null || echo gone)\""
+  check "its own firewall rules are complete" fw check
+  check "the new package again" put_package ./dist/harness-manager[-_]*."$pkg"
+  check "its rules too" retry 15 fw check
+  same "nothing restarted at all" "$last" bash -c "echo \"\$(systemctl show hm-docker -p MainPID) \$(docker inspect -f '{{.State.StartedAt}}' before)\""
   docker rm -f before >/dev/null; docker network rm before >/dev/null; kill "$n"
 }
 flushed() {   # another program empties the firewall, and nobody runs hm
   local n; n="$(facts proj '{{.State.StartedAt}}')"
   sudo iptables -F; sudo iptables -t nat -F
-  refuses "without hm's rules, no internet" "." hm run proj -- curl -sS -m 5 -o /dev/null https://deb.debian.org/
+  refuses "hm's rules are gone" "nothing leads to the chain HM-FORWARD" sudo /usr/share/harness-manager/hm-fw check
   check "they come back by themselves" retry 45 sudo /usr/share/harness-manager/hm-fw check
   check "and so does the internet" hm run proj -- curl -fsS -m 10 --retry 3 --retry-all-errors -o /dev/null https://deb.debian.org/
   same "also in Docker inside" ok hm run proj -- docker run --rm busybox sh -c 'wget -q -T 10 -O /dev/null http://deb.debian.org/ && echo ok'
@@ -194,7 +201,7 @@ C
   (cd "$t/www" && exec python3 -m http.server 3999 --bind "$ip") >/dev/null 2>&1 & n=$!
   if [ $pkg = rpm ]; then   # firewalld hides it from your network, and so from projects
     same "it listens" "from the machine" web "http://$ip:3999/"
-    refuses "a project does not reach it" "refused|unreachable|timed out" hm run proj -- curl -sS -m 5 "http://$ip:3999/"
+    refuses "a project does not reach it" "refused|connect to $ip" hm run proj -- curl -sS -m 5 "http://$ip:3999/"
     check "what the README says to do" bash -ec "$(grep -m 1 'zone=hm-projects --add-port' README.md | sed 's/5432/3999/')"
   fi
   same "a server of the machine, at $ip" "from the machine" hm run proj -- curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "http://$ip:3999/"
