@@ -212,6 +212,7 @@ move() {
   check "running it again finishes the move" move_app; cat "$t/moved"
   new_app_works "moved"
   check "it says where to sign in, not for Qwen with its API key" grep -E 'hm run app agy, hm run app claude, hm run app claude@work$' "$t/moved"
+  check "it says that the new Docker is empty, and what comes first" grep -E "private Docker is empty.*start only the database.*step 4" "$t/moved"
   same "settings came along" '{"theme": "dark", "made-up": "127.0.0.1:18765"}' cat "$DATA/accounts/claude/default/settings.json"
   same "API keys too" KEY=k cat "$DATA/accounts/qwen/default/.env"
   same "conversations too" one cat "$DATA/accounts/$talk"
@@ -251,6 +252,7 @@ move() {
   phase back
   hm run app -- sh -c 'echo changed > code.txt; echo keep > ~/marker'
   refuses "hm update --undo asks" "nothing was changed" hm update --undo app
+  refuses "it has looked for the old databases and logins" "starts with the databases, logins and settings" hm update --undo app
   check "hm update --undo app, with a Ctrl-C while the old one starts" py terminal ctrl-c "Starting the old app" -- hm update --undo app --yes
   same_containers "back"
   old_app_works "back"
