@@ -231,9 +231,17 @@ else   # the new hm starts this one with other settings
   diff <(echo "$old_state") <(state old) || fail "hm up of a project from $from touched it"
 fi
 hm down bare
-was="$(docker inspect -f '{{.Id}}' hm-old)"; hm build old; hm up old
+day="$(date +%F)" was="$(docker inspect -f '{{.Id}}' hm-old)"; hm build old; hm up old
 [ "$(docker inspect -f '{{.Id}}' hm-old)" != "$was" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"
+# Nothing is new then, also not after one more build. With the image store of a new Docker 29, the image has another ID after each build,
+# and Compose since 5.4 does not compare that ID. "hm build" gets newer tools on another day, so this does not go past midnight.
+now="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)"
+for when in "once more" "after a build that changed nothing"; do
+  if [ "$when" != "once more" ]; then hm build old; [ "$(date +%F)" = "$day" ] || break; fi
+  said="$(answer n "hm up old")" && [[ "$said" != *"Restart"* ]] || fail "hm up $when asks for a restart: $said"
+  [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-old hm-old-docker)" = "$now" ] || fail "hm up $when restarted the project: $said"
+done
 [ "$(limit old)" = 16384 ] || fail "the process limit of a new container is $(limit old)"
 [[ "$(inside 'acpx config show')" = *'"claude-work"'* ]] || fail "acpx does not know the account that was already there"
 inside 'test -x /opt/hm/libexec/qwen-models' || fail "Qwen would not get new models"

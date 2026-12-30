@@ -13,6 +13,9 @@ instructions until they read them again.
   a question. If you say no, everything goes on, and the project still gets what is new. If only its private Docker would
   restart, `hm up` asks about that alone. Without a terminal it restarts, as before, but says so.
 - `hm up` does not restart a project any more if nothing in it has changed, for example after its network was disconnected.
+- **`hm up` sees when the image is still the same.** This concerns machines where Docker 29 was installed new. An update of
+  Compose could make `hm up` restart the project and its private Docker without a question. Or `hm up` asked each time whether to
+  restart for a new image, although there was none.
 - **The agents know what to do when a worker fails:** how to see that a job failed after `--no-wait`, how to go on after a limit or
   with a new key, that Qwen tries again for ten minutes and says nothing, what `cancel` does to a queue, and that
   exit code 0 does not mean that everything was allowed.

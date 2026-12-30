@@ -139,17 +139,27 @@ build_image() {
 }
 image_version() { docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$HM_IMAGE" 2>/dev/null; }
 container_now() { docker inspect -f '{{.State.Running}} {{.Id}}' "hm-$1" 2>/dev/null || true; }
+# With the image store of a new Docker 29, the ID of an image also covers notes about its build, and is another one after a
+# build that changed nothing. What counts is the part of the image for this system. Compose compares that since 5.4, and the ID before.
+store_part() {   # CONTAINER: that part, and the system. Nothing with the older image store
+  docker inspect -f '{{with .ImageManifestDescriptor}}{{.Digest}}{{with .Platform}} {{.OS}}/{{.Architecture}}{{end}}{{end}}' "$1" 2>/dev/null || true
+}
+same_image() {   # CONTAINER ID-OF-ITS-IMAGE IMAGE
+  local part; [ "$2" != "$(docker image inspect -f '{{.Id}}' "$3" 2>/dev/null)" ] || return 0
+  part="$(store_part "$1")"; [[ "$part" = *" "* ]] || return 1
+  [ "${part% *}" = "$(docker image inspect --platform "${part#* }" -f '{{.Id}}' "$3" 2>/dev/null)" ]
+}
 # Compose makes a container again if the hash of its settings or its image is another one than when it was made. hm
 # compares the same two, for the project and for its private Docker, so it knows this before. What "docker update" changed is
 # not in the hash. A newer Compose can count another hash for the same settings, and then makes it again too.
 changes() {   # NAME COMPOSE-FILES...: "PART RUNNING REASON" for each part (agent, docker) that has to be made again or started
-  local name="$1" now hashes part running hash image from; shift
-  now="$(docker ps -aq --filter "label=com.docker.compose.project=hm-$name" | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.config-hash"}}|{{index .Config.Labels "com.docker.compose.image"}}|{{.Config.Image}}')" || return
+  local name="$1" now hashes part running hash id image from; shift
+  now="$(docker ps -aq --filter "label=com.docker.compose.project=hm-$name" | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.config-hash"}}|{{.Id}}|{{.Image}}|{{.Config.Image}}')" || return
   hashes="$(docker compose "$@" config --hash '*')" || return
-  while IFS='|' read -r part running hash image from; do
+  while IFS='|' read -r part running hash id image from; do
     if [ -z "$part" ]; then continue
     elif ! grep -qxF "$part $hash" <<<"$hashes"; then echo "$part $running settings"   # or it is not wanted any more
-    elif [ "$image" != "$(docker image inspect -f '{{.Id}}' "$from" 2>/dev/null)" ]; then echo "$part $running image"
+    elif ! same_image "$id" "$image" "$from"; then echo "$part $running image"
     elif [ "$running" != true ]; then echo "$part false stopped"; fi
   done <<<"$now"
   while read -r part hash; do grep -q "^$part|" <<<"$now" || echo "$part false missing"; done <<<"$hashes"
@@ -247,7 +257,10 @@ start_project() {
     # Compose has more reasons to stop something, such as a network that was disconnected. So it is not started if all runs
     # as it should, and it does not hear of the agents if only their private Docker is not as it should be. Not the other
     # way round: before 2.29.3, Compose counts another hash for the project without its private Docker.
-    [ "$HM_DOCKER" != 1 ] || [[ "$new" = *agent* ]] || options+=(--no-deps docker)
+    if [ "$HM_DOCKER" != 1 ]; then :
+    elif [[ "$new" != *agent* ]]; then options+=(--no-deps docker)
+    # Only with the new image store: there, another Compose can make the private Docker again for the same image. hm did not ask about that.
+    elif [[ "$new" != *docker* ]] && [ -n "$(store_part "hm-$PROJECT_NAME-docker")" ]; then options+=(--no-deps agent); fi
     echo "Starting $PROJECT_NAME. The first time, this can take a minute." >&2
     docker compose --progress quiet "${files[@]}" up -d --no-build "${options[@]}"
   fi
