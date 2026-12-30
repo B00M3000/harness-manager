@@ -186,6 +186,10 @@ printf 'github.com:\n    user: me\n' > "$HOME/.config/gh/hosts.yml"
 for h in github.com gist.github.com; do [ "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" = "$github" ] || fail "a refused login for $h"; done
 rm -r "$HOME/.config/gh"
 unset HM_PROJECT; echo others-token > "$t/srv/token"; echo others-token | gl login forgejo "$url" >/dev/null; every_address "hm auth after that"
+fj auth logout "127.0.0.1:$port" >/dev/null 2>&1   # the login is good, but this address has another user's name in it
+git ls-remote "${url/:\/\//://someone@}/me/demo.git" >/dev/null 2>"$t/err" && fail "a login for another user"
+! grep -q "does not work" "$t/err" || fail "it says that a good login does not work: $(cat "$t/err")"
+printf 'url=%s\nusername=someone\npassword=typed\n\n' "$url" | git credential reject 2>"$t/err"; [ ! -s "$t/err" ] || fail "a typed password: $(cat "$t/err")"
 
 echo "== a newer login made with fj replaces a refused one"
 echo newest > "$t/srv/token"; fj auth logout "127.0.0.1:$port" >/dev/null 2>&1; echo newest | fj --host "$url" auth add-token >/dev/null 2>&1

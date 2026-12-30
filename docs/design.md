@@ -38,8 +38,9 @@ processes and threads.
   default for each container: 15 % of what the machine can run, about 17000 with 16 GB of memory.
 - **`hm up` asks before Compose replaces a running container**, the project's or its sidecar's. Compose does that if the hash of
   the settings differs from the container's label `config-hash`, or if the image is another one. The reasons are often not
-  yours: a newer `hm`, a newer Compose that counts the hash in another way (up to about 2.29 it had `depends_on` in it), or `hm init` of another
-  project, which can build the same image. So `hm` does not compare settings itself: it asks Compose for the hashes
+  yours: a newer `hm`, a newer Compose that counts the hash in another way, or `hm init` of another
+  project, which can build the same image. Tested with 2.24.6, 2.29.1, 2.29.7, 2.40.3, 5.0.0 and 5.8.1, each after each: from 2.29.1 to 2.29.7 the
+  hash of a project with a private Docker changed, and to and from 5.0.0 every hash. `hm` said each time exactly what Compose then did. So `hm` does not compare settings itself: it asks Compose for the hashes
   (`docker compose config --hash '*'`) and compares them with the labels. `docker update` does not change the labels.
   If nothing differs, `hm up` passes `--no-recreate`, because Compose has reasons that are not in the hash, such
   as a network that was disconnected. After a no it does not call Compose at all, and what is new comes as with `hm update`.

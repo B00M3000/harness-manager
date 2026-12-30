@@ -42,8 +42,11 @@ asked() {   # reads what Git asks: sets protocol, host, username and request of 
   [[ "$host" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]]
 }
 # Git deletes a login that a server refuses. From then on it only says "could not read Username", as if there never was one.
-refused() {   # PROTOCOL HOST: how to log in again, if this project ever was logged in there
+refused() {   # PROTOCOL HOST REQUEST: how to log in again, if this project ever was logged in there
   local url="$1://$2" how='' s
+  # Not if there is a login that this was not about, for example because the address has the name of another user in it.
+  s="$(grep -E '^(protocol|host)=' <<<"$3" | git credential-store --file="$store" get 2>/dev/null | grep '^password=')" || s=
+  [ -z "$s" ] || grep -qxF -- "$s" <<<"$3" || return 0
   if [ "$1" = https ] && [ "${2#gist.}" = github.com ]; then
     url=https://github.com how=github; grep -qxF github.com: "$conf/gh/hosts.yml" 2>/dev/null || return 0
   elif how="$(note "hm.$url.login" 2>/dev/null)"; then :
@@ -57,7 +60,7 @@ refused() {   # PROTOCOL HOST: how to log in again, if this project ever was log
   fi
   echo "The login for $url does not work any more. It has probably expired or was removed. On the machine: hm auth ${HM_PROJECT:-PROJECT} $how" >&2
 }
-erase() { local protocol='' host='' username='' request=''; ! asked || refused "$protocol" "$host"; }
+erase() { local protocol='' host='' username='' request=''; ! asked || refused "$protocol" "$host" "$request"; }
 get() {
   local protocol='' host='' username='' request='' type='' token='' out='' said=''
   asked || return 0
@@ -89,7 +92,7 @@ get() {
     out="$(printf '%s\n' "$request" | tool gh auth git-credential get)" || out=
     if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
   fi
-  [ -n "$said" ] || refused "$protocol" "$host"
+  [ -n "$said" ] || refused "$protocol" "$host" "$request"
 }
 
 # The start of the server's SSH addresses, such as ssh://git@git.example.com:2222/. Only
@@ -185,7 +188,7 @@ login() {   # gitea|forgejo URL, with the token on stdin
   # Forget an earlier login first, also one with another user name.
   printf '%s\n\n' "$server" | git credential-store --file="$store" erase
   printf '%s\nusername=%s\npassword=%s\n\n' "$server" "$user" "$token" | git credential-store --file="$store" store
-  note "hm.${url%%://*}://${rest%%/*}.login" "$kind $url" || true   # for "refused"
+  server="${rest%%/*}"; note "hm.${url%%://*}://${server,,}.login" "$kind $url" || true   # for "refused"
   echo "Logged in to $url as $user"
   # Git access above does not depend on either CLI.
   if [ "$kind" = gitea ]; then
