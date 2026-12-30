@@ -109,7 +109,7 @@ machine() {   # everything about the machine's own Docker that hm 0.3 may not ch
 }
 rules() {   # the firewall without counters. With "other": without hm's lines
   { sudo iptables-save; sudo ip6tables-save; } | grep -v '^#' | sed -E 's/\[[0-9]+:[0-9]+\]//' | if [ "${1:-}" = other ]; then grep -vE 'HM-FORWARD|hmbr'; else cat; fi
-  if command -v firewall-cmd >/dev/null; then firewalld_rules | if [ "${1:-}" = other ]; then awk '/^[^ \t]/ { hms = /^hm-projects/ } !hms' | sed 's/ (.*)$//' | tr ' ' '\n' | grep -vxE 'hmbr[+]|hmb[+]|'; else cat; fi; fi
+  if command -v firewall-cmd >/dev/null; then firewalld_rules | if [ "${1:-}" = other ]; then awk '/^[^ \t]/ { hms = /^hm-projects/ } !hms' | grep -vE '^\s*rule .*address="10\.[0-9]+\.0\.0/16"' | sed 's/ (.*)$//' | tr ' ' '\n' | grep -vxE 'hmbr[+]|hmb[+]|'; else cat; fi; fi
 }
 firewalld_rules() {   # every zone, policy and direct rule in memory, the same as saved, and its files. trusted.xml only appears
   # when somebody saves what is in memory, and is in the lists anyway
@@ -118,7 +118,7 @@ firewalld_rules() {   # every zone, policy and direct rule in memory, the same a
     sudo firewall-cmd $when --list-all-zones; sudo firewall-cmd $when --list-all-policies
     for what in chains rules passthroughs; do sudo firewall-cmd $when --direct --get-all-$what; done
   done
-  sudo find /etc/firewalld -type f ! -name hm-projects.xml ! -name "trusted.xml*" -exec sha256sum {} + | sort -k 2
+  sudo find /etc/firewalld -type f ! -name "hm-projects.xml*" ! -name "trusted.xml*" -exec sha256sum {} + | sort -k 2
 }
 untouched() {   # after every step
   check "$1: the machine's Docker is exactly as before" diff "$t/machine" <(machine)
@@ -237,7 +237,7 @@ side() {
   untouched "before hm setup"
 
   phase setup
-  check "the service file is good" systemd-analyze verify /usr/lib/systemd/system/hm-docker.service
+  check "the service files are good" systemd-analyze verify /usr/lib/systemd/system/hm-docker.service /usr/lib/systemd/system/hm-fw.service
   # A service that cannot start: everything is taken back.
   added() { cat /etc/subuid /etc/subgid; getent passwd hm-remap; sudo ls -d /etc/hm/* /var/lib/hm-docker /etc/systemd/system/multi-user.target.wants/hm-docker.service 2>/dev/null; ip -br link | grep hmbr; rules; }
   added > "$t/added"; sudo mkdir -p /run/systemd/system/hm-docker.service.d
@@ -262,10 +262,14 @@ side() {
   same "and restarts nothing" "$n" systemctl show hm-docker -p MainPID
   check "hm-fw twice gives the same rules" bash -c "sudo /usr/share/harness-manager/hm-fw up; sudo /usr/share/harness-manager/hm-fw check"
   check "really" diff "$t/rules-new" <(rules)
+  check "something puts them back" systemctl is-active hm-fw
+  sudo systemctl stop hm-fw   # so that nothing does, for this
   sudo iptables -D DOCKER-USER -j HM-FORWARD
+  refuses "hm setup --check says that nothing does" "nothing puts hm's firewall rules back.*run: hm setup" hm setup --check
   refuses "hm setup --check sees a missing rule" "nothing leads to the chain HM-FORWARD.*may reach each other.*run: hm setup" hm setup --check
   check "hm setup puts it back" bash -c "hm setup --yes 2>&1 | tee /dev/stderr | grep 'hm is ready'"
   check "all of them are as before" diff "$t/rules-new" <(rules)
+  check "and something puts them back again" systemctl is-active hm-fw
   same "that restarts nothing either" "$n" systemctl show hm-docker -p MainPID
 
   phase init
@@ -287,7 +291,7 @@ side() {
   same "a service of this machine" new curl -fsS --retry 5 --retry-all-errors -m 3 "http://$ip:7009/new.txt"
   if [ "$variant" = ufw ] || [ $pkg = rpm ]; then fails "the firewall hides it from the network" in_lan curl -fsS -m 3 http://10.98.7.1:7009/new.txt
   else same "without a firewall, the network reaches it" new in_lan curl -fsS -m 3 http://10.98.7.1:7009/new.txt; fi
-  if [ "$variant" = ufw ]; then fails "ufw hides it from new projects too" hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"
+  if [ "$variant" = ufw ] || [ $pkg = rpm ]; then fails "and from new projects" hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"
   else same "new projects reach it" new hm run new -- curl -fsS -m 3 "http://$ip:7009/new.txt"; fi
   kill $n
   if [ $pkg = rpm ]; then n=; else n=docker-default; fi
@@ -299,7 +303,21 @@ side() {
   echo keep | hm run new -- sh -c 'cat > ~/marker'
   untouched "in use"
 
-  phase no-rules   # another program removed hm's firewall rules
+  phase rules-come-back   # another program removes hm's firewall rules, and nobody runs hm
+  n="$(systemctl show hm-docker -p MainPID)" ip="$(address new)"
+  sudo iptables -D DOCKER-USER -j HM-FORWARD; sudo iptables -F HM-FORWARD; sudo iptables -t nat -S POSTROUTING | sed -n 's/^-A \(.*hmbr.*\)/-D \1/p' | xargs sudo iptables -t nat
+  fails "they are gone" sudo /usr/share/harness-manager/hm-fw check
+  check "they come back by themselves" retry 45 sudo /usr/share/harness-manager/hm-fw check
+  check "exactly" diff "$t/rules-new" <(rules)
+  same "hm's Docker did not restart" "$n" systemctl show hm-docker -p MainPID
+  agent_lives "with the rules back"; new_works "with the rules back"; apart "with the rules back"
+  same "a script reads nothing about it" "" bash -c "{ hm run new -- true; hm ls --json >/dev/null; } 2>&1"
+  check "hm ls says it" bash -c "hm ls 2>&1 >/dev/null | tee /dev/stderr | grep -E 'removed firewall rules of hm on [0-9-]+ at [0-9:]+\. hm has put them back, and nothing restarted'"
+  same "once" "" bash -c "hm ls 2>&1 >/dev/null"
+  untouched "after the rules came back"
+
+  phase no-rules   # the same while nothing puts them back
+  sudo systemctl stop hm-fw
   n="$(systemctl show hm-docker -p MainPID)" ip="$(address new)" policy="$(sudo iptables -S FORWARD | head -n 1)"
   sudo iptables -D DOCKER-USER -j HM-FORWARD; sudo iptables -F HM-FORWARD; sudo iptables -P FORWARD ACCEPT
   same "then new projects reach each other" new hm run two -- curl -fsS -m 3 "http://$ip:8300/new.txt"
@@ -337,7 +355,7 @@ side() {
   refuses "hm setup --undo asks" "nothing was changed" hm setup --undo
   check "hm setup --undo" hm setup --undo --yes
   check "every firewall rule is as before" diff "$t/rules-all" <(rules)
-  same "nothing of it runs" "" bash -c "{ ip -br link | grep hmbr; pgrep -a 'dockerd|containerd-shim|docker-proxy' | grep -E 'hm-docker|namespace hm'; } || true"
+  same "nothing of it runs" "" bash -c "{ ip -br link | grep hmbr; systemctl is-active hm-fw | grep -x active; pgrep -a 'dockerd|containerd-shim|docker-proxy' | grep -E 'hm-docker|namespace hm'; } || true"
   untouched "after hm setup --undo"
   check "hm setup again" hm setup --yes
   same "the new project is still there" keep hm run new -- sh -c 'cat ~/marker'
@@ -347,7 +365,7 @@ side() {
   local copies; copies() { (cd /var/lib/harness-manager/versions && find . -type f ! -name '*.pyc' -printf '%p %i %T@\n' | sort); }; copies="$(copies)"
   check "remove the package" remove_package
   same "the version of the new projects stays" "$copies" copies
-  same "nothing of it runs without the package" "" bash -c "{ ip -br link | grep hmbr; systemctl is-active hm-docker | grep -x active; } || true"
+  same "nothing of it runs without the package" "" bash -c "{ ip -br link | grep hmbr; systemctl is-active hm-docker hm-fw | grep -x active; } || true"
   untouched "after the removal"
   check "install again" add_package "$t/new/harness-manager.$pkg"
   check "hm setup" hm setup --yes
@@ -409,7 +427,7 @@ side_boot() {   # what also interrupts the old side: Docker's own restarts and u
 
   # Everything has ended, no rules, no bridges, nothing in /run, and nobody has turned forwarding on.
   as_after_a_boot() {
-    sudo systemctl stop docker.socket docker hm-docker
+    sudo systemctl stop docker.socket docker hm-docker hm-fw
     sudo pkill -KILL -f containerd-shim; sudo systemctl kill -s KILL 'docker-*.scope'; sudo pkill -KILL docker-proxy; sleep 2; sudo systemctl stop containerd 'docker-*.scope'
     sudo sh -c 'mount | grep -E "^(overlay|nsfs|shm) .*(docker|containerd)" | cut -d" " -f3 | xargs -r umount -l; rm -rf /run/hm-docker /run/hm-docker.* /run/docker /run/docker.* /run/containerd/*'
     ip -br link | grep -oE '^(hmbr[0-9]+|docker0|br-[0-9a-f]+)' | while read -r n; do sudo ip link del "$n"; done

@@ -99,9 +99,49 @@ install_hm() {
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # packaging/break-out.sh uses only what is above
 
+from_0_3_0() {   # its firewall rules opened this machine to projects on Fedora, and nothing put them back. An update of hm is enough
+  local base=https://github.com/B00M3000/harness-manager/releases/download/v0.3.0 gateway n last
+  fw() { sudo /usr/share/harness-manager/hm-fw "$@"; }
+  open() { docker exec before python3 -c "import socket; socket.create_connection(('$gateway', $1), timeout=5); print('open')"; }
+  released() { (cd "$t" && curl -fsSLO --retry 5 "$base/harness-manager.$pkg" -O "$base/SHA256SUMS" && sed 's/^# //' SHA256SUMS | grep "  harness-manager.$pkg$" | sha256sum --check); }
+  check "get hm 0.3.0" released; check "install it" add_package "$t/harness-manager.$pkg"
+  check "hm setup of 0.3.0" hm setup --yes
+  # Something that runs in hm's Docker on a bridge as projects have, with an open connection to a service of this machine.
+  mkdir -m 777 "$t/w"; cp packaging/side-by-side.py "$t/w/"; python3 packaging/side-by-side.py serve 7010 >/dev/null 2>&1 & n=$!
+  docker network create -o com.docker.network.bridge.name=hmbr100 before >/dev/null
+  gateway="$(docker network inspect before -f '{{(index .IPAM.Config 0).Gateway}}')"
+  docker run -d --name before --network before -v "$t/w:/w" python:3-alpine python3 /w/side-by-side.py hold /w/hold.probe open "$gateway" 7010 >/dev/null
+  check "a connection to this machine" retry 15 grep ' ok$' "$t/w/hold.probe"
+  last="$(systemctl show hm-docker -p MainPID) $(docker inspect -f '{{.State.StartedAt}}' before)"
+  check "the new package" put_package ./dist/harness-manager[-_]*."$pkg"
+  check "its firewall rules hold, without hm setup" retry 15 fw check
+  check "and something puts them back" systemctl is-active hm-fw
+  if [ $pkg = rpm ]; then refuses "projects reach no service of this machine any more" "refused|unreachable" open 7010; else same "as before, projects reach services of this machine" open open 7010; fi
+  sleep 3
+  check "the open connection goes on" bash -c "! grep fail '$t/w/hold.probe' && [ \$((\$(date +%s) - \$(tail -n 1 '$t/w/hold.probe' | cut -d. -f1))) -lt 3 ]"
+  same "nothing restarted" "$last" bash -c "echo \"\$(systemctl show hm-docker -p MainPID) \$(docker inspect -f '{{.State.StartedAt}}' before)\""
+  check "hm setup --check" hm setup --check
+  same "this is not news" "" bash -c "hm ls 2>&1 >/dev/null"
+  docker rm -f before >/dev/null; docker network rm before >/dev/null; kill "$n"
+}
+flushed() {   # another program empties the firewall, and nobody runs hm
+  local n; n="$(facts proj '{{.State.StartedAt}}')"
+  sudo iptables -F; sudo iptables -t nat -F
+  refuses "without hm's rules, no internet" "." hm run proj -- curl -sS -m 5 -o /dev/null https://deb.debian.org/
+  check "they come back by themselves" retry 45 sudo /usr/share/harness-manager/hm-fw check
+  check "and so does the internet" hm run proj -- curl -fsS -m 10 --retry 3 --retry-all-errors -o /dev/null https://deb.debian.org/
+  same "also in Docker inside" ok hm run proj -- docker run --rm busybox sh -c 'wget -q -T 10 -O /dev/null http://deb.debian.org/ && echo ok'
+  same "nothing restarted" "$n" facts proj '{{.State.StartedAt}}'
+  check "hm ls says it, and what the machine's Docker may need" bash -c "hm ls 2>&1 >/dev/null | tee /dev/stderr | tr '\n' ' ' | grep 'hm has put them back, and nothing restarted.*sudo systemctl restart docker'"
+  same "once" "" bash -c "hm ls 2>&1 >/dev/null"
+  check "hm setup --check still knows" bash -c "hm setup --check | grep 'another program removed firewall rules of hm'"
+  sudo systemctl restart docker   # its own rules, which hm does not touch
+}
+
 core() {
   local P="$HOME/priv/ws/proj" b n n2; mkdir -p "$P"; chmod 750 "$HOME/priv"
   sudo sysctl -q fs.inotify.max_user_instances=128
+  echo "== a machine with hm 0.3.0"; from_0_3_0
   install_hm
   # The package only raises it. A system file with a higher number wins, as on GitHub's Ubuntu 26.04.
   note "file watcher limit is set in" "$(grep -rs '^[^#]*max_user_instances' /etc/sysctl.conf /etc/sysctl.d /run/sysctl.d /usr/lib/sysctl.d | tr '\n' ' ')"
@@ -152,6 +192,11 @@ C
   # With Docker's usual addresses, the Docker inside would take the one that the machine has.
   bridge_ip; mkdir "$t/www"; echo "from the machine" > "$t/www/index.html"
   (cd "$t/www" && exec python3 -m http.server 3999 --bind "$ip") >/dev/null 2>&1 & n=$!
+  if [ $pkg = rpm ]; then   # firewalld hides it from your network, and so from projects
+    same "it listens" "from the machine" web "http://$ip:3999/"
+    refuses "a project does not reach it" "refused|unreachable|timed out" hm run proj -- curl -sS -m 5 "http://$ip:3999/"
+    check "what the README says to do" bash -ec "$(grep -m 1 'zone=hm-projects --add-port' README.md | sed 's/5432/3999/')"
+  fi
   same "a server of the machine, at $ip" "from the machine" hm run proj -- curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "http://$ip:3999/"
   kill "$n"
   # One limit for a project and its Docker together: what runs in a container in it counts too. hm 0.2 had 2048.
@@ -225,6 +270,8 @@ C
   full() { hm ls proj > "$t/full" && cat "$t/full" && for w in 'running: .*db' '127.0.0.1:3000 -> 3000' 'claude@one' 'in use'; do grep -E "$w" "$t/full" >/dev/null || { echo "missing: $w"; return 1; }; done; }
   check "one project in full" full
   same "nothing restarted" "$n" facts proj '{{.State.StartedAt}}'
+
+  echo "== another program empties the firewall"; flushed
 
   echo "== stop, restart, Docker restarts"
   refuses "hm stop asks, and no terminal means no" "nothing was changed" hm stop proj

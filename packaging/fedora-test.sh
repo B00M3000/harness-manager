@@ -78,6 +78,8 @@ new() {   # hm update of 0.2 brings 0.3
   says_no "hm setup" hm init "$HOME/ws/new" --yes
   ! systemctl is-active hm-docker && [ ! -e /etc/hm ] || fail "it is on without hm setup"
 }
+hm_fw() { sudo /usr/share/harness-manager/hm-fw "$@"; }
+come_back() { for _ in $(seq 45); do hm_fw check >/dev/null 2>&1 && return; sleep 1; done; hm_fw check || fail "$1: hm's rules did not come back"; }
 hm_docker() { docker -H unix:///run/hm-docker.sock "$@"; }
 zones() { sudo firewall-cmd --get-active-zones | sed -n '/^[^ ]/{N;s/\n */ /;p}'; }
 setup() {
@@ -100,9 +102,12 @@ beside() {   # new projects next to the old one
   [ "$(ls -Z "$n/made/file" | cut -d: -f3)" = "$(ls -Zd "$n" | cut -d: -f3)" ] || fail "a file from inside has another label than the folder"
   echo moved > "$HOME/moved3"; mv "$HOME/moved3" "$n/"; [ "$(hm run new -- cat moved3)" = moved ] || fail "a moved file"
   ps -eZ | grep -E 'dockerd|containerd|docker-proxy|portd|sleep' | sort -u -k1,1 -k5,5 || true
-  works "beside the old one"; hidden
+  works "beside the old one"
+  # That is stricter than the Docker of the machine, with the projects of 0.2 in it. The documents say so.
+  reaches "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}' hm-smoke | cut -d' ' -f1)" 7009 docker exec hm-smoke || fail "an old project does not reach a service of this machine. The documents say that it does"
 }
 address() { "${@:2}" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "hm-$1" | cut -d' ' -f1; }
+gateway() { hm_docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "hm-$1"; }
 reaches() { "${@:3}" timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }   # ADDRESS PORT PREFIX...
 works() {   # new projects, and what keeps them apart
   local n i s; hm run new -- true; hm run iso -- true
@@ -121,8 +126,11 @@ works() {   # new projects, and what keeps them apart
   ! reaches "$i" 19999 hm run new -- || fail "$1: new reaches iso"
   ! reaches "$n" 19999 docker exec hm-smoke || fail "$1: an old project reaches a new one"
   ! reaches "$s" 8399 hm run new -- || fail "$1: a new project reaches an old one"
+  # A service of this machine that firewalld hides from the network.
+  if ! reaches 127.0.0.1 7009; then setsid -f python3 -m http.server 7009 -d "$HOME/ws/new" >/dev/null 2>&1 </dev/null; sleep 2; reaches 127.0.0.1 7009 || fail "$1: nothing listens on this machine"; fi
+  for n in new iso; do ! reaches "$(gateway $n)" 7009 hm run $n -- || fail "$1: $n reaches a service of this machine that firewalld hides"; done
   docker exec hm-smoke curl -fsS -m 10 --retry 5 --retry-all-errors -o /dev/null https://deb.debian.org/ || fail "$1: the old project has no internet"
-  sudo /usr/share/harness-manager/hm-fw check || fail "$1: hm's firewall rules"
+  hm_fw check || fail "$1: hm's firewall rules"
   ! sudo firewall-cmd --info-zone=docker | grep hmbr || fail "$1: hm's Docker changed the zone of the machine's Docker"
   echo "$1: new projects work, and are kept apart"
 }
@@ -138,12 +146,28 @@ reload() {   # what happens to firewalld in its life. Nobody runs hm in between
     diff <(grep -v MainPID "$state/machine") <(machine | grep -v MainPID) || fail "$how: something else in the firewall or the old Docker is different"
     [ "$(ids)" = "$before" ] || fail "$how restarted a project"
   done
-  machine > "$state/machine"; ready
+  machine > "$state/machine"; ready; opened
 }
-direct() {   # the owner adds a direct rule after hm setup. firewalld then removes hm's rules, and hm setup puts them back
+opened() {   # with the line in the README, projects reach one service of this machine. Your network still does not
+  local line; line="$(grep -m 1 'zone=hm-projects --add-port' README.md | sed 's/5432/7009/')"
+  echo "$line"; bash -ec "$line"; sleep 5; hm_fw check || fail "hm's rules after that"
+  for n in new iso; do
+    reaches "$(gateway $n)" 7009 hm run $n -- || fail "$n does not reach the port that was opened for projects"
+    ! reaches "$(gateway $n)" 22 hm run $n -- || fail "$n reaches another port too"
+  done
+  ! sudo firewall-cmd --query-port=7009/tcp || fail "port 7009 is open to the network"
+  line="${line//--add-port/--remove-port}"; bash -ec "$line"; sleep 5; works "after the port was closed again"
+  diff "$state/machine" <(machine) || fail "a port for projects changed something else"
+}
+direct() {   # the owner adds a direct rule after hm setup. firewalld then removes hm's rules, and they come back by themselves
   local before rule="ipv4 filter INPUT 0 -p tcp --dport 7003 -j DROP"; before="$(ids)"
+  sudo systemctl stop hm-fw   # first without what puts them back
   sudo firewall-cmd -q --permanent --direct --add-rule $rule; sudo firewall-cmd -q --reload; sleep 8
-  ! sudo /usr/share/harness-manager/hm-fw check || fail "hm's rules are still there, so this tests nothing"
+  ! hm_fw check || fail "hm's rules are still there, so this tests nothing"
+  sudo systemctl start hm-fw; come_back "a direct rule"; works "with a direct rule"; [ "$(ids)" = "$before" ] || fail "a project restarted"
+  sudo firewall-cmd -q --reload; sleep 2; ! hm_fw check || echo "NOTE: that was quick"
+  come_back "a second reload"; sleep 2; hm ls 2>&1 | grep 'removed firewall rules of hm' || fail "hm ls does not say what happened"
+  systemctl status hm-fw --no-pager | tail -n 8; sudo systemctl stop hm-fw; sudo firewall-cmd -q --reload; sleep 8
   says_no "firewalld has direct rules.*projects may reach each other" hm setup --check
   says_no "firewalld has direct rules.*Nothing was changed" hm setup --yes
   sudo firewall-cmd -q --direct --remove-rule $rule; sudo firewall-cmd -q --permanent --direct --remove-rule $rule
@@ -153,13 +177,6 @@ direct() {   # the owner adds a direct rule after hm setup. firewalld then remov
   machine > "$state/machine"; hm setup --yes; untouched "hm setup after a direct rule"
   works "hm setup after a direct rule"; serve; answers; hm setup --check
   [ "$(ids)" = "$before" ] || fail "a project restarted"
-}
-hidden() {   # what the documents say: firewalld hides a service of this machine from the network, but not from projects
-  local gateway server; gateway="$(hm_docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' hm-iso)"
-  python3 -m http.server 7009 -d "$HOME/ws/new" >/dev/null 2>&1 & server=$!; sleep 2
-  ! sudo firewall-cmd --query-port=7009/tcp || fail "port 7009 is open to the network"
-  reaches "$gateway" 7009 hm run iso -- || fail "an isolated project does not reach a service of this machine. The documents say that it does"
-  kill $server; echo "an isolated project reaches a service that firewalld hides from the network"
 }
 olddocker() {   # the machine's Docker restarts. That ends what is in it, and nothing new
   local before; before="$(hm_docker inspect -f '{{.State.StartedAt}}' hm-new hm-iso)"
@@ -173,7 +190,8 @@ undo() {
   local dir=/etc/firewalld
   hm setup --undo --yes; untouched "hm setup --undo"
   hm run new -- true && fail "a new project runs" || true
-  sudo grep -rl --exclude='*.old' 'hmb' $dir && fail "something is left in $dir" || true
+  ! systemctl is-active hm-fw || fail "what puts the rules back still runs"
+  sudo grep -rlE --exclude='*.old' 'hmb|10[.]213[.]' $dir && fail "something is left in $dir" || true
   sudo nft list ruleset | grep -E 'hmb|HM-FORWARD' && fail "a rule is left" || true
   sudo firewall-cmd --reload; sleep 5; ! sudo firewall-cmd --get-zones | grep -w hm-projects || fail "the zone is still there"
   machine > "$state/machine"; ready; serve; answers

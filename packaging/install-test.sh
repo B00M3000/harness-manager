@@ -95,7 +95,7 @@ bash -c '. /usr/share/bash-completion/bash_completion; _comp_load hm 2>/dev/null
 if [ $kind = rpm ]; then [ ! -e /etc/apparmor.d/harness-manager ]; else [ -f /etc/apparmor.d/harness-manager ]; fi || fail "the AppArmor profile belongs in the .deb only"
 [ "$(dev 'hm __complete "hm wind"')" = window ] || fail "hm does not answer the Tab key"
 dropin=/usr/lib/systemd/system/hm-docker.service.d/fedora.conf
-[ -x /usr/share/harness-manager/hm-fw ] && [ -f /usr/lib/systemd/system/hm-docker.service ] || fail "no Docker service"
+[ -x /usr/share/harness-manager/hm-fw ] && [ -f /usr/lib/systemd/system/hm-docker.service ] && [ -f /usr/lib/systemd/system/hm-fw.service ] || fail "no Docker service"
 if [ $kind = rpm ]; then [ -f $dropin ]; else [ ! -e $dropin ]; fi || fail "what hides firewalld from hm's Docker belongs in the .rpm only"
 [ "$(/usr/share/harness-manager/v02/hm version)" = "$v02" ] || fail "the scripts of hm 0.2 are not there"
 [ -f /usr/lib/sysctl.d/10-harness-manager.conf ] || fail "no settings for file watchers"
