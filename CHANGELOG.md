@@ -13,6 +13,7 @@ instructions until they read them again.
   a question. If you say no, everything goes on, and the project still gets what is new. If only its private Docker would
   restart, `hm up` asks about that alone. Without a terminal it restarts, as before, but says so.
 - `hm up` does not restart a project any more if nothing in it has changed, for example after its network was disconnected.
+- `hm run` and `hm acp` tell the agents the project's name, as `hm enter` does. So they can name the right command.
 
 ## 0.2.8 - 2026-12-29
 

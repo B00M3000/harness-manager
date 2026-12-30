@@ -379,10 +379,10 @@ case "${1:-}" in
   run)
     [ $# -ge 3 ] || usage
     name="$2"; shift 2; need_running "$name"; bring "$name" quick
-    exec docker exec -it "hm-$name" harness "$@" ;;
+    exec docker exec -it -e "HM_PROJECT=$name" "hm-$name" harness "$@" ;;
   acp)
     [ $# -eq 3 ] || usage; need_running "$2"; bring "$2" quick
-    exec docker exec -i "hm-$2" harness --acp "$3" ;;   # no -t: a TTY corrupts the JSON
+    exec docker exec -i -e "HM_PROJECT=$2" "hm-$2" harness --acp "$3" ;;   # no -t: a TTY corrupts the JSON
   auth)
     [ $# -ge 3 ] || usage
     PROJECT_NAME="$2"; need_running "$2"
