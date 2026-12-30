@@ -54,6 +54,28 @@ no network. Run `hm update` again; it restarts nothing. The same goes for "hm-ms
 "Authentication required" means that nobody has logged in to that account yet: run
 `hm run app claude@work` once and log in. Ignore the hint about `auth`.
 
+## Long work
+
+| I want to | How |
+|---|---|
+| Keep Claude's conversations for a year | `"cleanupPeriodDays": 365` in `/home/dev/.accounts/claude/NAME/settings.json`, for each account |
+| Give a running project more memory, without a restart | `docker update --memory 12g --memory-swap 12g hm-app`; for its private Docker the same with `hm-app-docker` |
+| Update Ubuntu, but Docker later | `sudo apt-mark hold docker-ce docker-ce-cli containerd.io` before `sudo apt upgrade` |
+| Go on after a restart | `hm run app claude --continue`. If a workflow was running, say "relaunch the workflow" |
+| Go on with a conversation under another account | `hm run app claude@personal --resume FILE --fork-session` |
+
+- **Claude Code deletes conversations that nobody used for 30 days**, in all projects of that account, some minutes after you
+  start it. It does not say so. If the settings file does not exist yet, make it with `{"cleanupPeriodDays": 365}` in it.
+- **More memory:** write the same into `app.env` too (`HM_MEM=12g`, and `DOCKER_MEM=12g` for the private Docker). It counts from the
+  next restart. Until then `hm up app` asks if it may restart the project, and you can say no.
+- **An update of Docker ends the agents in all projects.** With Ubuntu's own Docker the names are `docker.io containerd`. When
+  your agents are done: `sudo apt-mark unhold` with the same names, then update.
+- **Before a restart,** let workers finish: jobs that wait in a queue are lost. In a new conversation instead of the same one,
+  a workflow starts from the beginning.
+- **Another account,** for example at a limit: FILE is the first line of
+  `hm enter app -- sh -c 'ls -t /home/dev/.accounts/claude/work/projects/$(pwd | tr -c "A-Za-z0-9\n" -)/*.jsonl'`.
+  The old account keeps its conversation as it was.
+
 ## Projects
 
 | I want to | Command |

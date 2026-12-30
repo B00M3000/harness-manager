@@ -20,6 +20,8 @@ instructions until they read them again.
   "could not read Username", as if there had never been a login.
 - `hm run` and `hm acp` tell the agents the project's name, as `hm enter` does. So they can name the right command.
 - `hm init` in your home folder offers `~/ws/myproject`. Before, Enter took the home folder, and `hm` refused it.
+- The cheat sheet has a part for work that takes days: Claude Code deletes conversations after 30 days and how to keep them,
+  more memory without a restart, holding back an update of Docker, going on with a workflow, and going on under another account.
 
 ## 0.2.8 - 2026-12-29
 

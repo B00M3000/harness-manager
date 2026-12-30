@@ -36,12 +36,13 @@ hm enter
 If you logged in to a Git server in step 2, `git clone`, `git fetch` and `git push` work
 there. Otherwise, run `hm auth myproject github` on the machine first.
 
-That is all you need. Three habits help:
+That is all you need. Four habits help:
 
 - Start `tmux` on the machine before `hm run`, so a dropped SSH connection does not
   cut you off from the agent.
 - Push your work to Git often.
 - Upgrade with `hm update`, never by hand. It brings what is new into your running projects without a restart.
+- Tell Claude Code to keep your conversations: it deletes those that nobody used for 30 days. [How](cheatsheet.md#long-work).
 
 Next: the [cheat sheet](cheatsheet.md) has every command. The [README](../README.md)
 explains the choices, and its Limits section says what `hm` does not protect you from.

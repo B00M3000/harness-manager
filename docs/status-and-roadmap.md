@@ -93,6 +93,12 @@ session that is at work (with a made-up model) go on. The nine directions of `ac
 answers a message from a new one of another account. Also without network, with a damaged download, with an addition that does not work,
 with several `hm` commands at once, with Ctrl-C, after a killed `hm`, with almost no memory left, on the Python and Ubuntu bases, and on Fedora with SELinux enforcing.
 
+After 0.2.8: `hm up` with other settings, with a running agent in a project from 0.2.2 and later: it asks, a no keeps the containers, the
+agent and an open session, and brings what is new. For the project, its private Docker alone, a project without settings and one that
+0.1.0 made. Without a terminal it restarts and says so. The commands for failed workers, with the real `acpx` and a made-up agent. A Git token
+that was removed, on real Gitea and Forgejo servers. By hand, with the real Claude Code and a made-up model: the 30 days and
+`cleanupPeriodDays`, a workflow that goes on after a restart, a conversation that goes on under another account, a held message that is dropped.
+
 Added in 0.2.6, in clean containers of Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45: a missing
 checksum, a package that cannot be installed, going back to an older version, and (not on
 Fedora) an update from the published 0.2.2 to 0.2.5.
@@ -246,6 +252,7 @@ cuts off running agents. `hm update`
 Each finished feature gets a version of its own. The numbers move up if a fix comes out in between.
 
 - **0.2.8:** new features reach running projects without a restart; messages between Claude Code accounts.
+- **0.2.9:** `hm up` asks before every restart; corrected instructions for the agents.
 - **0.3.0:** the new setup beside 0.2, as a trial version. Each project knows its version.
 - **0.3.1:** the normal version after the trial.
 - **0.3.2:** projects move to a new version by themselves if nothing has to stop.

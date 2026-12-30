@@ -102,7 +102,8 @@ HM_GIT_TOKEN=... hm init ~/ws/app --yes \
 - **Memory:** no cap unless you set one, so one project can use all of the machine's
   memory. `--memory 8g` caps the project and its Docker daemon at 8g each. Projects
   made before 0.2.1 keep their saved `8g`: set `HM_MEM=none` and `DOCKER_MEM=none` in
-  `PROJECT.env`, then run `hm up PROJECT`.
+  `PROJECT.env`, then run `hm up PROJECT`. More memory without a restart: see
+  [Long work](docs/cheatsheet.md#long-work).
 
 `hm up DIR` still works without `init` and uses the defaults. Neither takes your home folder or
 `/` as a project. If you have one there from before 0.2.6, `hm up` says how to move it.
@@ -126,6 +127,11 @@ project folder is.
 
 The name after `@` is up to you. Each account keeps its own login, settings and
 history, and asks you to log in the first time.
+
+**Claude Code deletes conversations that nobody used for 30 days**, in all projects of that account, some minutes
+after you start it, and does not say so. To keep them for a year, put `"cleanupPeriodDays": 365` in
+`/home/dev/.accounts/claude/NAME/settings.json`, inside any project. The [cheat sheet](docs/cheatsheet.md#long-work) has
+more for work that takes days: a restart, an update of Docker, more memory, another account.
 
 Qwen Code asks your own server for its models only when you log in. So `hm` asks again each
 time Qwen starts, in the background, and adds new ones to that account. Open `/model`
