@@ -103,6 +103,7 @@ brought() {   # PROJECT
   [ "$(docker exec "$c" bash -ic 'complete -p acpx' 2>/dev/null)" = 'complete -o default -F _acpx acpx' ] || fail "no Tab completion for acpx in $1"
   [ "$(docker exec "$c" bash -ic 'complete -p hm-msg' 2>/dev/null)" = "complete -W 'ls' hm-msg" ] || fail "no Tab completion for hm-msg in $1"
   docker exec "$c" hm-msg ls || fail "no hm-msg in $1"
+  docker exec "$c" cat /opt/hm/skills/hm-agents/SKILL.md | cmp - skills/hm-agents/SKILL.md || fail "old instructions for the agents in $1"
   [ "$(limit "$1")" = 16384 ] || fail "the process limit of $1 is $(limit "$1")"
 }
 if [ "$from" = 0.1.0 ]; then for p in old plain bare; do hm enter "$p" -- true </dev/null; done

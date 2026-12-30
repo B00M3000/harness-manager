@@ -28,15 +28,18 @@ shell in the project with `hm enter app`. `NAME` is what you call the conversati
 | Ask, and ask again | `acpx --approve-reads claude-work -s NAME "Review the last commit"` |
 | Let it change files | `acpx --approve-all claude-work -s NAME "Fix it"` |
 | Give it a long job, and get your prompt back | `acpx --approve-all claude-work -s NAME --no-wait -f job.md` |
-| Follow it live. Ctrl+C ends that, not the job | `acpx claude-work sessions watch -s NAME` |
+| Follow it live, or see how it ended. Ctrl+C ends that, not the job | `acpx claude-work sessions watch -s NAME` |
 | See your conversations with a worker | `acpx claude-work sessions list` |
-| Read the conversation | `acpx claude-work sessions history NAME` |
-| Stop a job | `acpx claude-work -s NAME cancel` |
-| End the conversation | `acpx claude-work sessions close NAME` |
+| Read the conversation, each text up to 8000 characters | `acpx claude-work sessions history NAME` |
+| Stop the current job. The next one in the queue starts at once | `acpx claude-work -s NAME cancel` |
+| Stop all its jobs and end the conversation | `acpx claude-work sessions close NAME` |
 | Delete ended ones after 30 days | `acpx claude-work sessions prune --older-than 30 --include-history` |
 
 The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-work` or
 `claude@work` for another one. Always call `acpx` from the same folder.
+
+After `--no-wait`, nothing tells you that a job failed, and `acpx claude-work status` says "running" even then. Look with
+`sessions watch`: its last line says `completed`, `failed` with the reason, or `cancelled`.
 
 With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
 `git show | acpx --approve-reads agy -s NAME -f -`.

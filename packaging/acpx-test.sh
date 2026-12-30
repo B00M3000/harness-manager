@@ -154,6 +154,34 @@ case_commands() {   # what the cheat sheet and the skill say about acpx
   try 0 closed acpx qwen-work sessions list
   try 0 '' acpx qwen-work sessions prune --dry-run --older-than 30 --include-history
 }
+case_failures() {   # what the skill says about a worker that failed, a queue and a new key
+  setup; q qwen-work sessions ensure --name f >/dev/null
+  ended() { timeout --foreground 5 acpx qwen-work sessions watch -s f 2>&1 | tail -n "${1:-40}"; }
+  q qwen-work -s f --no-wait 'fail at your limit' >/dev/null; sleep 3
+  try 0 'status: running' acpx qwen-work status -s f   # so status does not help
+  [[ "$(ended | tail -n 1)" = *'failed: '*'at your limit'* ]] || fail "watch does not say that the job failed: $(ended)"
+  [[ "$(timeout --foreground 5 acpx --format quiet qwen-work sessions watch -s f 2>&1)" != *'failed: '* ]] || fail "--format quiet shows it too, and the skill says no"
+  try 0 'turn 2' q qwen-work -s f 'go on'
+  [[ "$(ended | tail -n 1)" = *'completed'* ]] || fail "watch does not say that the job is done: $(ended)"
+  q qwen-work -s f 'long 9000' >/dev/null
+  for how in history read; do [[ "$(acpx qwen-work sessions "$how" f)" != *THE-END* ]] || fail "sessions $how shows a long answer whole"; done
+  [[ "$(ended 400)" = *THE-END* ]] || fail "watch cuts a long answer"
+  try 5 '' q --approve-reads qwen-work -s f 'want edit'
+  try 0 'read=yes edit=no' q --approve-reads qwen-work -s f 'want read edit'
+  q qwen-work -s f --no-wait 'sleep 60' >/dev/null; q qwen-work -s f --no-wait 'the next one' >/dev/null; sleep 2
+  [[ "$(ended)" = *started* && "$(ended | tail -n 1)" != *completed* ]] || fail "watch says that a running job is done: $(ended)"
+  try 0 'cancel requested' acpx qwen-work -s f cancel; sleep 3
+  [[ "$(ended)" = *'cancelled'*'the next one'*'completed'* ]] || fail "cancel did not let the next job start: $(ended)"
+  try 0 'nothing to cancel' acpx qwen-work -s wrong-name cancel
+  # A worker keeps its variables. Ending its process keeps the conversation.
+  printf 'NEW=key\0' >> "$H/environ"; try 0 'NEW=None' q qwen-work -s f 'env NEW'
+  kill "$(acpx qwen-work status -s f | sed -n 's/^pid: *//p')"; sleep 1
+  try 0 'NEW=key' q qwen-work -s f 'env NEW'; [[ "$(q qwen-work -s f hi)" != *'turn 1 '* ]] || fail "the conversation is gone"
+  q qwen-work -s f --no-wait 'sleep 60' >/dev/null; q qwen-work -s f --no-wait queued >/dev/null; sleep 1
+  try 0 '' acpx qwen-work sessions close f; try 4 '' q qwen-work -s f hi
+  q qwen-work sessions ensure --name g >/dev/null; q qwen-work -s g --no-wait crash >/dev/null; sleep 3
+  [[ "$(timeout --foreground 5 acpx qwen-work sessions watch -s g 2>&1 | tail -n 1)" = *'failed: '* ]] || fail "watch does not say that the worker crashed"
+}
 case_completion() {
   setup; . "$repo/acpx-completion.bash"; local COMP_WORDS COMP_CWORD COMPREPLY
   offers() {   # ANSWER WORD...: the last word is the one being typed
@@ -188,7 +216,7 @@ case_restart() {   # idle|busy same|other: the next container has the same names
 }
 
 n=0
-for c in names config project_file callers_keys claude_worker worker sessions commands completion sandbox 'restart idle same' 'restart idle other' 'restart busy same' 'restart busy other'; do
+for c in names config project_file callers_keys claude_worker worker sessions commands failures completion sandbox 'restart idle same' 'restart idle other' 'restart busy same' 'restart busy other'; do
   n=$((n + 1)); H="$t/$n"; mkdir "$H"
   ("case_${c%% *}" $([[ "$c" != *' '* ]] || echo "${c#* }"); echo passed) > "$t/$n.out" 2>&1 &
 done
