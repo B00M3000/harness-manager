@@ -1,0 +1,63 @@
+# TEMPORARY: only on release-029.
+name: once
+on: { push: { branches: [release-029] } }
+permissions: { contents: read }
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          for f in hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}; do bash -n "$f"; done
+          shellcheck -s bash -S error hm harness git-login claude-worker bring *.sh *.bash packaging/*.{sh,bash}
+          shellcheck -s bash -S warning hm git-login || true
+  probe:
+    strategy: { fail-fast: false, matrix: { part: [network, half, each, ask own, ask 2.24.6, ask 2.40.3, ask 5.8.1] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker version -f '{{.Server.Version}}'; .github/once/probe.sh ${{ matrix.part }}
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
+      - run: packaging/build-deb.sh && sudo apt-get install -y ./dist/latest/harness-manager.deb
+      - run: .github/once/compose.sh
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, docker: 29.10.2, from: 0.2.2 }
+          - { os: ubuntu-26.04, docker: "", from: 0.2.2 }
+          - { os: ubuntu-24.04, docker: "", from: 0.2.8 }
+          - { os: ubuntu-24.04, docker: "", from: 0.2.8, old: before, says: "FAILED: a yes for the private Docker ended the agent" }
+          - { os: ubuntu-24.04, docker: "", from: 0.2.8, old: compose, says: "FAILED: hm up restarted a project because of its network, and did not ask" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - if: matrix.docker != ''
+        run: |
+          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+          sudo apt-get remove -y -qq moby-engine moby-cli moby-buildx moby-compose moby-containerd moby-runc >/dev/null 2>&1 || true
+          sudo VERSION=${{ matrix.docker }} sh /tmp/get-docker.sh; sudo systemctl restart docker
+          [ "$(docker version -f '{{.Server.Version}}')" = ${{ matrix.docker }} ]
+      - run: docker version; docker compose version
+      - if: matrix.old != ''   # hm as it was before the correction, or only without "do not start Compose"
+        run: |
+          if [ "${{ matrix.old }}" = before ]; then git show a098d03:hm > hm
+          else sed -i 's/^  elif \[ -n "\$new" \]; then$/  else [ -n "$new" ] || options+=(--no-recreate)/' hm; fi
+          git diff hm; bash -n hm; [ -n "$(git diff --name-only)" ]
+      - run: command -v rpmbuild >/dev/null || sudo apt-get install -y -qq rpm >/dev/null
+      - run: packaging/build-deb.sh
+      - if: matrix.old == ''
+        run: packaging/upgrade-test.sh ${{ matrix.from }}
+      - if: matrix.old != ''
+        run: |
+          ! packaging/upgrade-test.sh ${{ matrix.from }} > /tmp/out 2>&1 || { tail -n 5 /tmp/out; echo "passed with the old part"; exit 1; }
+          tail -n 40 /tmp/out; grep -F "${{ matrix.says }}" /tmp/out
