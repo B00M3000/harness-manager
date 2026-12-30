@@ -17,8 +17,12 @@ You do not need `hm setup`.
   The reload drops firewall rules that you have not saved.
 - What stays: the internet, names, your local network, `localhost` in a project with everything that runs in its Docker, and opened ports. Projects of 0.2 and
   Ubuntu do not change: `ufw` hides such services from new projects already, and without `ufw` they reach them as before.
+- **Your projects of 0.2** get what is new in 0.2.9 with your next command for each of them, without a restart. `hm up` now asks before it restarts one
+  that runs. See the notes of 0.2.9 below.
 
 ### Fixed
+
+All of this is in `hm` itself. It works as soon as `hm` is updated, also for projects that run, without a restart.
 
 - **`hm` puts its own firewall rules back** when another program removes them, such as `iptables -F` or a firewall tool that starts later. In 0.3.0,
   new projects then had no internet or could reach each other until you ran `hm setup`, and nobody said so. Now it takes half a minute at most, nothing restarts, and
@@ -26,28 +30,22 @@ You do not need `hm setup`.
   package stop it.
 - If `hm` cannot repair its rules, every `hm` command says what is wrong and what to do. `hm setup --check` also shows what happened before.
 - `hm setup --undo` left a firewall rule behind if another program had restored saved rules on top of those that were there.
-- **No advice of `hm` costs you a database any more.** `hm rm` says that it deletes the databases, and for a project that you moved, that they are the new
-  ones, which the old copy does not have. `hm ls app` shows that the old copy is still there. When the disk is full, `hm` first names what frees space and
-  loses nothing. A project that exists starts again with 3 GB free, not only with 10.
-- When you moved or renamed a project folder, or put it on another disk behind a link, `hm` says how to go on with everything kept. Before, it named `hm rm`.
-- When the settings file of a project is lost, `hm` says that the project is still there, and with which commands it comes back with its databases.
-- When a project still works in a folder that you moved away while it ran, `hm run`, `hm enter`, `hm window` and `hm ls app` say so, for projects of 0.2 too.
-- `hm stop`, `hm rm`, `hm set memory` and `hm update --undo` said that nothing runs while a job ran in a shell of `hm window`. Now they name it, and also
-  what runs in the background and in the project's Docker.
-- `hm stop` from another device left a broken terminal where `hm window` was open. It is cleaned up now, and `hm` says why the windows closed.
-- When `hm init` was cut off, the next command waits for the setup that still runs. Before, it blamed the network.
-- `hm init` in your home folder offers `~/ws/myproject`. Before, Enter gave the same question again.
-- `hm account set` says when it made a new account, as after a typing mistake.
-- `hm update tools` removes the images that newer ones have replaced, in `hm`'s own Docker.
-- A full disk or a file that belongs to root gives a clear message, and `hm set` changes nothing that it cannot save.
-- **Around a move:** after `hm update app`, `hm` says that the new private Docker is empty, what the old one had, and that the import comes before the app starts.
-  It also says when Claude's MCP servers, hooks and permission rules from the old setup are not active, and where they are. `hm update --undo app`
-  looks whether the old databases and logins are still there, and says what is gone. After `hm setup --undo`, a project that
-  moved also names the way back to the old setup.
-- For the second clone, `hm` prints the command with the image and packages of the old project, and the guide says that `.env` is not in a clone.
-- New in the documents: a [backup, and another machine](docs/cheatsheet.md#backup-and-another-machine), [long work](docs/cheatsheet.md#long-work) (Claude Code deletes
-  conversations after 30 days and how to keep them, an update of Docker, more memory, going on with a workflow or under another account), and signing in without
-  a browser. `hm run --help` sends you to `hm window` when you work over SSH, and `hm stop --help` says what is cut off.
+- **No advice of `hm` costs you a database any more.** In 0.3.0 it named `hm rm` when the disk was full and when you had moved or renamed a project folder. Now it
+  first names what loses nothing, and for a folder on another disk, how to go on with everything kept. A lost settings file is explained in the same way.
+- **`hm rm` says that it deletes the databases.** For a project that you moved from 0.2, those are the new ones, and the old copy does not have them.
+- **`hm stop`, `hm rm`, `hm set memory` and `hm update --undo` name everything that runs.** Before, they said that nothing runs while a job ran in a shell
+  of `hm window`, in the background or in the project's Docker.
+- When you moved a folder while its project ran, the project still works in the moved one. `hm run`, `hm enter`, `hm window` and `hm ls app` say so, for
+  projects of 0.2 too.
+- `hm stop` from another device no longer leaves a broken terminal where `hm window` was open.
+- A project that exists starts with 3 GB of free disk space, not only with 10. `hm update tools` removes old images of `hm`'s own Docker.
+- **Around a move from 0.2:** `hm update app` says that the new Docker is empty and that the import comes before the app starts. It also says when Claude's
+  MCP servers, hooks and permission rules are not active, and where they are. `hm update --undo app` first looks whether the old databases and
+  logins are still there. For a second clone, `hm` prints the command with your image and packages.
+- After `hm init` was cut off, the next command waits for the setup that still runs. In your home folder, `hm init` offers `~/ws/myproject`.
+- `hm account set` says when it made a new account, as after a typing mistake. A full disk or a file that belongs to root gives a clear message.
+- New in the documents: [backup, and another machine](docs/cheatsheet.md#backup-and-another-machine), [long work](docs/cheatsheet.md#long-work), such as how to
+  keep conversations that Claude Code deletes after 30 days, and signing in without a browser.
 
 ### Fixed inside of projects
 
@@ -151,6 +149,26 @@ What works differently in new projects:
 ### For contributors
 
 - The code on the machine is Python now, with unit tests. CI tests on real Docker in sections.
+
+## 0.2.9 - not released yet
+
+Everything here reaches running projects with `hm update`, without a restart. Agents that are running keep the old
+instructions until they read them again.
+
+- **`hm up` asks before it restarts a running project, also when the settings are the reason.** Until now it asked only for a
+  new image. After you had changed the memory or a port, or after an update of `hm` or Docker, it ended all agents in the project without
+  a question. If you say no, everything goes on, and the project still gets what is new. If only its private Docker would
+  restart, `hm up` asks about that alone. Without a terminal it restarts, as before, but says so.
+- `hm up` does not restart a project any more if nothing in it has changed, for example after its network was disconnected.
+- **The agents know what to do when a worker fails:** how to see that a job failed after `--no-wait`, how to go on after a limit or
+  with a new key, that Qwen tries again for ten minutes and says nothing, what `cancel` does to a queue, and that
+  exit code 0 does not mean that everything was allowed.
+- **When a Git login has expired or was removed, Git says so** and names the `hm auth` command to run. Before, it said only
+  "could not read Username", as if there had never been a login.
+- `hm run` and `hm acp` tell the agents the project's name, as `hm enter` does. So they can name the right command.
+- `hm init` in your home folder offers `~/ws/myproject`. Before, Enter took the home folder, and `hm` refused it.
+- The cheat sheet has a part for work that takes days: Claude Code deletes conversations after 30 days and how to keep them,
+  more memory without a restart, holding back an update of Docker, going on with a workflow, and going on under another account.
 
 ## 0.2.8 - 2026-12-29
 

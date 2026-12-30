@@ -92,6 +92,9 @@ and keeps it. Nothing is built, and no `hm` command replaces it.
   next command makes it again. Code, home, accounts and Docker data are in folders and
   volumes. `boot.sh` notes the installed packages in the home volume, so they can be installed
   again. Only other changes to the system are lost.
+- **If only its settings file is gone,** the container still says what it was made with: labels, image, memory and ports. From that, `hm` prints the
+  commands that take the project back with its databases. It runs none of them, because they end what works there.
+- **If `hm init` is cut off,** `guest/setup.sh` goes on in the container. The next command waits for it, because two of them cannot install packages at once.
 - **Rejected:** `docker commit` to keep changes across rebuilds. It worked in a draft, but needed
   image tags, version labels and conversion code.
 - **Rejected:** Compose. It decides by itself when to replace a container.
@@ -204,6 +207,9 @@ before it starts a project, but Docker starts containers by itself when the mach
 swapped in the moment between the check and the start would still work. A folder of an old project is refused
 in the same way, as the agents of both would overwrite each other's work.
 
+**A running container keeps the folder that it started with,** also after `mv`. The agents then work in a folder that you do not look at. `hm` compares the
+folder in `/proc/PID/mountinfo` with the one that is at that path now, and says so. If anything about it is unclear, as on a network drive, it says nothing.
+
 ## Isolated projects
 
 For code the owner does not fully trust. The code is in `hm-NAME-code` at `/isolated/NAME`, and
@@ -230,6 +236,7 @@ namespace, as `nobody` and without capabilities.
   keeps its Node.
 - `fj` is optional, because Codeberg has outages. Git works without it.
 - The tools do not update themselves.
+- `hm update tools` also removes the images that newer ones have replaced: those without a name that nothing uses, and only in `hm`'s own Docker.
 
 ## Accounts
 
@@ -342,7 +349,7 @@ the sender hears of that.
 
 Agents run in a project for days, and in 0.2 a new image needs a new container, which ends them. So since 0.2.8 its scripts bring
 everything that needs no restart into the running container of an older 0.2. They are in the package, so an old project beside 0.3 gets it too:
-with `hm up`, and with `hm run`, `hm enter` and `hm acp` if it is missing. How they do it is in `docs/design.md` of 0.2.8. What matters here:
+with `hm up`, and with `hm run`, `hm enter` and `hm acp` if it is missing. How they do it is in `docs/design.md` of 0.2.9. What matters here:
 
 - **When:** only with a command that you give for that project, or `hm update` (below). The install of 0.3 and `hm setup` bring nothing.
 - **What is still there after it:** the container, the agents in it with what they started with, and its old files in `/opt/hm/additions/before`.
@@ -350,6 +357,9 @@ with `hm up`, and with `hm run`, `hm enter` and `hm acp` if it is missing. How t
 - **To try again**, those scripts name `hm update`. So when you type that and there is no newer `hm`, it lets them
   look at every old project that runs. `--plan` and `--finish`, which an older `hm` runs around the install, do not. **Rejected:** naming
   `hm up` instead. It also makes a container again if its settings have changed.
+- **`hm up` asks before that** since 0.2.9, if the project runs. For a command of 0.2, `hm` turns into those scripts (`exec`), so they have your terminal and
+  the question reaches you. Where `hm` runs them for itself, they have no terminal and would restart without a question. So it does that only for `--finish`,
+  which restarts nothing, and for a project whose container is gone.
 - **A move** takes the home folder, the accounts and the Git logins, not what was brought: a new project has all of that already.
   The conversations of `acpx` workers are in the home folder, so they come along, also those of a project that got `acpx` this way.
 - **`hm ls`** shows the 0.2 that made an old project, also after it got something newer. That needs no look into the project.
@@ -432,6 +442,7 @@ tmux runs inside the project, so it does not matter how you connect.
   only the first one when the machine has no memory left.
 - **A tool can end while you type into it,** and the chooser acts on single letters. So after an end with
   an error, it drops all keys until none came for a second.
+- **A stop from another device** ends tmux before it can clean up your terminal. `hm window` does that then, and says why the windows closed.
 - **A window keeps its number** (`renumber-windows off`), because another device can close one at any moment.
 - The prefix is `Ctrl-\`, because the harnesses use tmux's usual `Ctrl-b`.
 - **Safe text:** `#(...)` in a tmux format runs a command, so names, models and titles are
@@ -517,6 +528,10 @@ option or a word of it: `hm setup --check`, `hm update tools`, `hm set app port+
 - Results go to stdout, and questions and messages to stderr.
 - The commands of 0.2 are in `hmlib/oldcommands.py` until at least 1.0. They name the new command only when
   stderr is a terminal, so scripts see no difference.
+- **Before something ends, `hm` names what runs:** tools, shells and what runs in them, also in `hm window`, programs in the background, and services in the
+  project's Docker. If it cannot look, it says "something" and not "nothing".
+- **Disk space:** something new needs 10 GB free, because a full disk stops every database. A project that exists needs only 3 GB. When there is less, `hm`
+  first names what frees space and loses nothing, and `hm rm` last.
 - **`hm ls`** asks the Docker of every running project at the same time, each for at most 5 seconds. Only the
   exit code counts, because root in a project can print anything. Without an answer in the project's first
   minute it says `starting`, after that `not answering`.

@@ -24,8 +24,9 @@ PASSED_ON = ("up", "down", "build", "run", "acp", "auth", "enter", "shell", "acc
 TRANSLATED = ("window", "git", "stop", "rm", "set")   # and not these. For some of them it has another name
 GIT = ("github", "gitea", "forgejo")
 VALUES = {"window": ("-n", "--name"), "git": ("--repo", "--git-host", "--git-url", "--use", "--save", "--git-name", "--git-email")}   # the word after these is no project
-# What hm up of 0.2 does when the settings are not those that the container was made with.
-MADE_AGAIN = "its container is made again: what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay."
+# What hm up of 0.2 does when the settings are not those that the container was made with. It asks since 0.2.9.
+MADE_AGAIN = ("its container is made again: what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay. "
+              "In a terminal, hm asks first if it is running.")
 KEYS = ("PROJECT_DIR", "HM_BASE_IMAGE", "HM_PACKAGES", "HM_MEM", "DOCKER_MEM", "HM_DOCKER", "HM_PORTS")
 
 

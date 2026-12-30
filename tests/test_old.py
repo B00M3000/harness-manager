@@ -3,8 +3,10 @@ import contextlib
 import io
 import json
 import os
+import pty
 import shutil
 import subprocess
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -200,11 +202,11 @@ class Passing(OldTest):
         self.assertEqual(set(old.VALUES["git"]), {a.option_strings[-1] for a in gitcmd.parser()._actions if a.option_strings and a.nargs != 0})
 
     def test_what_hm_up_ends_after_a_change(self):
-        """Advice of hm must not cut off a running project without saying so."""
+        """Advice of hm must not cut off a running project without saying so. hm up asks since 0.2.9."""
         for command in (["set", "app", "memory=8g"], ["set", "app"], ["set", "db"], ["init", self.app, "--yes"], ["init", self.folder("elsewhere/app"), "--yes"]):
             with self.subTest(command):
                 text = " ".join(self.hm(*command)[0].split())
-                self.assertIn("its container is made again: what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay.", text)
+                self.assertIn("its container is made again: what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay. In a terminal, hm asks first if it is running.", text)
 
     def test_the_deepest_folder_wins(self):
         self.env("outer", self.home / "ws")
@@ -455,10 +457,14 @@ class TheRealScripts(HmTest):
         self.v02 = self.home / "v02"
         self.v02.mkdir()
         subprocess.run(["tar", "-x", "-C", self.v02], input=subprocess.run(["git", "-C", root, "archive", source], capture_output=True, check=True).stdout, check=True)
+        (self.v02 / "VERSION").write_text(tag[1:] + "\n")   # as build-deb.sh does
         self.log = self.home / "log"
         (self.home / "bin").mkdir()
         stand_in = self.home / "bin/docker"
-        stand_in.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$*" in *"harness-manager.version"*) echo {tag[1:]} ;; "inspect -f {{{{.Config.WorkingDir}}}}{{{{println}}}}{{{{.Config.Env}}}} hm-bare") printf "%s\\n[A=b]\\n" {self.home}/ws/bare ;; *State.Running*) echo true ;; esac\n')
+        # Compose counts another hash than the one that a running container has, if there is any
+        stand_in.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$*" in *"config --hash"*) echo "agent new" ;; "ps -aq --filter label=com.docker.compose.project=hm-asked") echo id ;; '
+                            '*compose.config-hash*) echo "agent|true|old|image|image" ;; '
+                            f'*"harness-manager.version"*) echo {tag[1:]} ;; "inspect -f {{{{.Config.WorkingDir}}}}{{{{println}}}}{{{{.Config.Env}}}} hm-bare") printf "%s\\n[A=b]\\n" {self.home}/ws/bare ;; *"State.Running}}}} {{{{.Id"*) echo true id ;; *State.Running*) echo true ;; esac\n')
         stand_in.chmod(0o755)
 
     def test_with_a_new_project_beside_it(self):
@@ -477,7 +483,7 @@ class TheRealScripts(HmTest):
             return done.stdout, self.log.read_text()
         self.assertIn("PROJECT_DIR=", run(["config", "app"])[0])
         said, ran = run(["acp", "app", "claude@work"])
-        self.assertEqual((said, ran.splitlines()[-1]), ("", "exec -i hm-app harness --acp claude@work"))
+        self.assertEqual((said, ran.splitlines()[-1]), ("", "exec -i -e HM_PROJECT=app hm-app harness --acp claude@work"))
         self.assertIn(f"-f {self.v02}/compose.yaml up -d --no-build --remove-orphans", run(["up", "app"])[1])
         self.assertIn("-p hm-app down", run(["down", "app"])[1])
         # One without a settings file, made with --no-docker. Without that, hm up would make its container again.
@@ -486,3 +492,34 @@ class TheRealScripts(HmTest):
             ran = run(["up", "bare"])[1]
         self.assertIn("compose.yaml up -d", ran)
         self.assertNotIn("compose.docker.yaml", ran)
+
+    @unittest.skipIf(os.getuid() == 0, "hm is not for root")
+    def test_its_question_reaches_you(self):
+        """hm up asks before it restarts a running project. Here with the real exec, on a real terminal."""
+        root, package = Path(__file__).resolve().parent.parent, self.home / "package"
+        shutil.copytree(root / "hmlib", package / "hmlib", ignore=shutil.ignore_patterns("__pycache__"))
+        for file in ("hm", "VERSION"):
+            shutil.copy(root / file, package)
+        (package / "v02").symlink_to(self.v02)
+        config.write_private(old.env_file("asked"), f"PROJECT_DIR={self.folder('ws/asked')}\nHM_DOCKER=0\n")
+        env = {**os.environ, "PATH": f"{self.home}/bin:{os.environ['PATH']}", "HM_REGROUPED": "1", "TERM": "dumb"}
+        for answer, ends, restarts in (("n", "asked goes on as it is.", False), ("", "asked goes on as it is.", False), ("y", "Ready: hm run asked claude", True)):
+            with self.subTest(answer):
+                self.log.write_text("")
+                pid, terminal = pty.fork()
+                if pid == 0:
+                    try:
+                        os.execve(package / "hm", ["hm", "up", "asked"], env)
+                    finally:
+                        os._exit(127)
+                said, answered = "", False
+                with contextlib.suppress(OSError):   # it has ended
+                    while more := os.read(terminal, 4096).decode():
+                        said += more
+                        if "Restart asked now? [y/N]: " in said and not answered:
+                            answered = os.write(terminal, f"{answer}\n".encode())
+                os.close(terminal)
+                self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 0, said)
+                self.assertIn("agents running in it end", said)
+                self.assertIn(ends, said)
+                self.assertEqual("compose.yaml up -d" in self.log.read_text(), restarts, said)

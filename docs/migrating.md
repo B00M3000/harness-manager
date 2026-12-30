@@ -263,7 +263,8 @@ and `hm rm`, `hm` says what to do instead.
 
 To change the settings of an old project, edit `~/.config/harness-manager/app.env`, then run `hm up app`. **Its container is
 made again then:** what runs in it ends, and programs that you installed by hand are lost. Code, logins and databases stay.
-`hm down app` ends and removes the same.
+If the project is running, `hm up` asks first. Say no, and everything goes on with the old settings. It can ask only in a
+terminal: in a script it restarts at once. `hm down app` ends and removes the same, and does not ask.
 
 **What is new in 0.2 comes into them without a restart**, also into one that 0.2.2 made: `acpx`, `hm-msg` for messages between Claude Code
 sessions, new models for Qwen Code, Git logins made with `gh`, `gt` or `fj`, and the instructions for the agents. `hm up`, `run`,
@@ -277,9 +278,8 @@ sessions, new models for Qwen Code, Git logins made with `gh`, `gt` or `fj`, and
 - Newer coding tools do not come this way. They need `hm build` and `hm up`, which make the container again.
 
 A project from before 0.2.6 can have only 2048 processes and threads, and then programs fail with "Resource temporarily unavailable".
-`hm enter app` raises that to 16384, and so does `hm up app`. That one does not restart the project, unless its settings have changed or its image was built again, by
-`hm build` or the `hm init` of 0.2, also for another project. For a new image, `hm up` asks first, in a terminal. If you say no, the project
-goes on and still gets the higher limit.
+`hm enter app` raises that to 16384, and so does `hm up app`. That one also asks for a restart if the settings of the project have changed or its image
+was built again, by `hm build` or the `hm init` of 0.2, also for another project. If you say no, the project goes on and still gets the higher limit.
 
 An old project cannot be your home folder or `/` any more. One that runs there goes on until you stop it, and `hm up` says how
 to move it with its logins. If it then names `hm init`, use the `hm init` of 0.2: `/usr/share/harness-manager/v02/hm init FOLDER --name app`.
@@ -306,7 +306,7 @@ What is only in a new project, such as a commit that was not pushed or a databas
 
 To have hm 0.2 again as well:
 
-    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.8 bash
+    curl -fsSL https://raw.githubusercontent.com/B00M3000/harness-manager/main/install.sh | HM_INSTALL_VERSION=0.2.9 bash
 
 Any other 0.2 works too. Best is the one you had, or a newer one. This is refused while the new setup is on, because 0.2 does not have files
 that your new projects start with. What an old project got meanwhile stays in it.

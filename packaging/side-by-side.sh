@@ -301,6 +301,10 @@ side() {
   check "a DOCKER_HOST of yours does not matter" env DOCKER_HOST=tcp://127.0.0.1:1 hm run new -- true
   check "and with hm's own in it, old projects are still found" env DOCKER_HOST=unix:///run/hm-docker.sock hm run old -- docker version
   echo keep | hm run new -- sh -c 'cat > ~/marker'
+  # hm up asks before it restarts an old project. The question has to reach the terminal of whoever runs the new hm.
+  make_term; n="$HOME/.config/harness-manager/old.env"; cp "$n" "$t/old.env"; sed -i 's/^HM_MEM=.*/HM_MEM=5g/' "$n"
+  check "hm up asks before it restarts an old project" term 150x40 "hm up old" 'wait=Restart old now' 'send=n\r' 'wait=old goes on as it is'
+  cp "$t/old.env" "$n"
   untouched "in use"
 
   phase rules-come-back   # another program removes hm's firewall rules, and nobody runs hm

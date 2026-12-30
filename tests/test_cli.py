@@ -348,11 +348,17 @@ class Others(CliTest):
         self.assertNotRegex(text, "[\x1b\x07]")
 
     def test_a_full_disk_or_a_file_of_root_is_no_python_error(self):
-        for number, words in ((errno.ENOSPC, "There is no space left for /x/y. Free some space there first."), (errno.EACCES, "sudo chown -R 1000:"), (errno.ENOTDIR, "/x/y: ")):
+        for number, words in ((errno.ENOSPC, "There is no space left for /x/y. Free some space there first."), (errno.EACCES, "You have no access to /x/y."), (errno.ENOTDIR, "/x/y: ")):
             with mock.patch.object(cli, "call", side_effect=OSError(number, "why", "/x/y")):
                 text = self.hm("ls", code=1)
             self.assertIn(words, text)
             self.assertIn("hm cannot go on. ", text)
+        # Only what is hm's own is made yours. "sudo chown -R" of /usr/bin or /run would break the machine.
+        for file, advice in ((str(config.settings_file("app")), True), (str(config.paths().data_dir / "accounts/claude/a"), True), ("/usr/bin/docker", False), ("/run/hm-docker.sock", False)):
+            with mock.patch.object(cli, "call", side_effect=OSError(errno.EACCES, "why", file)):
+                text = self.hm("ls", code=1)
+            self.assertIn(f"You have no access to {file}.", text)
+            self.assertEqual("sudo chown -R" in text, advice, text)
         with mock.patch.object(cli, "call", side_effect=OSError(errno.EINVAL, "a mistake in hm")), self.assertRaises(OSError):
             self.hm("ls")
 

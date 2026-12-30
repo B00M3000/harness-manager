@@ -118,6 +118,7 @@ same_containers() {   # the project's own one always. That of the private Docker
 old_app_works() {
   check "$1: hm run app" hm run app -- true
   check "$1: it has what is new in $scripts_of" has_new app
+  check "$1: hm up finds nothing that needs a restart" bash -c "hm up app > '$t/up' 2>&1; rc=\$?; cat '$t/up'; [ \$rc = 0 ] && ! grep 'hm restarts' '$t/up'"
   check "$1: its private Docker answers" retry 60 in_app docker version
   in_app docker version >/dev/null 2>&1 || { docker inspect -f '{{json .State}}' hm-app-docker; docker logs --tail 40 hm-app-docker; } 2>&1 | cut -c1-600 | sed 's/^/    /'
   same "$1: its database is as it was" before row

@@ -168,7 +168,12 @@ the terminal, reconnect, reboot, and continue both. Then try Zed.
 
 ## Known bugs
 
-None known. 0.3.0 has not been used yet.
+0.3.0 has hardly been used yet. Known gaps, all of them rare:
+
+- A project that moved, and then loses its new settings file while the old `app.env` is still there, counts as the old one again. `hm enter app`
+  then starts the old copy. Nothing is lost: `hm update app` goes back to the new one.
+- When `hm init` is cut off, the next command finishes the setup, but not what comes after it: your name and email for commits, the Git login and the
+  clone. `hm` does not say so. `hm git app` does the rest.
 
 Once in CI, before 2026-12-29, Ctrl-C twice during a move left the old project stopped, until the next `hm` command for it. What fits that
 log is fixed: the second Ctrl-C could end a `docker` command that `hm` was just starting, and `hm` gave up. If you see it
@@ -283,6 +288,7 @@ unattended-upgrades. Never restart projects automatically: that cuts off running
 Each finished feature gets a version of its own. The numbers move up if a fix comes out in between.
 
 - **0.2.8:** new features reach running projects without a restart; messages between Claude Code accounts.
+- **0.2.9:** `up` asks before every restart; the agents know what to do when a worker fails.
 - **0.3.0:** the new setup beside 0.2, as a trial version. Each project knows its version.
 - **0.3.1:** the normal version after the trial.
 - **0.3.2:** projects move to a new version by themselves if nothing has to stop.

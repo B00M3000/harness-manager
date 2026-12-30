@@ -345,8 +345,10 @@ def trouble(e):
     if e.errno in (errno.ENOSPC, errno.EDQUOT):
         return f"There is no space left for {e.filename or 'a file'}. Free some space there first."
     if e.errno in (errno.EACCES, errno.EPERM):
-        folder = os.path.dirname(str(e.filename))
-        return f"You have no access to {e.filename}. If that belongs to root, make it yours: sudo chown -R {os.getuid()}:{os.getgid()} {shlex.quote(folder)}"
+        text, file = f"You have no access to {e.filename}.", str(e.filename)
+        if not any(inside(file, str(folder)) for folder in (paths().config_dir, paths().data_dir)):   # a file of the system stays as it is
+            return text
+        return f"{text} If that belongs to root, make it yours: sudo chown -R {os.getuid()}:{os.getgid()} {shlex.quote(os.path.dirname(file))}"
     return f"{e.filename}: {e.strerror}."
 
 

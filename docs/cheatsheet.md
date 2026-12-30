@@ -113,7 +113,7 @@ project. If only one of the two skips permission questions, the one that gets th
   start it. It does not say so. If the settings file does not exist yet, make it with `{"cleanupPeriodDays": 365}` in it. In a project of 0.2
   or an isolated one, the file is `/home/dev/.accounts/claude/NAME/settings.json`, inside the project.
 - **More memory for a project of 0.2:** write the same into its `app.env` too (`HM_MEM=12g`, and `DOCKER_MEM=12g` for the private Docker).
-  It counts from the next restart.
+  It counts from the next restart. Until then [`up`](#projects-from-hm-02) asks if it may restart the project, and you can say no.
 - **An update of Docker ends all agents in projects of 0.2.** Those in new projects go on, and only their open ports are closed for some
   seconds. Docker promises that for small updates, such as from 29.1.2 to 29.1.3. Before a larger one, let your agents finish. With
   Ubuntu's own Docker, the names to hold are `docker.io containerd`. When your agents are done: `sudo apt-mark unhold` with
@@ -264,15 +264,16 @@ renews a sign-in, the copy on the other one stops working. When all is well, del
 They are under "Old setup (0.2)" in `hm ls`, and keep the commands of 0.2: `up`, `down`, `run`, `enter`, `auth`,
 `acp`, `accounts`, `config` and `build`. The guide: `hm help migrate`.
 
-**`down`, and `up` after you changed the settings, end what runs in the project.** Its container is made again, so programs
-that you installed by hand are lost. Code, logins and databases stay.
+**`down`, and `up` after you changed the settings or ran `build`, end what runs in the project.** Its container is made again, so
+programs that you installed by hand are lost. Code, logins and databases stay. `up` asks before it restarts a running project, but
+only in a terminal: in a script it restarts at once. If you say no, everything goes on. `down` does not ask.
 
 | I want to | Command |
 |---|---|
 | Change its settings | Edit `~/.config/harness-manager/app.env`, then `up`, see above. After a change of the image or packages, `build` first |
 | Get `acpx`, `hm-msg` and what else is new in 0.2 into it | Any of `enter`, `run`, `acp` and `up` brings it, without a restart |
 | `acpx` or `hm-msg` is still "command not found" there | `hm update`. It tries again for all old projects that run, and restarts nothing |
-| Programs in it fail with "Resource temporarily unavailable" | `enter`. It raises the limit of a project from before 0.2.6 to 16384 processes, without a restart. `up` does too, but restarts it if you changed its settings, or ran `build` before. After `build` it asks first, in a terminal |
+| Programs in it fail with "Resource temporarily unavailable" | `enter`. It raises the limit of a project from before 0.2.6 to 16384 processes, without a restart. `up` does too, also if you say no to a restart |
 | Move one to the new setup | `hm update app`. It shows what comes along, and asks. Export databases first |
 | The same in a script, also when a tool works in it | `hm update app --yes --stop-running` |
 | Take it back | `hm update --undo app` |
