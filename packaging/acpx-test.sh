@@ -181,6 +181,7 @@ case_failures() {   # what the skill says about a worker that failed, a queue an
   try 0 '' acpx qwen-work sessions close f; try 4 '' q qwen-work -s f hi
   q qwen-work sessions ensure --name g >/dev/null; q qwen-work -s g --no-wait crash >/dev/null; sleep 3
   [[ "$(timeout --foreground 5 acpx qwen-work sessions watch -s g 2>&1 | tail -n 1)" = *'failed: '* ]] || fail "watch does not say that the worker crashed"
+  acpx qwen-work sessions close g >/dev/null; sleep 1   # else it writes into the folder that is deleted at the end
 }
 case_completion() {
   setup; . "$repo/acpx-completion.bash"; local COMP_WORDS COMP_CWORD COMPREPLY
