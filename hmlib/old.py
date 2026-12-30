@@ -8,6 +8,7 @@ when you give a command: they also bring what is new in 0.2 into a running proje
 does, for one project at a time and only after you said yes."""
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -354,10 +355,24 @@ def rows():
     return found
 
 
+def try_command(name):
+    """hm init for a second clone of an old project, with the same image and packages."""
+    values, more = saved().get(name, {}), []
+    image, packages = values.get("HM_BASE_IMAGE", ""), values.get("HM_PACKAGES", "").split()
+    try:
+        if image and config.check_image(image) != config.PRESETS["node"]:   # that is what hm init takes anyway
+            more += ["--image", image]
+        if packages:
+            more += ["--packages", " ".join(map(config.check_package, packages))]
+    except HmError:   # a value that hm init would refuse too
+        pass
+    return f"hm init ~/ws/{name}-try --repo URL" + "".join(f" {shlex.quote(word)}" for word in more)
+
+
 def _second_clone(name):
     file = env_file(name)
     return ((f"To change its settings, edit {file}, then run: hm up {name}\nThen {MADE_AGAIN}\n" if file.is_file() else "")
-            + f"To try the new setup, use a second clone in another folder: hm init ~/ws/{name}-try --repo URL\n"
+            + f"To try the new setup, use a second clone in another folder: {try_command(name)}\n"
             + _to_move(name))
 
 

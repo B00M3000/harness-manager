@@ -91,9 +91,16 @@ it once more, and use another branch there:
     hm init ~/ws/app-try --repo https://github.com/you/app --ports 8080:3000 --memory 8g
     hm window app-try
 
+- Does `app` have its own image or extra packages? Then add `--image` and `--packages`. `hm setup` prints the command with those
+  of your first old project filled in, and `hm init ~/ws/app` prints it for `app`.
 - `8080:3000` makes port 3000 of the project port 8080 on this machine, as 3000 belongs to `app`.
 - The memory cap keeps the new project from taking memory that your old ones need.
+- A clone has no files that Git ignores, such as `.env`. Copy what `app` needs: `cp ~/ws/app/.env ~/ws/app-try/`. Then change
+  `docker:5432` in it to `localhost:5432`, and so for each service.
 - Accounts are new as well: sign in once more. All new projects share that. Your logins in the old setup stay as they are.
+- **Claude's MCP servers, hooks and permission rules** are not in the new accounts. If you sign in here first, they also do not become active when you
+  move `app` later: `.claude.json` and `settings.json` are then on both sides, and the new ones stay. The old ones are kept, and the move says where. Copy
+  what you miss from them into the new files. Do not copy the whole `.claude.json`: it also says who is signed in.
 
 These are worth a look:
 
@@ -225,6 +232,8 @@ To try all this first, do it with `app-try` in place of `app` in the commands th
 
     hm update --undo app
 
+Before it asks, `hm` looks whether the old databases, logins and settings are still there, and says what is gone.
+
 The new project stops, and the old one starts again, with the databases, logins and settings that it had.
 Your code is the same folder, so changes to it stay.
 
@@ -291,7 +300,8 @@ First take the projects back that you moved: `hm update --undo app`. Then:
 
     hm setup --undo
 
-This stops the new projects and hm's Docker service. Their data stays, and `hm setup` brings them back.
+This stops the new projects and hm's Docker service. Their data stays, and `hm setup` brings them back. A project that you moved can
+also go back to the old setup then: `hm update --undo app`.
 What is only in a new project, such as a commit that was not pushed or a database, is out of reach until then.
 
 To have hm 0.2 again as well:

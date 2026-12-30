@@ -278,7 +278,8 @@ def setup(argv):
     if waiting:
         ui.done(f"Your projects of hm 0.2 go on as before: {', '.join(waiting)}.\n"
                 "hm is ready. To try the new setup, use a second clone, other ports and a memory cap:\n"
-                f"  hm init ~/ws/{waiting[0]}-try --repo URL --ports 8080:3000 --memory 8g")
+                f"  {old.try_command(waiting[0])} --ports 8080:3000 --memory 8g\n"
+                "Files that Git ignores, such as .env, are not in a clone. More about this: hm help migrate, step 2")
     else:
         ui.done("hm is ready. Next: hm init")
 

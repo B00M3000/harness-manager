@@ -375,6 +375,15 @@ class Apart(OldTest):
         config.check_apart(self.folder("ws/app-try"))
         self.assertEqual(self.docker.find("create"), [])
 
+    def test_the_second_clone_is_like_the_old_one(self):
+        file = old.env_file("app")
+        text = "".join(line for line in file.read_text().splitlines(True) if not line.startswith(("HM_BASE_IMAGE", "HM_PACKAGES")))
+        for saved, options in (("", ""), ("HM_BASE_IMAGE=node:24-trixie\nHM_PACKAGES=\n", ""), ("HM_BASE_IMAGE=rust:1-trixie\n", " --image rust:1-trixie"),
+                               ("HM_PACKAGES=redis-server  jq\n", " --packages 'redis-server jq'"), ("HM_PACKAGES=$(reboot)\n", "")):
+            with self.subTest(saved):
+                file.write_text(text + saved)
+                self.assertEqual(old.try_command("app"), f"hm init ~/ws/app-try --repo URL{options}")
+
     def test_a_link_to_the_same_folder(self):
         (self.home / "link").symlink_to(self.app)
         with self.assertRaisesRegex(HmError, "is app, a project of your old setup"):
