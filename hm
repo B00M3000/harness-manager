@@ -257,7 +257,8 @@ start_project() {
     # Compose has more reasons to stop something, such as a network that was disconnected. So it is not started if all runs
     # as it should, and it does not hear of the agents if only their private Docker is not as it should be. Not the other
     # way round: before 2.29.3, Compose counts another hash for the project without its private Docker.
-    if [ "$HM_DOCKER" != 1 ]; then :
+    # A private Docker that is not wanted any more is removed, and the agents next to it go on.
+    if [ "$HM_DOCKER" != 1 ]; then [[ "$new" = *agent* ]] || options+=(--no-recreate)
     elif [[ "$new" != *agent* ]]; then options+=(--no-deps docker)
     # Only with the new image store: there, another Compose can make the private Docker again for the same image. hm did not ask about that.
     elif [[ "$new" != *docker* ]] && [ -n "$(store_part "hm-$PROJECT_NAME-docker")" ]; then options+=(--no-deps agent); fi

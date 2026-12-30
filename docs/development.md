@@ -67,7 +67,7 @@ It stops if real ones are there. `hm-msg-image-test.sh` uses `msg-one` and `msg-
 
 ## CI
 
-`.github/workflows/package.yml`, on Ubuntu 24.04; `package` also runs on 26.04. The token is read-only except in
+`.github/workflows/package.yml`, on Ubuntu 24.04; `package` and one `upgrade` also run on 26.04. The token is read-only except in
 `release`. `build` makes one `.deb` and one `.rpm`; the other jobs install those files, and `release`
 publishes them.
 

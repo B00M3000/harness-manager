@@ -42,10 +42,17 @@ processes and threads.
   project, which can build the same image. So `hm` does not compare settings itself: it asks Compose for the hashes
   (`docker compose config --hash '*'`) and compares them with the labels. `docker update` does not change the labels.
   Tested with Compose 2.24.6, 2.29.1, 2.29.7, 2.40.3, 5.0.0 and 5.8.1, each after each: `hm` said every time exactly what Compose then
-  did. From 2.29.1 to 2.29.7 the hash of a project with a private Docker changed, and to and from 5.0.0 every hash.
+  did, with the older image store. From 2.29.1 to 2.29.7 the hash of a project with a private Docker changed, and to and from 5.0.0 every hash.
   Compose has reasons that are not in the hash: a network that was disconnected, or one with another hash of its own. The second one stops
   containers even with `--no-recreate`. So `hm up` does not call Compose if everything runs as it should, or after a no, and what
   is new comes as with `hm update`. If only the sidecar is not as it should be, Compose does not hear of the project's container (`up --no-deps docker`).
+- **What `hm up` calls the same image.** With the image store of a new Docker 29 (`docker info` shows `io.containerd.snapshotter`), an image's
+  ID also covers notes about its build, and is another one after a build that changed nothing. Compose compares that ID up to 5.3, and
+  since 5.4 the digest of the part for this system. So after an update of Compose it makes every container again, for the same image.
+  `hm` takes an image as the same if the ID or that part is the same, and does not call Compose then. If the project's container has to be
+  made again, and the sidecar does not, it uses `up --no-deps agent`. Tested with Compose 2.40.3, 5.3.1, 5.4.0 and 5.8.1, each after each, on
+  Docker 28 with the old store and on Docker 29.4.2 and 29.10.2 with the new one. Not covered: a `docker` without
+  `docker image inspect --platform`, such as 28.0.4, together with Compose 5.4 or newer and the new store. There, `hm up` still asks after each build.
 - **No memory cap by default**, at the maintainer's request. A project can then use all
   memory, so set `HM_MEM` and `DOCKER_MEM` where that matters. `none` is passed to
   Compose as 0.
