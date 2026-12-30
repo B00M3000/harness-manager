@@ -99,8 +99,15 @@ hm_init() {
   repo="$clean"
   [ -z "$repo" ] || [[ "$repo" =~ ^https?://[^@[:space:]]+$ ]] || die "Use an https:// repository address without a login in it."
   if [ -z "$dir" ]; then
-    local def="$PWD"; [ -z "$repo" ] || def="$HOME/ws/$(basename "${repo%/}" .git)"
-    if [ -n "$yes" ]; then dir="$def"; else ask dir "Project folder" "$def"; fi
+    local def="$PWD" n=; [ -z "$repo" ] || def="$HOME/ws/$(basename "${repo%/}" .git)"
+    if [ -n "$yes" ]; then dir="$def"
+    else
+      # Not a folder that check_folder refuses. The first free name, because Enter must not change a project that is there.
+      case "$(pwd -P)" in /|"$(realpath -m "$HOME")")
+        [ -n "$repo" ] || { while [ -e "$HOME/ws/myproject$n" ]; do n=$((${n:-1} + 1)); done; def="$HOME/ws/myproject$n"; } ;;
+      esac
+      ask dir "Project folder" "$def"
+    fi
   fi
   dir="${dir/#\~/$HOME}"; dir="$(realpath -m "$dir")"
   check_folder "$dir"

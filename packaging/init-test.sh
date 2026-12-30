@@ -30,6 +30,12 @@ sed -i 's/^HM_MEM=.*/HM_MEM=none/' ~/.config/harness-manager/tty1.env
 hm up tty1 >/dev/null 2>&1
 [ "$(mem tty1)" = "0 0" ] || fail "memory cap not removed: $(mem tty1)"
 
+echo "== hm init in the home folder, and only Enter for the folder"
+printf '\n\n' > "$t/answers"
+shown="$(cd && script -qec "hm init --name home1 --image node --packages '' --git-host none --git-name T --git-email t@example.com --no-docker --memory none --ports ''" /dev/null < <(cat "$t/answers"; echo n))" || true
+[[ "$shown" = *"Project folder [$HOME/ws/myproject]"*"Folder     $HOME/ws/myproject"* ]] || fail "hm init in the home folder: $shown"
+[ ! -e "$HOME/ws/myproject" ] || fail "a no made the folder"
+
 echo "== enter"
 mkdir -p "$t/tty1/a/b"
 [ "$(cd "$t/tty1/a/b" && hm enter -- pwd </dev/null)" = "$t/tty1/a/b" ] || fail "enter: same folder"

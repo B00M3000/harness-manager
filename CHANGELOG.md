@@ -19,6 +19,7 @@ instructions until they read them again.
 - **When a Git login has expired or was removed, Git says so** and names the `hm auth` command to run. Before, it said only
   "could not read Username", as if there had never been a login.
 - `hm run` and `hm acp` tell the agents the project's name, as `hm enter` does. So they can name the right command.
+- `hm init` in your home folder offers `~/ws/myproject`. Before, Enter took the home folder, and `hm` refused it.
 
 ## 0.2.8 - 2026-12-29
 
