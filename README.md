@@ -97,7 +97,8 @@ HM_GIT_TOKEN=... hm init ~/ws/app --yes \
   token limited to that repository.
 - **Settings** are in `~/.config/harness-manager/PROJECT.env`, outside the project
   so agents cannot edit them. Change them there, then `hm build PROJECT` and
-  `hm up PROJECT`.
+  `hm up PROJECT`. If the project is running, new settings need a restart, which **ends agents that are running in it**.
+  `hm up` asks before it does that. Without a terminal it does not ask, but says so.
 - **Memory:** no cap unless you set one, so one project can use all of the machine's
   memory. `--memory 8g` caps the project and its Docker daemon at 8g each. Projects
   made before 0.2.1 keep their saved `8g`: set `HM_MEM=none` and `DOCKER_MEM=none` in

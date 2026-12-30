@@ -34,9 +34,15 @@ processes and threads.
 - **`compose.yaml` still says 2048 processes**, and `hm` raises that with `docker update` after each start.
   Another value in the file changes Compose's hash of the container, so the next `hm up` would
   replace it and end the agents in it. A higher limit that you set with `docker update` stays until
-  the container is replaced. A changed image also makes Compose replace it, and `hm init` of another project
-  can change it. So `hm up` compares the two images first, and asks if there is a terminal. The sidecar has no limit from `hm`, only systemd's
+  the container is replaced. The sidecar has no limit from `hm`, only systemd's
   default for each container: 15 % of what the machine can run, about 17000 with 16 GB of memory.
+- **`hm up` asks before Compose replaces a running container**, the project's or its sidecar's. Compose does that if the hash of
+  the settings differs from the container's label `config-hash`, or if the image is another one. The reasons are often not
+  yours: a newer `hm`, a newer Compose that counts the hash in another way (up to about 2.29 it had `depends_on` in it), or `hm init` of another
+  project, which can build the same image. So `hm` does not compare settings itself: it asks Compose for the hashes
+  (`docker compose config --hash '*'`) and compares them with the labels. `docker update` does not change the labels.
+  If nothing differs, `hm up` passes `--no-recreate`, because Compose has reasons that are not in the hash, such
+  as a network that was disconnected. After a no it does not call Compose at all, and what is new comes as with `hm update`.
 - **No memory cap by default**, at the maintainer's request. A project can then use all
   memory, so set `HM_MEM` and `DOCKER_MEM` where that matters. `none` is passed to
   Compose as 0.
@@ -221,7 +227,7 @@ the part on the host, and `bring` runs inside.
 - **Memory:** the checks start the tools once, and a project can be at its limit. So everything that runs there for this
   offers itself first (`oom_score_adj`): the kernel ends a check, not an agent.
 - **Several `hm` commands** wait for each other with a lock on the host. The later ones then find nothing to do.
-- **To try again**, `hm` names `hm update`, not `hm up`: `hm up` also makes a container again if its settings have changed.
+- **To try again**, `hm` names `hm update`, not `hm up`: `hm up` also asks for a restart if the settings have changed.
 - **Time:** a project that has everything costs one `docker inspect` and one `docker exec` per command. What did not work is tried again by `hm up`
   and `hm update` only; a download also by the others, after 10 minutes.
 - **Git:** the new credential helper works at once for agents that are running. SSH addresses are sent over HTTPS only if the

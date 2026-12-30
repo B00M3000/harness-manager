@@ -3,7 +3,7 @@
 # hm init [DIR] [options]        set up a project step by step (hm init --help)
 # hm build [PROJECT]             build or update images (default: every project's)
 # hm up PROJECT|DIR [--no-docker]
-#                                start a project, with its own Docker daemon
+#                                start a project, with its own Docker; asks before a restart
 # hm run PROJECT HARNESS [args]  open a harness in the terminal
 # hm acp PROJECT HARNESS         speak ACP on stdio, for editors
 # hm auth PROJECT github         log this project in to GitHub
@@ -139,17 +139,43 @@ build_image() {
 }
 image_version() { docker image inspect -f '{{index .Config.Labels "harness-manager.version"}}' "$HM_IMAGE" 2>/dev/null; }
 container_now() { docker inspect -f '{{.State.Running}} {{.Id}}' "hm-$1" 2>/dev/null || true; }
-# When a project's image has changed, Compose makes its container again. "hm init" and "hm build" of another
-# project can have changed it, because projects with the same base share one. So do not do that unasked.
-keep_container() {   # NAME: true if it runs and stays as it is. Without a terminal it is made again, as always
-  local from reply=y
-  [[ "$(container_now "$1")" = "true "* ]] || return 1
-  from="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.image"}}' "hm-$1" 2>/dev/null || true)"
-  [ "$from" != "$(docker image inspect -f '{{.Id}}' "$HM_IMAGE" 2>/dev/null)" ] || return 1
-  echo "$1 is running, and its image was built again since it was started. To use the new image, its container is" >&2
-  echo "made again: agents running in it end, and programs you installed by hand are lost. Code and logins stay." >&2
-  if [ -t 0 ]; then read -rp "Restart $1 now? [y/N]: " reply || reply=n; fi
-  [[ "$reply" != [Yy]* ]]
+# Compose makes a container again if the hash of its settings or its image is another one than when it was made. hm
+# compares the same two, for the project and for its private Docker, so it knows this before. What "docker update" changed is
+# not in the hash. A newer Compose can count another hash for the same settings, and then makes it again too.
+changes() {   # NAME COMPOSE-FILES...: "PART RUNNING REASON" for each part (agent, docker) that Compose would make again
+  local name="$1" now hashes part running hash image from; shift
+  now="$(docker ps -aq --filter "label=com.docker.compose.project=hm-$name" | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.config-hash"}}|{{index .Config.Labels "com.docker.compose.image"}}|{{.Config.Image}}')"
+  [ -n "$now" ] || return 0
+  hashes="$(docker compose "$@" config --hash '*')" || return
+  while IFS='|' read -r part running hash image from; do
+    if ! grep -qxF "$part $hash" <<<"$hashes"; then echo "$part $running settings"   # or it is not wanted any more
+    elif [ "$image" != "$(docker image inspect -f '{{.Id}}' "$from" 2>/dev/null)" ]; then echo "$part $running image"; fi
+  done <<<"$now"
+}
+confirm() {   # QUESTION. Without a terminal the answer is yes: scripts go on as always
+  local reply; [ -t 0 ] || return 0
+  read -rp "$1 [y/N]: " reply || return 1
+  [[ "$reply" = [Yy]* ]]
+}
+# Nothing that is running is made again unasked. "hm init" and "hm build" of another project can be the reason too,
+# because projects with the same base share an image.
+keep_running() {   # NAME CHANGES: true if nothing is made again, because you said no
+  local name="$1" what="$1" agent='' docker='' why ends
+  [[ "$2" != *"agent true"* ]] || agent=1
+  [[ "$2" != *"docker true"* ]] || docker=1
+  [ -n "$agent$docker" ] || return 1
+  case "$2" in
+    *"true settings"*) why="its settings are not the ones that it was started with. You changed them, or hm or Docker is newer now." ;;
+    *"agent true image"*) why="its image was built again since it was started." ;;
+    *) why="there is another image for its private Docker." ;;
+  esac
+  ends="agents running in it end, and programs you installed by hand are lost. Code and logins stay."
+  [ -z "$docker" ] || ends="agents and containers running in it end, and programs you installed by hand are lost. Code, logins and Docker data stay."
+  [ -n "$agent" ] || what="the private Docker of $name" ends="containers running in it end. Its images and data stay, and agents go on."
+  echo "$name is running, and $why" >&2
+  echo "To use what is new, hm restarts $what: $ends" >&2
+  [ -t 0 ] || echo "hm cannot ask you here (no terminal, or --yes), so it does it now." >&2
+  ! confirm "Restart $what now?"
 }
 . "$here/additions.sh"
 raise_process_limit() {   # NAME BEFORE: what container_now said before the start
@@ -186,7 +212,7 @@ check_folder() {   # FOLDER [PROJECT]
   exit 1
 }
 start_project() {
-  local old built files p before
+  local old built files p before new options=(--remove-orphans)
   [ -d "$PROJECT_DIR" ] || die "$PROJECT_DIR does not exist"
   check_folder "$PROJECT_DIR" "$PROJECT_NAME"
   old="$(docker inspect -f '{{.Config.WorkingDir}}' "hm-$PROJECT_NAME" 2>/dev/null || true)"
@@ -211,10 +237,15 @@ start_project() {
   fi
   docker volume create hm-accounts >/dev/null
   before="$(container_now "$PROJECT_NAME")"
-  if keep_container "$PROJECT_NAME"; then echo "$PROJECT_NAME goes on as it is." >&2
+  new="$(changes "$PROJECT_NAME" "${files[@]}")" || die "Docker does not accept the settings of $PROJECT_NAME; see above. Nothing was changed."
+  if keep_running "$PROJECT_NAME" "$new"; then
+    [[ "$before" = "true "* ]] || die "$PROJECT_NAME was not started."   # only its private Docker is running
+    echo "$PROJECT_NAME goes on as it is." >&2
   else
+    # Nobody was asked, so Compose may not make anything again for another reason, such as a network that was disconnected.
+    [ -n "$new" ] || [[ "$before" != "true "* ]] || options+=(--no-recreate)
     echo "Starting $PROJECT_NAME. The first time, this can take a minute." >&2
-    docker compose --progress quiet "${files[@]}" up -d --no-build --remove-orphans
+    docker compose --progress quiet "${files[@]}" up -d --no-build "${options[@]}"
   fi
   raise_process_limit "$PROJECT_NAME" "$before"
   bring "$PROJECT_NAME"

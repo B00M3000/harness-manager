@@ -62,9 +62,10 @@ no network. Run `hm update` again; it restarts nothing. The same goes for "hm-ms
 | Start it, or apply new settings | `hm up app` |
 | Remove its containers | `hm down app`. Code, logins and images stay |
 
-`hm up` can restart the project and `hm down` removes its containers. Both end agents
-that are running in it. `hm up` restarts a running project if its settings have changed, or if its image was
-built again, by `hm build` or by `hm init` of another project. For a new image it asks first, in a terminal.
+`hm down` removes the project's containers, and that ends agents that are running in it. `hm up` has to restart a running
+project if its settings have changed, if `hm` or Docker is newer and starts it in another way, or if its image was built
+again, by `hm build` or by `hm init` of another project. **It asks first.** If you say no, everything goes on as it is.
+In a script, without a terminal, it does not ask, but says that it restarts the project.
 
 A project can have 16384 processes and threads. If programs fail with "Resource temporarily
 unavailable" in a project from before 0.2.6, its limit is still 2048. `hm update` raises it, and so does `hm enter app`
@@ -95,7 +96,7 @@ push, with `https://` and with SSH addresses.
 |---|---|
 | Inside, a server an agent started | `localhost:3000` |
 | Inside, a container an agent started | `docker:5432`, not `localhost` |
-| The machine | Add `HM_PORTS=127.0.0.1:3000:3000` to the settings, then `hm up app` |
+| The machine | Add `HM_PORTS=127.0.0.1:3000:3000` to the settings, then `hm up app`. That restarts the project, and it asks first |
 | Your laptop | The same, then `ssh -L 3000:localhost:3000 your-server` |
 
 ## Upgrades
@@ -105,7 +106,7 @@ push, with `https://` and with SSH addresses.
 | See if there is a new version | `hm update --check` |
 | Upgrade `hm`, and get what is new in it into running projects | `hm update`. It restarts nothing |
 | Read how upgrades work | `hm update --help` |
-| Get newer coding tools or a newer base image | `hm build` once, then `hm up app`. That ends agents running in it |
+| Get newer coding tools or a newer base image | `hm build` once, then `hm up app`. It asks first, because that ends agents running in it |
 | See the version | `hm version` |
 
 ## Setup and editors

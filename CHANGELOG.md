@@ -5,6 +5,15 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+Everything here reaches running projects with `hm update`, without a restart. Agents that are running keep the old
+instructions until they read them again.
+
+- **`hm up` asks before it restarts a running project, also when the settings are the reason.** Until now it asked only for a
+  new image. After you had changed the memory or a port, or after an update of `hm` or Docker, it ended all agents in the project without
+  a question. If you say no, everything goes on, and the project still gets what is new. If only its private Docker would
+  restart, `hm up` asks about that alone. Without a terminal it restarts, as before, but says so.
+- `hm up` does not restart a project any more if nothing in it has changed, for example after its network was disconnected.
+
 ## 0.2.8 - 2026-12-29
 
 - **New things reach running projects without a restart**, also those that 0.2.2 made. At its end, `hm update` puts

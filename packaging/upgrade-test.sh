@@ -16,6 +16,8 @@ state() {   # PROJECT: other containers, another start, another process or other
   docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' "hm-$1" "hm-$1-docker"
   docker exec "hm-$1" sh -c 'p="$(cat /tmp/agent)"; echo "process $p, started at $(cut -d" " -f22 "/proc/$p/stat")"; cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max' 2>&1 || true
 }
+answer() { script -qec "$2" /dev/null <<<"$1"; }   # y|n COMMAND, in a terminal
+set_to() { sed -i "s/^$1=.*/$1=$2/" "$conf"; }   # NAME VALUE, in the settings of old
 threads() {   # 3000 at once in the project, which the old limit does not allow
   inside "python3 -c 'import threading as t; t.stack_size(65536); e = t.Event(); a = [t.Thread(target=e.wait, daemon=True) for _ in range(3000)]; [x.start() for x in a]; e.set()'" 2>/dev/null
 }
@@ -156,21 +158,67 @@ if [ "$from" != 0.1.0 ]; then
   said="$(hm up "$HOME/ws/bare" 2>&1)" || fail "hm up of a project without settings: $said"
   [ "$(bare) $(limit bare)" = "$bare_state 16384" ] || fail "hm up without --no-docker made that project again: $(bare), limit $(limit bare)"
   [[ "$said" = *"Raised the process limit of bare from 2048 to 16384, without a restart."* ]] || fail "hm up did not say that it raised the limit: $said"
+  echo "== more memory without a restart, as the cheat sheet says. hm up does not take that for another setting"
+  docker update --memory 4g --memory-swap 4g hm-old hm-old-docker >/dev/null
+  caps() { for c in hm-old hm-old-docker; do docker exec "$c" cat /sys/fs/cgroup/memory.max; done | tr '\n' ' '; }
+  [ "$(caps)" = "4294967296 4294967296 " ] || fail "docker update did not raise the memory: $(caps)"
+  now="$(state old)"; diff <(grep -v '^3221225472$' <<<"$old_state") <(grep -v '^4294967296$' <<<"$now") || fail "docker update touched the project"
+  same_old() { diff <(echo "$now") <(state old) || fail "$1"; }
+  said="$(answer n "hm up old")" || fail "hm up after docker update: $said"
+  [[ "$said" != *"Restart"* ]] || fail "hm up asks although nothing would be made again: $said"
+  same_old "hm up after docker update touched the project"
+
+  echo "== other settings: hm up asks before it restarts anything that is running, and a no changes nothing"
+  settings="its settings are not the ones that it was started with"
+  set_to HM_MEM 5g; docker exec -u 0 hm-old rm /opt/hm/additions/record   # as if there was something new for it
+  said="$(answer n "hm up old")" || fail "a no: $said"
+  [[ "$said" = *"$settings"*"hm restarts old: agents running in it end"*"Restart old now? [y/N]"*"old goes on as it is."* ]] || fail "other memory, and hm up said: $said"
+  same_old "a no did not keep the agent"
+  [[ "$(docker exec hm-old cat /opt/hm/additions/record)" = "$new complete "* ]] || fail "after a no, the project did not get what is new"
+  set_to HM_MEM 3g; set_to HM_PORTS "3000 3001"; said="$(answer '' "hm up old")" && [[ "$said" = *"Restart old now?"*"goes on"* ]] || fail "another port, and only Enter: $said"
+  set_to HM_PORTS 3000; set_to HM_DOCKER 0; said="$(answer n "hm up old")" && [[ "$said" = *"agents and containers running in it end"*"goes on"* ]] || fail "without private Docker: $said"
+  set_to HM_DOCKER 1; set_to HM_PORTS 3000x; said="$(hm up old 2>&1)" && fail "hm up takes a wrong port"
+  [[ "$said" = *"Docker does not accept the settings of old; see above. Nothing was changed." ]] || fail "a wrong port, and hm up said: $said"
+  set_to HM_PORTS 3000; set_to DOCKER_MEM 5g; said="$(answer n "hm up old")" || fail "only the private Docker: $said"
+  [[ "$said" = *"$settings"*"hm restarts the private Docker of old: "*"agents go on"*"Restart the private Docker of old now? [y/N]"*"old goes on as it is."* ]] || fail "other memory for Docker, and hm up said: $said"
+  same_old "a no did not keep the private Docker"
+  inner="$(docker inspect -f '{{.Id}}' hm-old-docker)"; said="$(answer y "hm up old")" || fail "a yes for the private Docker: $said"
+  [ "$(docker inspect -f '{{.Id}}' hm-old-docker)" != "$inner" ] || fail "the private Docker did not get its new memory"
+  diff <(grep -v hm-old-docker <<<"$now") <(state old | grep -v hm-old-docker) || fail "a yes for the private Docker ended the agent"
+  inside 'for i in $(seq 30); do docker volume inspect keep >/dev/null && exit; sleep 1; done; exit 1' || fail "the project does not reach its new Docker, or its data is gone"
+  now="$(state old)"; said="$(answer n "hm up old")" && [[ "$said" != *"Restart"* ]] || fail "it asks once more: $said"; same_old "hm up once more touched the project"
+  said="$(answer n "HM_MEM=5g hm up $HOME/ws/bare")" || fail "a project without settings: $said"
+  [[ "$said" = *"bare is running, and $settings"*"bare goes on as it is."* ]] && [ "$(bare)" = "$bare_state" ] || fail "a project without settings, $(bare): $said"
+  docker network disconnect hm-plain_default hm-plain; now="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-plain)"; hm up plain   # Compose has reasons of its own too
+  [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-plain)" = "$now" ] || fail "hm up restarted a project and did not ask"
+  docker network connect hm-plain_default hm-plain
+  docker stop hm-old >/dev/null; set_to DOCKER_MEM 3g; said="$(answer n "hm up old")" && fail "a no started the project: $said"
+  [[ "$said" = *"Restart the private Docker of old now?"*"old was not started."* ]] || fail "only the private Docker is running, and hm up said: $said"
+  said="$(hm up old 2>&1)" && [[ "$said" = *"hm restarts the private Docker of old: "*"hm cannot ask you here"* ]] || fail "without a terminal: $said"
+  agent old; set_to HM_MEM 4g; was="$(docker inspect -f '{{.Id}}' hm-old)"; said="$(hm up old 2>&1)" || fail "other memory without a terminal: $said"
+  [[ "$said" = *"$settings"*"hm restarts old: "*"hm cannot ask you here (no terminal, or --yes), so it does it now."* ]] || fail "without a terminal, hm up does not say that it restarts: $said"
+  [ "$(docker inspect -f '{{.Id}}' hm-old)" != "$was" ] && [ "$(docker exec hm-old cat /sys/fs/cgroup/memory.max)" = 4294967296 ] || fail "without a terminal, the new memory is not used"
+  cp /tmp/before.env "$conf"; hm up old
+
   # hm init of another project builds the image that the running ones share. In a terminal, hm up then asks first.
   docker update --pids-limit 2048 hm-plain >/dev/null
   hm init "$HOME/ws/other" --yes --no-docker; hm down other
-  said="$(script -qec "hm up plain" /dev/null <<<n)" || fail "hm up after hm init of another project: $said"
-  [[ "$said" = *"agents running in it end"*"plain goes on as it is."* ]] || fail "hm up did not ask before it makes the container again: $said"
+  said="$(answer n "hm up plain")" || fail "hm up after hm init of another project: $said"
+  [[ "$said" = *"its image was built again"*"agents running in it end"*"plain goes on as it is."* ]] || fail "hm up did not ask before it makes the container again: $said"
   diff <(echo "$plain_state") <(state plain) || fail "hm up after hm init of another project touched a running one"
   [ "$(limit plain)" = 16384 ] || fail "the limit was not raised: $(limit plain)"
-  said="$(script -qec "hm up plain" /dev/null <<<y)" || fail "hm up with the new image: $said"
+  said="$(answer y "hm up plain")" || fail "hm up with the new image: $said"
   [ "$(docker inspect -f '{{.Id}}' hm-plain)" != "$(awk '$1=="/hm-plain" {print $2}' <<<"$plain_state")" ] || fail "a yes did not take the new image"
   docker update --pids-limit 2048 hm-plain >/dev/null; docker stop hm-plain >/dev/null; hm up plain
   [ "$(limit plain)" = 16384 ] || fail "a stopped project starts with the limit $(limit plain)"
+else   # the new hm starts this one with other settings
+  said="$(answer n "hm up old")" || fail "hm up of a project from $from: $said"
+  [[ "$said" = *"old is running, and its settings are not the ones"*"old goes on as it is."* ]] || fail "a project from $from, and hm up said: $said"
+  diff <(echo "$old_state") <(state old) || fail "hm up of a project from $from touched it"
 fi
 hm down bare
-hm build old; hm up old
-[ "$(docker inspect -f '{{.Id}}' hm-old)" != "${running%% *}" ] || fail "hm up did not use the new image"
+was="$(docker inspect -f '{{.Id}}' hm-old)"; hm build old; hm up old
+[ "$(docker inspect -f '{{.Id}}' hm-old)" != "$was" ] || fail "hm up did not use the new image"
 check "after hm build and hm up"
 [ "$(limit old)" = 16384 ] || fail "the process limit of a new container is $(limit old)"
 [[ "$(inside 'acpx config show')" = *'"claude-work"'* ]] || fail "acpx does not know the account that was already there"
