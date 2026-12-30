@@ -166,6 +166,27 @@ echo other > "$t/srv/user"; echo others-token > "$t/srv/token"; echo others-toke
 [[ "$(git credential fill <<<"url=$url")" = *username=other*password=others-token* ]] || fail "git still uses the first user"
 every_address "hm auth as another user"; echo me > "$t/srv/user"
 
+echo "== the server does not accept the login any more"
+expired="The login for $url does not work any more. It has probably expired or was removed. On the machine: hm auth app forgejo $url"
+git clone -q "$url/me/demo.git" "$t/expired"; echo changed-token > "$t/srv/token"; export HM_PROJECT=app
+says() {   # WHAT TIMES TEXT: that many lines of git fetch are this one
+  git -C "$t/expired" fetch 2>"$t/err" && fail "$1: git fetch works"
+  [ "$(grep -cxF -- "$3" "$t/err")" = "$2" ] || fail "$1: $(cat "$t/err")"
+}
+says "a refused login, with one of fj behind it" 1 "$expired"; says "the login of fj" 1 "$expired"; says "and again" 1 "$expired"
+rm -r "$HOME/.config/data"; says "a login that git deleted" 1 "$expired"; grep -q "could not read Username" "$t/err" || fail "git still has a login: $(cat "$t/err")"
+git config --file "$HOME/.config/git/hm-servers" --unset "hm.$url.login"; says "a login from before 0.2.9" 1 "${expired/forgejo $url/gitea $url (or forgejo)}"
+git -C "$t/expired" -c "credential.$url.helper=" -c "credential.$url.helper=!printf 'username=a\npassword=changed-token\n';:" fetch -q || fail "a login of your own"
+cp "$GIT_CONFIG_GLOBAL" "$t/once"; cp "$t/clean" "$GIT_CONFIG_GLOBAL"; says "never logged in" 0 "$expired"; ! grep -q "hm auth" "$t/err" || fail "it speaks about a server without a login: $(cat "$t/err")"
+printf 'url=%s\nusername=me\npassword=typed-by-hand\n\n' "$url" | git credential reject 2>"$t/err"; [ ! -s "$t/err" ] || fail "a password that you typed: $(cat "$t/err")"
+cp "$t/once" "$GIT_CONFIG_GLOBAL"
+mkdir -p "$HOME/.config/gh"; github="The login for https://github.com does not work any more. It has probably expired or was removed. On the machine: hm auth app github"
+for h in github.com gist.github.com; do [ -z "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" ] || fail "it speaks about $h without a login"; done
+printf 'github.com:\n    user: me\n' > "$HOME/.config/gh/hosts.yml"
+for h in github.com gist.github.com; do [ "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" = "$github" ] || fail "a refused login for $h"; done
+rm -r "$HOME/.config/gh"
+unset HM_PROJECT; echo others-token > "$t/srv/token"; echo others-token | gl login forgejo "$url" >/dev/null; every_address "hm auth after that"
+
 echo "== a newer login made with fj replaces a refused one"
 echo newest > "$t/srv/token"; fj auth logout "127.0.0.1:$port" >/dev/null 2>&1; echo newest | fj --host "$url" auth add-token >/dev/null 2>&1
 every_address "newer fj login"

@@ -87,7 +87,7 @@ how to move it.
 
 GitHub signs you in through your browser; the others ask for a token. Never put a token
 on the command line. Scripts pass it in `HM_GIT_TOKEN`. Run the same command again to
-replace a login.
+replace a login. When a token has expired or was removed, Git says "The login for ... does not work any more" and which command to run.
 
 Logging in inside the project with `gh auth login`, `gt auth login` or
 `fj --host URL auth add-token` works as well. After any of these, `git` can clone, fetch and

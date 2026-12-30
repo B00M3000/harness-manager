@@ -16,6 +16,8 @@ instructions until they read them again.
 - **The agents know what to do when a worker fails:** how to see that a job failed after `--no-wait`, how to go on after a limit or
   with a new key, that Qwen tries again for ten minutes and says nothing, what `cancel` does to a queue, and that
   exit code 0 does not mean that everything was allowed.
+- **When a Git login has expired or was removed, Git says so** and names the `hm auth` command to run. Before, it said only
+  "could not read Username", as if there had never been a login.
 - `hm run` and `hm acp` tell the agents the project's name, as `hm enter` does. So they can name the right command.
 
 ## 0.2.8 - 2026-12-29

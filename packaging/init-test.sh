@@ -93,6 +93,18 @@ server() {   # KIND IMAGE BINARY PORT
   HM_GIT_TOKEN="$tok" hm auth "${kind}1" "$kind" "$url" | tee "$t/log"
   [ "$(docker exec "hm-${kind}1" sh -c "$both")" = "$once" ] || fail "$kind: logging in twice changed the Git settings"
 
+  echo "== $kind, a token that was removed"
+  HM_GIT_TOKEN="$(docker exec -u git "srv-$kind" "$3" admin user generate-access-token --username tester --token-name old --scopes write:repository,write:user --raw | tail -1)" \
+    hm auth "${kind}1" "$kind" "$url" >/dev/null
+  hm enter "${kind}1" -- git -C "$folder" fetch </dev/null || fail "$kind: the token does not work, so this tests nothing"
+  curl -fsS -u 'tester:Passw0rd!x' -X DELETE "$url/api/v1/users/tester/tokens/old"
+  for _ in 1 2; do
+    hm enter "${kind}1" -- env GIT_TERMINAL_PROMPT=0 git -C "$folder" fetch </dev/null 2>"$t/err" && fail "$kind: the removed token still works"
+    cat "$t/err"
+    [ "$(grep -cxF "The login for $url does not work any more. It has probably expired or was removed. On the machine: hm auth ${kind}1 $kind $url" "$t/err")" = 1 ] || fail "$kind: git does not say how to log in again"
+  done
+  HM_GIT_TOKEN="$tok" hm auth "${kind}1" "$kind" "$url" >/dev/null; hm enter "${kind}1" -- git -C "$folder" fetch </dev/null || fail "$kind: logged in again, but git cannot fetch"
+
   echo "== $kind, logged in with its own command only"
   hm init "$t/${kind}2" --yes --no-docker --image python --packages "file" >/dev/null 2>&1 || fail "$kind: second project"
   docker exec -e GIT_TERMINAL_PROMPT=0 "hm-${kind}2" git ls-remote "$url/tester/demo.git" >/dev/null 2>&1 && fail "$kind: the login leaked into another project"

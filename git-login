@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs inside the container. Makes plain git use the logins that this project has.
 #   git-login get           Git's credential helper: gives Git the login that fj, gt or gh
-#                           keeps for the server Git asks about. Says nothing if there is none
+#                           keeps for the server Git asks about. Says nothing if there never was one
+#   git-login erase         the same helper, when a server has refused a login: says what to do
 #   git-login rewrite URL   makes git reach this server's SSH addresses over HTTPS,
 #                           because the container has no SSH keys
 #   git-login sync [all]    the same for every server the project is logged in to
@@ -28,8 +29,8 @@ tool() {   # NAME args...   Same login whichever harness account is running.
 # was made for http://. Without that note it is https: a token must never fall back to http.
 fj_scheme() { if note "hm.http://$1.fj" >/dev/null 2>&1; then echo http; else echo https; fi; }
 fj_key() { jq -r --arg h "$1" '.hosts[$h] // empty | "\(.type) \(.token)"' "$fj_keys" 2>/dev/null || true; }
-get() {
-  local line protocol='' host='' username='' request='' type='' token='' out
+asked() {   # reads what Git asks: sets protocol, host, username and request of the caller. Fails if that is not for us
+  local line
   while IFS= read -r line && [ -n "$line" ]; do
     request+="$line"$'\n'
     case "$line" in
@@ -37,15 +38,37 @@ get() {
     esac
   done
   host="${host,,}"
-  case "$protocol" in https) host="${host%:443}" ;; http) host="${host%:80}" ;; *) return 0 ;; esac
-  [[ "$host" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]] || return 0
+  case "$protocol" in https) host="${host%:443}" ;; http) host="${host%:80}" ;; *) return 1 ;; esac
+  [[ "$host" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]]
+}
+# Git deletes a login that a server refuses. From then on it only says "could not read Username", as if there never was one.
+refused() {   # PROTOCOL HOST: how to log in again, if this project ever was logged in there
+  local url="$1://$2" how='' s
+  if [ "$1" = https ] && [ "${2#gist.}" = github.com ]; then
+    url=https://github.com how=github; grep -qxF github.com: "$conf/gh/hosts.yml" 2>/dev/null || return 0
+  elif how="$(note "hm.$url.login" 2>/dev/null)"; then :
+  elif [ -n "$(fj_key "$2")" ]; then how="forgejo $url"
+  elif grep -qF "$url" "$conf/gitea-cli/hosts.yml" 2>/dev/null; then how="gitea $url"
+  else   # made with an hm before 0.2.9, which did not note the kind
+    while IFS= read -r s; do
+      case "$s" in "credential.$url.helper"|"credential.$url/"*.helper) s="${s#credential.}"; how="gitea ${s%.helper} (or forgejo)" ;; esac
+    done < <(git config --file "$conf/git/config" --name-only --get-regexp '^credential\..*\.helper$' 2>/dev/null)
+    [ -n "$how" ] || return 0
+  fi
+  echo "The login for $url does not work any more. It has probably expired or was removed. On the machine: hm auth ${HM_PROJECT:-PROJECT} $how" >&2
+}
+erase() { local protocol='' host='' username='' request=''; ! asked || refused "$protocol" "$host"; }
+get() {
+  local protocol='' host='' username='' request='' type='' token='' out='' said=''
+  asked || return 0
   # A login made with "hm auth" wins. Git asks for it after this.
   out="$(printf '%s\n' "$request" | git credential-store --file="$store" get)" || out=
   [ -z "$out" ] || return 0
 
   read -r type token <<<"$(fj_key "$host")" || true
   if [ -n "$token" ] && [ "$protocol" != "$(fj_scheme "$host")" ]; then
-    [ "$protocol" = https ] || echo "fj's login for $host is not used over plain http. If the server has no https, run this on the machine: hm auth ${HM_PROJECT:-PROJECT} forgejo http://$host" >&2
+    [ "$protocol" = https ] \
+      || { said=1; echo "fj's login for $host is not used over plain http. If the server has no https, run this on the machine: hm auth ${HM_PROJECT:-PROJECT} forgejo http://$host" >&2; }
   elif [ -n "$token" ]; then
     if [ "$type" = OAuth ]; then   # these expire; fj renews its own when it is used
       tool fj --host "$protocol://$host" whoami </dev/null >/dev/null 2>&1 || true
@@ -63,8 +86,10 @@ get() {
     if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
   fi
   if [ "$protocol" = https ] && grep -qxF "${host#gist.}:" "$conf/gh/hosts.yml" 2>/dev/null; then
-    printf '%s\n' "$request" | tool gh auth git-credential get || true
+    out="$(printf '%s\n' "$request" | tool gh auth git-credential get)" || out=
+    if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
   fi
+  [ -n "$said" ] || refused "$protocol" "$host"
 }
 
 # The start of the server's SSH addresses, such as ssh://git@git.example.com:2222/. Only
@@ -80,7 +105,7 @@ ssh_prefix() {   # URL
     code="${out##*$'\n'}"
     [ "$code" = 401 ] || break
     # Git would drop a refused login too. Then a newer one, made with the tool, is used.
-    printf '%s\n\n' "$login" | git credential reject
+    printf '%s\n\n' "$login" | git credential reject 2>/dev/null
   done
   [ "$code" = 200 ] || return 0
   prefix="$(jq -r '.data[0] // empty | (.full_name + ".git") as $r | .ssh_url
@@ -160,6 +185,7 @@ login() {   # gitea|forgejo URL, with the token on stdin
   # Forget an earlier login first, also one with another user name.
   printf '%s\n\n' "$server" | git credential-store --file="$store" erase
   printf '%s\nusername=%s\npassword=%s\n\n' "$server" "$user" "$token" | git credential-store --file="$store" store
+  note "hm.${url%%://*}://${rest%%/*}.login" "$kind $url" || true   # for "refused"
   echo "Logged in to $url as $user"
   # Git access above does not depend on either CLI.
   if [ "$kind" = gitea ]; then
@@ -215,8 +241,8 @@ note_scheme() {   # URL LOGINS-BEFORE   notes http or https for the logins that 
 }
 
 case "${1:-}" in
-  get) get ;;
+  get|erase) "$1" ;;
   login|rewrite|sync) export GIT_CONFIG_GLOBAL="$conf/git/config"; "$@" ;;
   run) shift; run "$@" ;;
-  *) ;;   # Git also says "store" and "erase". The tools look after their own logins.
+  *) ;;   # Git also says "store". The tools look after their own logins.
 esac

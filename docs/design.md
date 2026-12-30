@@ -253,6 +253,10 @@ identity and all Git logins.
     falls back from https to http, so the token cannot leak that way. An `http://` login made
     before 0.2.3 has no note, so it needs `hm auth` once.
   - `gt auth login` gets `--credential-store file`, because there is no desktop keyring.
+  - Git deletes a login that a server refuses, and then says only "could not read Username", as if there never was one. So
+    `git-login` answers Git's `erase`, and a question that it has no login for, with the `hm auth` command to run. It does that only for servers
+    with a sign of an earlier login: a note that `hm auth` leaves in `hm-servers`, a login of `fj`, `gt` or `gh`, or, from before 0.2.9,
+    the entry for that server in Git's settings.
 - SSH addresses are sent over HTTPS with Git's `url.*.insteadOf`, only for servers the
   project is logged in to. The SSH port comes from the server's API (`ssh_url` of a
   repository the token can see). A server may only name its own host or one below it
