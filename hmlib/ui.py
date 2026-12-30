@@ -118,6 +118,17 @@ def say(text):
     _message(text)
 
 
+# Ends what tmux and its programs switch on in a terminal: a part that scrolls, the second screen, the mouse, special keys, a hidden cursor.
+CLEAN = "\x1b[r\x1b(B\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[>4;0m\x1b[<u\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
+
+
+def end_screen():
+    """For a program that was ended before it could clean up the terminal."""
+    with contextlib.suppress(OSError):
+        sys.stdout.write(CLEAN)
+        sys.stdout.flush()
+
+
 def step(text):
     """What hm does now."""
     _message(text, "step")

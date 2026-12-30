@@ -1,15 +1,27 @@
+import errno
 import fcntl
+import json
 import os
 import re
 import subprocess
 import stat
+import sys
 import threading
+import unittest
 from unittest import mock
 
-from hmlib import config, disk, plan, project, ui
+from hmlib import config, disk, old, plan, project, ui
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest
+
+
+def write_process(proc, pid, parent, words, env=""):
+    folder = proc / str(pid)
+    folder.mkdir(parents=True)
+    (folder / "cmdline").write_text("".join(w + "\0" for w in words))
+    (folder / "status").write_text(f"Name:\tx\nPid:\t{pid}\nPPid:\t{parent}\n")
+    (folder / "environ").write_text(env + "\0")
 
 
 class ProjectTest(HmTest):
@@ -78,13 +90,30 @@ class Create(ProjectTest):
 
     def test_folder_is_checked(self):
         os.rmdir(self.p.dir)
-        with self.assertRaisesRegex(HmError, "does not exist"):
+        with self.assertRaisesRegex(HmError, "does not exist") as gone:
             project.create(self.p)
-        secret = self.folder("secret")
+        secret = self.folder("secret place")
         os.symlink(secret, self.p.dir)   # as an agent in a project around it could do
-        with self.assertRaisesRegex(HmError, "link"):
+        with self.assertRaisesRegex(HmError, "link") as link:
             project.create(self.p)
         self.assertEqual(self.docker.containers, {})
+        self.assertIn(f"    mv NEW-FOLDER {self.p.dir}\n", str(gone.exception))
+        self.assertIn(f"sudo mount --bind NEW-FOLDER {self.p.dir}\n", str(gone.exception))
+        self.assertIn(f"    rm {self.p.dir} && mkdir {self.p.dir} && sudo mount --bind '{secret}' {self.p.dir}\n", str(link.exception))
+        self.assertIn(f"    {secret.replace(' ', chr(92) + '040')} {self.p.dir} none bind,nofail 0 0\n", str(link.exception))
+        for e in (gone, link):   # nobody has to delete a database for this
+            self.assertNotIn("run: hm rm", str(e.exception))
+            self.assertIn("would delete the databases", str(e.exception))
+
+    def test_a_link_above_the_folder(self):
+        """~/ws is a link to a bigger disk."""
+        ws, big = self.home / "ws2", self.folder("big")
+        p = Project("two", str(ws / "two"), "node:24-trixie")
+        os.makedirs(f"{big}/two")
+        ws.symlink_to(big)
+        with self.assertRaisesRegex(HmError, f"^{ws} is a link to {big} now, so hm does not open {ws}/two.*") as e:
+            project.create(p)
+        self.assertIn(f"rm {ws} && mkdir {ws} && sudo mount --bind {big} {ws}\n", str(e.exception))
 
     def test_foreign_container_is_left_alone(self):
         self.docker.containers["hm-app"] = {"State": "exited", "Labels": {"com.docker.compose.project": "hm-app"}, "Args": []}
@@ -109,11 +138,42 @@ class Create(ProjectTest):
             with self.assertRaisesRegex(HmError, "hm enter app"):
                 project.create(self.p)
         self.docker.rules.clear()
-        project.ensure_running(self.p)
+        with mock.patch.object(project.time, "sleep"):
+            project.ensure_running(self.p)
+        self.assertNotIn("cut off", self.err.getvalue())
         self.assertEqual(len(self.setups()), 3)
         self.assertEqual(len(self.docker.find("create")), 1)
         project.ensure_running(self.p)
         self.assertEqual(len(self.setups()), 3)
+
+    def test_waits_for_a_setup_that_was_cut_off(self):
+        """Without its hm it goes on in the project, and two at once cannot install packages."""
+        self.docker.on("exec hm-app /opt/hm/setup.sh", code=1)
+        with self.assertRaises(HmError):
+            project.create(self.p)
+        self.docker.rules.clear()
+        self.docker.calls.clear()
+        self.docker.inputs.clear()
+        self.docker.on("exec hm-app bash -s", out="yes\n")
+        slept = []
+
+        def sleep(seconds):
+            slept.append(len(self.setups()))
+            if len(slept) == 3:
+                self.docker.rules.clear()
+        with mock.patch.object(project.time, "sleep", sleep):
+            project.ensure_running(self.p)
+        self.assertEqual((slept, len(self.setups())), ([0, 0, 0], 1))
+        self.assertIn("The setup that was cut off is still running. Waiting for it", self.err.getvalue())
+
+    def test_sees_a_setup_that_runs(self):
+        def seen():
+            return subprocess.run(["bash", "-s"], input=project.SETTING_UP.replace("/proc/", f"{self.home}/proc/"), capture_output=True, text=True).stdout
+        for n, words in enumerate((["bash", "-s"], ["node", "/opt/hm/setup.sh.js"], ["vim", "/opt/hm/setup.sh"])):
+            write_process(self.home / "proc", n + 5, 0, words)
+        self.assertEqual(seen(), "")
+        write_process(self.home / "proc", 40, 0, ["bash", "/opt/hm/setup.sh"])
+        self.assertEqual(seen(), "yes\n")
 
     def test_moved_git_logins_are_unpacked_once(self):
         tar = config.private_dir(config.paths().data_dir / "moving") / "app.tar"
@@ -238,9 +298,37 @@ class Running(ProjectTest):
         self.assertIn("com.docker.network.bridge.name=hmbr1", create)
 
     def test_too_little_disk_space(self):
-        with mock.patch.object(disk, "free", lambda *_: 9 << 30), self.assertRaisesRegex(HmError, "9.0 GB is free.*Nothing was changed"):
+        with mock.patch.object(disk, "free", lambda *_: 9 << 30), self.assertRaisesRegex(HmError, "(?s)9.0 GB is free.*Nothing was changed") as e:
             project.create(self.p)
         self.assertEqual((self.docker.containers, self.docker.volumes, self.docker.networks), ({}, {}, {}))
+        first, last = str(e.exception).index("docker builder prune"), str(e.exception).index("hm rm PROJECT")
+        self.assertLess(first, last)   # what loses nothing comes first
+        self.assertIn("deletes the databases", str(e.exception)[last:])
+        self.assertNotIn("Old copies", str(e.exception))
+        with mock.patch.object(config, "all_projects", return_value=[]):   # as in the first hm setup
+            self.assertEqual(disk.tips(), "Free some space first. ")
+        moved = Project("shop", self.folder("ws/shop"), "node:24-trixie", extra={"from": "0.2"})
+        config.save(moved)
+        with mock.patch.object(old, "sides", return_value={"hm-shop": {"running": False}}):
+            self.assertRegex(disk.tips(), "Old copies .*: shop\\.")
+
+    def test_a_project_that_is_there_needs_less_disk_space(self):
+        self.made()
+        self.docker.containers.clear()   # as docker system prune does
+        with mock.patch.object(disk, "free", lambda *_: 2 << 30), self.assertRaisesRegex(HmError, "hm keeps 3 GB"):
+            project.ensure_running(self.p)
+        with mock.patch.object(disk, "free", lambda *_: 4 << 30):
+            project.ensure_running(self.p)
+        self.assertEqual(self.docker.containers["hm-app"]["State"], "running")
+
+    def test_a_full_disk_is_no_reason_to_make_it_again(self):
+        self.made()
+        for err, free in (("write /x: no space left on device", 50 << 30), ("odd", 1 << 30)):
+            project.stop(self.p)
+            self.docker.on("start hm-app", err=err, code=1)
+            with mock.patch.object(disk, "free", lambda *_, free=free: free), self.assertRaisesRegex(HmError, "(?s)because the disk is full.*builder prune") as e:
+                project.ensure_running(self.p)
+            self.assertNotIn(" rm hm-app", str(e.exception))   # below 3 GB hm would not make it again
 
     def test_docker_is_down(self):
         self.docker.on("inspect", err="Cannot connect to the Docker daemon", code=1)
@@ -256,6 +344,35 @@ class Running(ProjectTest):
         self.assertIn(b"claude-agent-acp", self.docker.inputs[-1])
         project.stop(self.p)
         self.assertEqual(project.sessions(self.p), [])
+
+    def test_says_that_something_runs_when_it_cannot_see_what(self):
+        self.made()
+        self.docker.on("exec hm-app bash -s", err="cannot fork", code=1)
+        self.assertEqual(project.sessions(self.p), ["something"])
+
+    def test_what_counts_as_running(self):
+        """No question of hm may say that nothing runs while something does."""
+        proc, manager = self.home / "proc", ["/usr/bin/python3", "-Es", "/opt/hm/manager.py"]
+        hms = ((1, 0, ["/sbin/docker-init", "--", "/opt/hm/boot.sh"]), (7, 1, ["bash", "/opt/hm/boot.sh"]), (8, 7, ["dockerd"]), (9, 7, ["/usr/bin/python3", "-I", "/opt/hm/portd.py"]),
+               (10, 1, ["/opt/hm-tools/docker/current/bin/containerd-shim-runc-v2", "-id", "x"]), (11, 10, ["postgres"]),
+               (20, 1, ["tmux", "-u", "-L", "hm", "new-session", "-d", "/opt/hm/manager.py"]), (21, 20, ["sh", "-c", "/opt/hm/bar"]), (22, 20, manager), (23, 22, ["tmux", "display-message"]),
+               (30, 1, ["/opt/hm-tools/node/bin/node", "/opt/hm-tools/acpx/dist/cli.js", "__queue-owner"]))
+        yours = {"a shell in a window": ((40, 22, ["bash"]),), "a job in it": ((41, 40, ["make", "-j8"]), (42, 41, ["gcc", "x.c"])),
+                 "a tool in a window": ((43, 20, manager), (44, 43, ["/opt/hm-tools/claude/claude"])),
+                 "hm enter, with an editor": ((50, 0, ["-bash"]), (51, 50, ["/usr/bin/vim", "x"])), "in the background, its shell has ended": ((60, 1, ["npm run watch"]),)}
+
+        def seen():
+            script = project.SESSIONS.replace("cd /proc", f"cd {proc}")
+            return subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, check=True).stdout.split()
+        for process in hms:
+            write_process(proc, *process)
+        self.assertEqual(seen(), [])
+        found = []
+        for what, processes in yours.items():
+            for process in processes:
+                write_process(proc, *process, env="CLAUDE_CONFIG_DIR=/home/dev/.accounts/claude/work")
+            found.append(seen())
+        self.assertEqual(found, [["bash"], ["bash", "make"], ["bash", "claude@work", "make"], ["bash", "claude@work", "make", "vim"], ["bash", "claude@work", "make", "npm", "vim"]])
 
     def test_a_process_cannot_write_on_your_terminal(self):
         self.made()
@@ -382,6 +499,20 @@ class Changes(ProjectTest):
         self.assertEqual(config.load("app").ports, [])
         self.assertIn(["rm", "-f", "hm-app-port-3000"], self.docker.calls)
 
+    def test_what_cannot_be_saved_is_not_done(self):
+        """A full disk, or a settings folder that belongs to root."""
+        self.made()
+        project.add_port(self.p, 3000)
+        before, ports = len(self.docker.calls), dict(self.docker.containers)
+        for number, words in ((errno.ENOSPC, "no space left"), (errno.EACCES, "sudo chown -R")):
+            for change in (lambda: project.add_port(self.p, 3001), lambda: project.remove_port(self.p, 3000), lambda: project.set_memory(self.p, "8g")):
+                with mock.patch.object(config.tempfile, "mkstemp", side_effect=OSError(number, "x")), \
+                        self.assertRaisesRegex(HmError, f"The settings of app cannot be saved.*{words}.*projects"):
+                    change()
+        self.assertEqual({c[0] for c in self.docker.calls[before:]} - {"container"}, set())
+        self.assertEqual(self.docker.containers, ports)
+        self.assertEqual((self.p.ports, self.p.memory, config.load("app").ports), ([3000], "none", [3000]))
+
     def test_port_of_a_stopped_project_opens_when_it_starts(self):
         self.made()
         project.stop(self.p)
@@ -389,3 +520,112 @@ class Changes(ProjectTest):
         self.assertEqual(self.docker.find("run"), [])
         project.ensure_running(self.p)
         self.assertEqual(self.docker.containers["hm-app-port-3000"]["State"], "running")
+
+
+def mounts_work():
+    return subprocess.run(["unshare", "-rm", "true"], capture_output=True).returncode == 0
+
+
+class OtherFolder(ProjectTest):
+    """A project that runs keeps the folder it started with. A mount in a namespace and a root folder of its own shows the same as
+    a container."""
+    CONTAINER = """
+import os, subprocess, sys, time
+root, folder = sys.argv[1:]
+os.makedirs(root + folder)
+subprocess.run(["mount", "--bind", folder, root + folder], check=True)
+os.chroot(root)
+print("ready", flush=True)
+time.sleep(60)"""
+
+    @unittest.skipUnless(sys.platform == "linux" and mounts_work(), "needs unshare")
+    def test_with_real_mounts(self):
+        app, moved = self.p.dir, f"{self.p.dir} old"
+        started = subprocess.Popen(["unshare", "-rm", sys.executable, "-c", self.CONTAINER, str(self.home / "root"), app], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(started.wait)
+        self.addCleanup(started.kill)
+        self.addCleanup(started.stdout.close)
+        self.assertEqual(started.stdout.readline(), "ready\n")
+
+        def there():
+            return project.other_folder(started.pid, app)
+        self.assertIsNone(there())
+        os.rename(app, moved)
+        self.assertIsNone(there())   # hm says something else then: the folder is not there
+        os.mkdir(app)
+        self.assertEqual(there(), moved)
+        os.rename(app, f"{app}-new")
+        os.symlink(moved, app)
+        self.assertIsNone(there())   # the same one, by a link
+        os.unlink(app)
+        os.rename(f"{app}-new", app)
+        os.rmdir(moved)
+        self.assertEqual(there(), project.DELETED)
+        with mock.patch.object(project, "LOCAL", ()):
+            self.assertIsNone(there())
+        os.rmdir(app)
+        self.assertIsNone(there())
+
+    def test_nothing_when_it_is_unclear(self):
+        for pid in (None, 0, 2 ** 31, "x"):
+            self.assertIsNone(project.other_folder(pid, self.p.dir))
+        self.assertIsNone(project.other_folder(os.getpid(), self.p.dir))   # not mounted there
+
+    def test_says_what_to_do(self):
+        self.made()
+        with mock.patch.object(project, "other_folder", return_value=f"{self.p.dir}-old"):
+            self.assertTrue(project.ensure_running(self.p))
+            self.assertIn(f"app still works in {self.p.dir}-old, ", self.err.getvalue())
+            self.assertIn(f"To use {self.p.dir}: hm stop app, then hm enter app", self.err.getvalue())
+            self.assertEqual(self.docker.calls, [["container", "inspect", "hm-app"]])   # still quick
+            self.assertFalse(project.ensure_running(Project("iso", "", "node", isolated=True)))
+        with mock.patch.object(project, "other_folder", return_value=project.DELETED):   # rm -r app, and then a new clone
+            project.ensure_running(self.p)
+        self.assertIn(f"app still works in the folder that was deleted while it ran, not in the new one. To use {self.p.dir}: hm stop app", self.err.getvalue())
+
+
+class Lost(ProjectTest):
+    """The settings file is gone, and Docker still has the project."""
+    INSPECT = {"Config": {"Labels": {"hm.project": "app", "hm.role": "project"}, "Image": "node:24-trixie", "WorkingDir": "/home/me/my app", "Env": ["A=b", "HM_DOCKER=1"]},
+               "HostConfig": {"Memory": 0}}
+
+    def lose(self, **labels):
+        self.made()
+        config.settings_file("app").unlink()
+        found = json.loads(json.dumps(self.INSPECT))
+        found["Config"]["Labels"].update(labels)
+        self.docker.on("container inspect hm-app", out=json.dumps([found]))
+        return found
+
+    def test_names_the_way_back(self):
+        found = self.lose()
+        self.docker.on("ps -a label=hm.project=app label=hm.role=port", out="hm-app-port-3000\nhm-app-port-80\n")
+        for inside, outside in ((3000, ("127.0.0.1", "3000")), (80, ("0.0.0.0", "8080"))):
+            self.docker.on(f"container inspect hm-app-port-{inside}", out=json.dumps(
+                [{"HostConfig": {"PortBindings": {f"{inside}/tcp": [dict(zip(("HostIp", "HostPort"), outside))]}}}]))
+        with self.assertRaises(HmError) as e:
+            project.find("app")
+        text, hm = str(e.exception), "    docker -H unix:///run/hm-docker.sock"
+        self.assertTrue(text.startswith("app is still there, with its databases and logins. Only its settings file is gone: "))
+        self.assertIn(f"{hm} stop -t 30 hm-app hm-app-port-3000 hm-app-port-80\n{hm} rm hm-app hm-app-port-3000 hm-app-port-80\n"
+                      "    hm init '/home/me/my app' --name app --image node:24-trixie --docker --ports '127.0.0.1:3000:3000 0.0.0.0:8080:80' --yes", text)
+        self.assertNotRegex(text, r"rm -|volume|hm rm")
+        found["HostConfig"]["Memory"] = 1 << 30
+        found["Config"]["Env"] = []
+        self.docker.on("container inspect hm-app", out=json.dumps([found]))
+        self.assertIn("--no-docker --memory 1024m --ports", project.lost("app"))
+
+    def test_isolated(self):
+        self.lose(**{"hm.isolated": "1"})
+        text = project.lost("app")
+        self.assertIn("hm init --isolated --name app", text)
+        self.assertIn("Its code, databases, logins", text)
+
+    def test_only_for_a_project_of_hm(self):
+        self.lose(**{"hm.role": "port"})
+        self.assertEqual(project.lost("app"), "")
+        with mock.patch.object(project.docker, "try_run", side_effect=HmError("Docker is not installed")):
+            self.assertEqual(project.lost("app"), "")
+        self.docker.on("container inspect", err="Cannot connect to the Docker daemon", code=1)
+        with self.assertRaisesRegex(HmError, "No project called"):
+            project.find("app")

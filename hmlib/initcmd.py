@@ -1,4 +1,5 @@
 """hm init: asks for what was not given, checks all of it, shows a summary, and only then makes anything."""
+import contextlib
 import os
 import shlex
 import sys
@@ -32,8 +33,11 @@ def check_new_name(name, isolated):
     old.check_name(name)
     if config.exists(name):
         other = config.load(name)
-        raise HmError(f"There is already a project '{name}' ({other.dir or 'isolated'}). Pick another name with --name, or remove it with: hm rm {name}")
+        raise HmError(f"There is already a project '{name}' ({other.dir or 'isolated'}). Pick another name with --name. To open that one: hm window {name}")
     if docker.inspect(f"hm-{name}"):
+        problem = project.lost(name)
+        if problem:
+            raise HmError(f"{problem}\nFor a new project, pick another name with --name.")
         raise HmError(f"Something in Docker that is not a project uses the name '{name}' already. Pick another name with --name.")
     # Volumes without settings: these were lost, or hm rm was cut off. Untrusted code could have changed
     # the home folder of an isolated project, so a normal one must not take it over, or the other way round.
@@ -153,6 +157,8 @@ def _where(a, repo):
             raise HmError("--isolated needs --name or --repo.")
         return config.Project(check_new_name(a.name or guess, True), "", "", isolated=True)
     default = os.path.join("~/ws", _repo_name(repo)) if repo else os.getcwd()
+    if not a.dir and not a.yes:
+        default = _free_folder(default, repo)
     folder = check_dir(a.dir or default, repo) if a.dir or a.yes else ask("Project folder", ui.home(default, sys.stderr), lambda text: check_dir(text, repo))
     try:
         name = check_new_name(a.name or config.slug(folder), False)
@@ -162,6 +168,22 @@ def _where(a, repo):
         ui.warn(str(e))
         name = ask("Project name", check=lambda text: check_new_name(text, False))
     return config.Project(name, folder, "")
+
+
+def _free_folder(default, repo):
+    """What to offer as the folder. Not one that hm would refuse, such as the home folder: then Enter asks the same again."""
+    try:
+        check_dir(default, repo)
+        return default
+    except HmError as e:
+        if os.path.realpath(default) != os.path.realpath(os.path.expanduser("~")):   # there, most people did not mean that folder
+            ui.note(str(e))
+    base = os.path.expanduser(default if repo else "~/ws/myproject")
+    for folder in (base, *(f"{base}-{n}" for n in range(2, 100))):
+        with contextlib.suppress(HmError):
+            if not os.path.lexists(folder):
+                return check_dir(folder, repo)
+    return default
 
 
 def _make(p, repo, name, email, login):

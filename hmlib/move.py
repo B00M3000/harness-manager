@@ -289,7 +289,7 @@ def _get_ready(p, there):
         return size
     except (HmError, KeyboardInterrupt) as e:
         _no_leftovers(p.name)
-        problem = str(e).removesuffix(" Nothing was changed.") or "Interrupted."
+        problem = str(e).removesuffix("Nothing was changed.").rstrip() or "Interrupted."
         raise HmError(f"{problem}\n{p.name} did not move, and goes on in the old setup as before.") from None
 
 
@@ -527,7 +527,7 @@ def _began(name):
 
 def _undo_lines(p):
     try:
-        now = project.sessions(p)
+        now = [*project.sessions(p), *project.services(p)]
     except HmError:
         now = []
     return [f"This takes {p.name} back to the old setup (hm 0.2).", "",

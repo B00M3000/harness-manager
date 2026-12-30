@@ -47,6 +47,16 @@ class ToolsTest(HmTest):
         self.assertEqual(copy[copy.index("--network") + 1], "none")
         self.assertEqual(fill[fill.index("/opt/hm/update-tools.sh") + 1:], list(tools.NAMES))
 
+    def test_removes_the_images_that_were_replaced(self):
+        """Only those without a name that nothing uses, and only in hm's own Docker."""
+        for argv in ([], ["gh"]):
+            self.docker.calls.clear()
+            self.quiet(tools.update, argv)
+            self.assertEqual(self.docker.calls[-1], ["image", "prune", "-f"])   # -a would take those with a name too
+        self.assertEqual(self.old_docker.calls, [])
+        self.docker.on("image prune", err="odd", code=1)
+        self.quiet(tools.update, ["gh"])   # that does not matter
+
     def test_the_acpx_of_every_kept_hm_stays(self):
         kept = self.home / "kept"
         for name, text in (("0.3.0-a", '{"version": "1.0.0"}'), ("0.3.1-b", '{"version": "1.1.0"}'), ("0.3.2-c", '{"version": "1.1.0"}'), ("0.3.3-d", "{")):

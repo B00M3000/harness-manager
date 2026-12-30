@@ -1,11 +1,14 @@
 """Makes, starts, stops and removes a project's container."""
 import errno
 import fcntl
+import json
 import os
 import re
+import shlex
 import socket
+import sys
+import time
 from contextlib import contextmanager, suppress
-from dataclasses import replace
 
 from . import config, disk, docker, old, plan, ui, versions
 from .errors import HmError
@@ -13,10 +16,12 @@ from .errors import HmError
 APPARMOR_PROFILE = "/etc/apparmor.d/harness-manager"
 STOP_SECONDS = "30"   # time for the Docker inside to stop its own containers
 
-# Prints one line for each harness (claude@work) and for each shell or command that hm started.
+# Prints one line for each harness (claude@work), for each shell or command that hm started, also in a window, for what
+# runs in such a shell, and for what goes on in the background although its shell has ended. Not for hm's own programs.
 # Sent on stdin, so it also works in containers made by an older hm.
 SESSIONS = r"""
 cd /proc || exit 1
+{ declare -A name up kind; shells=
 for p in [0-9]*; do
   [ "$p" != 1 ] && [ "$p" != $$ ] && [ "$p" != "$PPID" ] || continue
   args=(); mapfile -d '' -t args 2>/dev/null < "$p/cmdline" || continue
@@ -33,10 +38,27 @@ for p in [0-9]*; do
   if [ -n "$tool" ]; then
     dir="$(tr '\0' '\n' 2>/dev/null < "$p/environ" | sed -n "s/^$var=//p" | tail -n 1)"
     case "$dir" in */.accounts/"$tool"/*) echo "$tool@${dir##*/}" ;; *) echo "$tool" ;; esac
-  elif [ "$(sed -n 's/^PPid:[[:space:]]*//p' "$p/status" 2>/dev/null)" = 0 ]; then
-    echo "${args[0]##*/}"
+    continue
   fi
-done | sort -u
+  up[$p]="$(sed -n 's/^PPid:[[:space:]]*//p' "$p/status" 2>/dev/null)"
+  its="${args[0]%% *}" its="${its##*/}" its="${its#-}"   # "npm run build" can be one word there, and -bash is a login shell
+  name[$p]="$its"
+  case "$its ${args[*]:1:3} " in
+    "tmux "*"-L hm "*|"bash "*"/boot.sh "*|containerd-shim*|"node "*" __queue-owner "*) kind[$p]=hm ;;   # the last one is acpx. Its worker is a tool
+    python*"/manager.py "*) kind[$p]=chooser ;;   # of hm window. It starts the tool or the shell there
+    "bash "*|"sh "*|"dash "*|"zsh "*|"fish "*) kind[$p]=shell ;;
+  esac
+done
+for p in "${!name[@]}"; do
+  case "${up[$p]:-gone}" in
+    0) ;;                                             # docker exec started it
+    1) [ "${kind[$p]:-}" != hm ] || continue ;;       # what started it has ended
+    *) [ "${kind[${up[$p]:-gone}]:-}" = chooser ] && [ "${name[$p]}" != tmux ] || continue ;;
+  esac
+  echo "${name[$p]}"
+  [ "${kind[$p]:-}" != shell ] || shells+=" $p "
+done
+for p in "${!name[@]}"; do case "$shells" in *" ${up[$p]} "*) echo "${name[$p]}" ;; esac; done; } | sort -u
 """
 
 
@@ -51,6 +73,9 @@ def find(name=None):
     if name:
         if old.is_old(name):
             raise HmError(f"{name} is a project of your old setup (hm 0.2), and this works only with new ones. To move it: hm update {name}")
+        problem = "" if config.exists(name) else lost(name)
+        if problem:
+            raise HmError(problem)
         return config.load(name)
     try:
         p = config.find_here(os.getcwd())
@@ -59,6 +84,37 @@ def find(name=None):
     if p is None:
         raise HmError("This folder is not in a project. Name a project, see hm ls, or make one with: hm init")
     return p
+
+
+def lost(name):
+    """Docker has this project, but its settings file is gone, such as after an older backup of the home folder. Then this says how
+    to take it back with its databases, else nothing. All that it needs is in Docker, where no agent can change it."""
+    docker_hm = f"docker -H unix://{docker.SOCKET}"
+    try:
+        code, out = docker.try_run(["container", "inspect", f"hm-{name}"], timeout=10)
+    except HmError:   # there is no Docker
+        return ""
+    made = json.loads(out)[0] if code == 0 else {}
+    its = made.get("Config") or {}
+    labels = its.get("Labels") or {}
+    if (labels.get("hm.project"), labels.get("hm.role")) != (name, "project"):
+        return ""
+    isolated, inner = labels.get("hm.isolated") == "1", "HM_DOCKER=1" in (its.get("Env") or [])
+    again = ["hm", "init", *(["--isolated"] if isolated else [its.get("WorkingDir") or "FOLDER"]), "--name", name, "--image", its.get("Image") or "IMAGE", "--docker" if inner else "--no-docker"]
+    cap = (made.get("HostConfig") or {}).get("Memory") or 0
+    if 0 < cap < _machine_memory()[0]:
+        again += ["--memory", f"{cap >> 20}m"]
+    code, out = docker.try_run(["ps", "-a", "--filter", f"label=hm.project={name}", "--filter", "label=hm.role=port", "--format", "{{.Names}}"])
+    found = [f"hm-{name}", *(out.split() if code == 0 else [])]
+    ports = [f"{b['HostIp']}:{b['HostPort']}:{inside.partition('/')[0]}" for port in found[1:]
+             for inside, those in ((docker.inspect(port) or {}).get("HostConfig", {}).get("PortBindings") or {}).items() for b in those]
+    if ports:
+        again += ["--ports", " ".join(ports)]
+    return (f"{name} is still there, with its databases and logins. Only its settings file is gone: {config.settings_file(name)}\n"
+            "Do you have a copy of that file? Put it back, and everything is as before. Nothing stops.\n"
+            f"Otherwise these commands take {name} back. What runs in it ends, and changes to its system{'' if isolated and not inner else ' other than packages'} are lost. "
+            f"{'Its code, databases' if isolated else 'Databases'}, logins and the home folder in it stay.\n"
+            f"    {docker_hm} stop -t {STOP_SECONDS} {' '.join(found)}\n    {docker_hm} rm {' '.join(found)}\n    {shlex.join([*again, '--yes'])}")
 
 
 def workdir(p):
@@ -122,11 +178,62 @@ def ensure_reachable(p):
 
 
 def ensure_running(p):
+    """True when it works in another folder than the one you see, and this said so."""
     found = ensure_reachable(p)
     if _running(found) and not _unfinished(p).exists():
-        return
+        there = elsewhere(p, found)
+        if there:
+            ui.warn(there)
+        return bool(there)
     with lock(p):
         _ensure(p)
+    return False
+
+
+def elsewhere(p, found):
+    """What to say when a running project works in another folder than p.dir, else nothing."""
+    there = None if p.isolated or not found else other_folder(found["State"].get("Pid"), p.dir)
+    return there and f"{p.name} still works in {where(there)} To use {ui.home(p.dir, sys.stderr)}: hm stop {p.name}, then hm enter {p.name}"
+
+
+def where(there):
+    """Half a sentence about what other_folder() found."""
+    return ("the folder that was deleted while it ran, not in the new one." if there == DELETED else
+            f"{ui.home(there, sys.stderr)}, because the folder was moved or replaced while it ran.")
+
+
+DELETED = "//deleted"   # the kernel puts this behind the name
+LOCAL = ("ext4", "xfs", "btrfs", "overlay")   # on a network drive, it can say so of a folder that is still there
+
+
+def _mounts(pid):
+    """[(file system and its type, folder in it, where that is)] as this process sees them. Everybody may read it. The folder has the name
+    that it has now, also when somebody renamed it since."""
+    with open(f"/proc/{pid}/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
+        lines = [line.split(" ") for line in f]
+    return [(f"{words[2]} {words[words.index('-') + 1]}", *(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), word) for word in words[3:5])) for words in lines]
+
+
+def other_folder(pid, folder):
+    """Where the process of a container works in place of this folder. A container keeps the folder that it started with, also
+    after a mv. DELETED if that one is gone. None if it is the right one, and also when anything is unclear."""
+    def place(path):   # (file system, folder in it). The last mount counts, when two are in the same place
+        system, root, at = max(enumerate(m for m in here if config.inside(path, m[2])), key=lambda m: (len(m[1][2]), m[0]))[1]
+        return system, os.path.normpath(os.path.join(root, os.path.relpath(path, at)))
+    try:
+        system, root = next(m[:2] for m in reversed(_mounts(pid)) if m[2] == folder)
+        here = _mounts("self")
+        if not os.path.isdir(folder) or place(os.path.realpath(folder)) == (system, root):
+            return None
+        if root.endswith(DELETED):
+            return DELETED if system.split()[1] in LOCAL else None
+        for its, top, at in here:
+            path = os.path.normpath(os.path.join(at, os.path.relpath(root, top)))
+            if its == system and config.inside(root, top) and os.path.isdir(path) and place(path) == (system, root) and not os.path.samefile(path, folder):
+                return path
+    except (OSError, ValueError, StopIteration):
+        pass
+    return None
 
 
 def _ensure(p):
@@ -138,10 +245,11 @@ def _ensure(p):
         _check_dir(p)
         _check_old_side(p)
     if found is None:
-        if docker.inspect(f"hm-{p.name}-home", "volume") and not _unfinished(p).exists():
+        again = docker.inspect(f"hm-{p.name}-home", "volume") and not _unfinished(p).exists()
+        if again:
             ui.note(f"Something removed {p.name} from Docker, so hm makes it again. Your code, home folder and logins are kept, "
                     "and the packages you had installed are installed again. Other changes to its system are lost.")
-        _make(p)
+        _make(p, again)
     _note_version(p, found)
     if not _running(found):
         try:
@@ -149,6 +257,9 @@ def _ensure(p):
                 _link(p)
                 docker.run(["start", p.container], quiet=True)
         except HmError as e:
+            if "no space left" in str(e).lower() or disk.free() < disk.AGAIN:   # then hm could not make it again
+                raise HmError(f"{p.name} does not start, because the disk is full: {disk.free() / disk.GB:.1f} GB is free. Nothing in it is lost. {disk.tips()}"
+                              f"Then: hm enter {p.name}. Docker said: {e}") from None
             raise HmError(f"{p.name} does not start. {e}\nIf that cannot be solved, run: docker -H unix://{docker.SOCKET} rm {p.container}, and then: hm enter {p.name}\n"
                           "That makes the project again and keeps its code, home folder, logins and Docker data.") from None
     if _unfinished(p).exists():
@@ -207,14 +318,26 @@ def _link(p):
 def _check_dir(p):
     if p.isolated:
         return
+    keeps = f"hm rm is not needed for this. It would delete the databases and Git logins of {p.name}."
     if not os.path.isdir(p.dir):
-        raise HmError(f"The project folder {p.dir} does not exist. If you moved it, put it back. "
-                      f"Or run: hm rm {p.name}, then make the project again with hm init in the new folder.")
+        raise HmError(f"The project folder {p.dir} does not exist. {p.name} needs it in that place, and then goes on with its databases and logins.\n"
+                      f"If you renamed or moved it, move it back:\n    mv NEW-FOLDER {shlex.quote(p.dir)}\n"
+                      f"Or keep the new place, such as another disk, and show the folder here too:\n    mkdir -p {shlex.quote(p.dir)} && {_show_too('NEW-FOLDER', p.dir)}\n{keeps}")
     # An agent in a project around this one could put a link here, to a folder it must not see.
     if os.path.realpath(p.dir) != p.dir:
-        raise HmError(f"{p.dir} is a link to {os.path.realpath(p.dir)} now, so hm does not open it. "
-                      "If you did not do that, an agent may have: put the folder back. If you moved it yourself, "
-                      f"run: hm rm {p.name}, then make the project again with hm init in the new folder.")
+        parts = p.dir.split("/")
+        link = next(at for at in ("/".join(parts[:n]) for n in range(2, len(parts) + 1)) if os.path.islink(at))
+        its = shlex.quote(link)
+        raise HmError(f"{link} is a link to {os.path.realpath(link)} now, so hm does not open {p.dir}. "
+                      "If you did not do that, an agent may have: put the folder back.\n"
+                      f"If you moved it yourself, such as to another disk, put a folder in place of the link, and show the new one in it. Then {p.name} goes on with its databases "
+                      f"and logins:\n    rm {its} && mkdir {its} && {_show_too(os.path.realpath(link), link)}\n{keeps}")
+
+
+def _show_too(new, old):
+    """Shows a folder in a second place. For Docker and hm it is a folder there, not a link."""
+    line = " ".join(path.replace(" ", "\\040") for path in (new, old)) + " none bind,nofail 0 0"
+    return f"sudo mount --bind {shlex.quote(new)} {shlex.quote(old)}\nThat lasts until this machine restarts. To keep it, add this line to /etc/fstab:\n    {line}"
 
 
 def _check_old_side(p):
@@ -224,13 +347,14 @@ def _check_old_side(p):
                       f"by hand. To stop that one and go on here: hm update {p.name}. To go back to it: hm update --undo {p.name}")
 
 
-def _make(p):
+def _make(p, again=False):
+    """again: it was there before, and its data still is."""
     info = docker.info()
     if not docker.remapped(info):
         raise HmError("Docker does not separate root in a project from root on this machine yet, "
                       "so hm does not start projects. Run: hm setup")
     guest = versions.own_guest()
-    disk.check()
+    disk.check(reserve=disk.AGAIN if again else disk.RESERVE)
     from . import tools
     tools.ensure_tools()
     host = this_host(info)
@@ -294,7 +418,24 @@ def this_host(info):
                      seccomp_path=str(versions.guest(versions.own()) / "seccomp.json"))
 
 
+# Prints something while setup.sh runs in a new container
+SETTING_UP = r"""for p in /proc/[0-9]*; do case "$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")" in "bash "*"/setup.sh "*) echo yes; exit ;; esac; done"""
+MOST = 15 * 60   # seconds to wait for it
+
+
+def _wait_for_the_first_setup(p):
+    """When hm is cut off, what it started in the project goes on. Two setups at once cannot install packages."""
+    def runs():
+        return docker.run(plan.exec_args(p, ["bash", "-s"], tty=False, cwd="/", user="0"), input=SETTING_UP, check=False, quiet=True).strip()
+    if runs():
+        until = time.monotonic() + MOST
+        with ui.busy("The setup that was cut off is still running. Waiting for it"):
+            while runs() and time.monotonic() < until:
+                time.sleep(2)
+
+
 def _set_up(p):
+    _wait_for_the_first_setup(p)
     env = {**plan.guest_env(p), "HM_PACKAGES": " ".join(dict.fromkeys([*p.packages, *_saved_packages(p)]))}
     args = plan.exec_args(p, ["/opt/hm/setup.sh"], tty=False, cwd="/", user="0", env=env, interactive=False)
     with ui.busy(f"Setting up {p.name}. This takes a few minutes the first time"), ui.lines() as said:
@@ -367,7 +508,10 @@ def sessions(p):
     also one that hides hm's question on your terminal. So only plain names are used."""
     if not _running(docker.inspect(p.container)):
         return []
-    out = docker.run(plan.exec_args(p, ["bash", "-s"], tty=False, cwd="/"), input=SESSIONS, check=False, quiet=True)
+    try:
+        out = docker.run(plan.exec_args(p, ["bash", "-s"], tty=False, cwd="/"), input=SESSIONS, quiet=True)
+    except HmError:   # it runs, so better too much than "nothing"
+        return ["something"]
     found = []
     for name in filter(None, out.split("\n")):
         if not re.fullmatch(r"[A-Za-z0-9._@+-]{1,80}", name):
@@ -384,16 +528,37 @@ def _reload(p):
     vars(p).update(vars(config.load(p.name)))
 
 
+@contextmanager
+def _saved(p, **new):
+    """Saves this first, and then does what is inside. So a disk that is full, or a file of root, stops it before anything has
+    changed. If Docker refuses, the settings from before come back."""
+    before = {key: getattr(p, key) for key in new}
+    try:
+        vars(p).update(new)
+        config.save(p)
+        yield
+    except BaseException:
+        vars(p).update(before)
+        with suppress(HmError):
+            config.save(p)
+        raise
+
+
+def services(p):
+    """The names of what runs in the project's own Docker, such as its databases."""
+    if not p.docker or not _running(docker.inspect(p.container)):
+        return []
+    _, text = docker.try_run(plan.exec_args(p, ["timeout", "5", "docker", "ps", "--format", "service {{.Names}}"], tty=False, cwd="/", interactive=False))
+    return sorted(re.findall(r"(?m)^service ([A-Za-z0-9][A-Za-z0-9_.-]{0,100})$", text))
+
+
 def set_memory(p, value):
     value = config.check_memory(value)
     with lock(p):
         _reload(p)
-        new = replace(p, memory=value)
-        if docker.inspect(p.container):
-            args = plan.memory_args(new, *_machine_memory())
-            docker.run(["update", *args, p.container], quiet=True)
-        config.save(new)
-        p.memory = value
+        with _saved(p, memory=value):
+            if docker.inspect(p.container):
+                docker.run(["update", *plan.memory_args(p, *_machine_memory()), p.container], quiet=True)
 
 
 def memory_in_use(p):
@@ -449,10 +614,9 @@ def add_port(p, port):
         if old is not None:
             raise HmError(f"Cannot open {port}: port {inside} of {p.name} is already open as {old}. "
                           f"Close it first: hm set {p.name} port-={inside}")
-        if _running(docker.inspect(p.container)):   # otherwise it opens when the project starts
-            _open_port(p, port)
-        p.ports.append(port)
-        config.save(p)
+        with _saved(p, ports=[*p.ports, port]):
+            if _running(docker.inspect(p.container)):   # otherwise it opens when the project starts
+                _open_port(p, port)
 
 
 def _open_port(p, port):
@@ -479,7 +643,6 @@ def remove_port(p, port):
         old = [o for o in p.ports if config.port_parts(o)[2] == inside]
         if not old or (":" in str(port) and str(port) != str(old[0])):
             raise HmError(f"Port {port} of {p.name} is not open. See: hm set {p.name}")
-        if docker.inspect(plan.relay_name(p, port)):
-            docker.run(["rm", "-f", plan.relay_name(p, port)], quiet=True)
-        p.ports.remove(old[0])
-        config.save(p)
+        with _saved(p, ports=[o for o in p.ports if o != old[0]]):
+            if docker.inspect(plan.relay_name(p, port)):
+                docker.run(["rm", "-f", plan.relay_name(p, port)], quiet=True)

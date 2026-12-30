@@ -653,10 +653,11 @@ class Undo(MoveTest):
     def test_it_asks(self):
         self.move()
         self.docker.on("exec bash -s", out="claude@work\n")
+        self.docker.on("exec hm-app docker ps", out="service db\n")
         self.terminal("\n")
         with self.assertRaisesRegex(HmError, "Nothing was changed"):
             self.hm(lambda: move.undo("app"))
-        self.assertIn("what runs in it now: claude@work", self.said.getvalue())
+        self.assertIn("what runs in it now: claude@work, db.", self.said.getvalue())
         self.assert_moved()
 
     def test_the_private_docker_does_not_answer(self):

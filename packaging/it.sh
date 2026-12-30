@@ -350,6 +350,8 @@ C
   same "Tab knows the projects" proj hm __complete "hm stop pr"
   same "Tab knows the accounts" claude@two hm __complete "hm run proj claude@t"
 
+  keeps_data
+
   versions   # from here on, a later hm is installed, and proj still has the first one
 
   echo "== stop, start, rm"
@@ -366,6 +368,72 @@ C
   check "hm rm keeps your folder" test -f "$P/dev.txt"
   check "hm rm keeps shared accounts" test -f "$HOME/.local/share/harness-manager/accounts/claude/one/.credentials.json"
   same "hm rm removes the rest" "" sh -c "docker ps -aq --filter label=hm.project=proj; docker volume ls -q --filter label=hm.project=proj; docker network ls -q --filter label=hm.project=proj"
+}
+
+keeps_data() {   # part of core: a moved folder, a lost settings file, a cut-off setup, a job in a window. No advice of hm may cost a database
+  local K="$HOME/priv/ws/keep" n old
+  echo "== what hm says must keep every database"; make_term
+  said() { "$@" 2>&1 </dev/null | sed -n 's/^    //p'; }   # the commands in what hm says
+  data() { same "$1: its data is there" "keep rows" hm run keep -- sh -c 'echo "$(cat ~/marker) $(docker run --rm -v data:/d busybox cat /d/db)"'; }
+  # The setup goes on in the project when its hm is killed, and apt-get works for one at a time. Java takes long enough for that
+  setsid hm init "$K-cut" --yes --name cut --no-docker --packages default-jdk-headless > "$t/cut" 2>&1 & n=$!
+  check "a setup runs" retry 300 bash -c 'docker exec hm-cut sh -c "cat /proc/[0-9]*/cmdline" | tr "\0" " " | grep "bash /opt/hm/setup.sh" >/dev/null'
+  sleep 2; kill -9 -- "-$n"
+  check "the next command waits for a setup that was cut off" bash -c "hm run cut -- true 2>&1 | tee /dev/stderr | grep 'cut off is still running. Waiting for it'"
+  check "and then the project is complete" hm run cut -- sh -c 'command -v java && command -v tmux'; check "hm rm" hm rm cut --yes
+  check "hm init" hm init "$K" --yes --name keep --ports 3998 --git-name T --git-email t@example.com
+  check "Docker inside is ready" docker_ready keep
+  check "a volume with data" hm run keep -- sh -c 'echo keep > ~/marker; echo one > which; docker run --rm -v data:/d busybox sh -c "echo rows > /d/db"; docker run -d --name db --restart unless-stopped -v data:/d busybox sleep 1000000'
+
+  check "a job in a window" term 100x30 "hm window keep" 'wait=c Claude' send=s 'wait=\$' 'send=sleep 4000\r' 'wait=sleep 4000'
+  refuses "hm stop names it" "cut off by this: bash, sleep" hm stop keep
+  refuses "and what runs in its Docker" "in its Docker: db" hm stop keep
+  (sleep 8; hm stop keep --yes) >/dev/null 2>&1 &
+  check "a stop from elsewhere says why the windows closed" term 100x30 "sh -c 'hm window keep; echo code-\$?; sleep 1'" 'wait=sleep 4000' 'wait=closed because it stopped' 'wait=code-137'
+  wait $!
+
+  check "it runs" hm run keep -- true
+  mv "$K" "$K-old"; mkdir "$K"; echo two > "$K/which"
+  same "a folder that was moved while it ran" one hm run keep -- cat which
+  check "hm run says so" bash -c "hm run keep -- true 2>&1 | grep 'still works in $K-old, .* hm stop keep, then hm enter keep'"
+  check "hm ls says so" bash -c "hm ls keep 2>&1 | grep 'still works in $K-old'"
+  check "hm stop" hm stop keep --yes
+  same "then it has the new one, and hm says nothing" two bash -c "hm run keep -- true >/dev/null 2>&1; hm run keep -- cat which 2>&1"
+  rm -r "$K"; mkdir "$K"
+  check "a folder that was deleted while it ran, and made again" bash -c "hm run keep -- true 2>&1 | grep 'works in the folder that was deleted while it ran.* hm stop keep'"
+  check "hm stop" hm stop keep --yes; rmdir "$K"
+  refuses "a folder with another name" "mv NEW-FOLDER $K" hm run keep -- true
+  check "the way that hm names" bash -ec "$(said hm run keep -- true | sed -n "s#NEW-FOLDER#$K-old#; /mount --bind/p")"
+  same "it works with that" one hm run keep -- cat which; data "in another place"
+  check "hm stop" hm stop keep --yes; sudo umount "$K"; rmdir "$K"
+  mkdir "$t/big"; mv "$K-old" "$t/big/keep"; ln -s "$t/big/keep" "$K"
+  refuses "a link to another place" "is a link to $t/big/keep" hm run keep -- true
+  check "the way that hm names for that" bash -ec "$(said hm run keep -- true | grep 'mount --bind')"
+  same "it works with that too" one hm run keep -- cat which; data "in place of a link"
+  check "hm stop" hm stop keep --yes; sudo umount "$K"; rmdir "$K"; mv "$t/big/keep" "$K"
+
+  check "it runs, with a port" hm run keep -- true
+  rm "$HOME/.config/harness-manager/projects/keep.json"
+  refuses "a lost settings file" "keep is still there, with its databases" hm enter keep -- true
+  refuses "hm init says so too" "keep is still there, with its databases" hm init "$K" --yes --name keep
+  check "the way back that hm names" bash -ec "$(said hm enter keep -- true)"
+  check "Docker inside is ready again" docker_ready keep; data "after a lost settings file"
+  same "commit identity" t@example.com hm run keep -- git config --global user.email
+  same "its port" 127.0.0.1:3998 docker port hm-keep-port-3998 3998
+
+  # hm update tools takes away what it has replaced: no name, and nothing uses it. Two builds of one name leave such an image
+  build() { docker build -q -t "$1" - <<<"FROM busybox
+LABEL n=$2"; }
+  old="$(build hm-it-used 1)"; docker run -d --name hm-it-used hm-it-used sleep 1000000 >/dev/null; build hm-it-used 2 >/dev/null
+  n="$(build hm-it-unused 3)"; build hm-it-unused 4 >/dev/null
+  check "both are there without a name" docker image inspect "$old" "$n"
+  check "hm update tools" hm update tools gh
+  check "an old image that is in use stays" docker image inspect "$old" hm-it-used hm-it-unused
+  refuses "one that nothing uses is gone" "no such image" docker image inspect "$n"
+  docker rm -f hm-it-used >/dev/null; docker rmi hm-it-used hm-it-unused >/dev/null
+
+  refuses "hm rm says that databases are deleted" "every database and image in its Docker" hm rm keep
+  check "hm rm" hm rm keep --yes; check "and your folder stays" test -f "$K/which"
 }
 
 versions() {   # part of core: a later hm leaves every project at its version. And what later versions will do works

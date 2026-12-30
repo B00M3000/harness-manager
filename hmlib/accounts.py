@@ -353,8 +353,11 @@ def account(argv):
         ls(p)
     elif args.do == "set":
         tool, name, key = *config.check_account(args.account), _key(args.key)
+        new = not any((tool, name) == (t, a) for t, a, *_ in _accounts(p))
         _on(p, change_key, tool, name, key, _secret(f"Value of {key}"))
-        ui.done(f"{tool}@{name} has {key} now. A tool that is running gets it at its next start.")
+        ui.done(f"{tool}@{name} has {key} now. A tool that is running gets it at its next start. A worker keeps the old one until 5 minutes after its last job.")
+        if new:
+            ui.warn(f"Made the new account {tool}@{name}. If that is a typing mistake, remove it: hm account rm {tool}@{name}{f' -p {p.name}' if p else ''}")
     elif args.do == "unset":
         tool, name = config.check_account(args.account)
         _on(p, change_key, tool, name, _key(args.key, new=False), None)

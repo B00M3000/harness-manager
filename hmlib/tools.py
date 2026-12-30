@@ -44,6 +44,8 @@ def update(names=()):
     """Installs the newest version, or the one asked for, of these tools or of all."""
     wanted = list(dict.fromkeys(check_tool(n) for n in names)) or list(NAMES)
     _install(wanted)
+    # What the newer images have replaced: only those without a name that nothing uses. This is hm's own Docker, never the machine's.
+    docker.try_run(["image", "prune", "-f"])
     ui.done("New sessions use these versions, in every project. Open sessions keep theirs until you close them.")
     if any(n.partition("@")[0] == "docker" for n in wanted):
         ui.note("The Docker inside a project changes when that project stops and starts again.")

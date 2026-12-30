@@ -3,6 +3,7 @@ import os
 import re
 import signal
 import sys
+import time
 from pathlib import Path
 
 from . import config, docker, plan, project, ui
@@ -46,7 +47,8 @@ def window(argv):
         raise HmError("hm window needs a terminal. Over ssh, add -t: ssh -t HOST hm window PROJECT")
     p = project.find(name)
     folder = project.workdir(p)
-    project.ensure_running(p)
+    if project.ensure_running(p):   # the windows would hide that at once
+        ui.line("Press Enter to open the windows")
     note, dead = _views(p)
     device = _device(note)
     gone = [word for old in dead for word in ("-x", _device(old))]
@@ -66,7 +68,21 @@ def window(argv):
             left = docker.try_run(leave)[0] == 0
         for file in (*dead, *([note] if left else [])):
             file.unlink(missing_ok=True)
+    if code > 128:   # it was ended from outside, so nothing has cleaned up this terminal
+        _closed(p)
     return code
+
+
+def _closed(p):
+    """After a stop from somewhere else, such as from your phone."""
+    ui.end_screen()
+    for _ in range(6):   # its programs end a moment before the project itself has stopped
+        code, state = docker.try_run(["container", "inspect", "-f", "{{.State.Running}}", p.container], timeout=5)
+        if state.strip() != "true":
+            break
+        time.sleep(.5)
+    if code == 0 and state.strip() == "false" or "no such" in state.lower():
+        ui.note(f"The windows of {p.name} were closed because it stopped. To start it again: hm window {p.name}")
 
 
 def time_zone(environ):

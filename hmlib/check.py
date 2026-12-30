@@ -89,4 +89,4 @@ def _projects(test, info):
             test(not wrong, f"files of hm {versions.number(p.version)}, which {p.name} has", f"the files of hm {versions.number(p.version)}, which {p.name} has, {wrong}",
                  f"install that version again, or run: hm stop {p.name}. Without them, its next start uses those of hm {version()}")
         if not p.isolated:
-            test(os.path.isdir(p.dir), f"folder of {p.name}", f"the folder of {p.name} does not exist", f"put {p.dir} back, or run: hm rm {p.name}")
+            test(os.path.isdir(p.dir), f"folder of {p.name}", f"the folder of {p.name} does not exist", f"to see what helps and keeps everything: hm enter {p.name}")

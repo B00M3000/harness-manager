@@ -137,6 +137,19 @@ def sides(name):
     return found
 
 
+def elsewhere(name):
+    """What to say when an old project that runs works in another folder than the one you see, else nothing."""
+    from .project import other_folder, where
+    try:
+        code, out = docker.old_try(["inspect", "-f", "{{.State.Pid}}\t{{.Config.WorkingDir}}", f"hm-{name}"])
+    except HmError:   # there is no Docker
+        return None
+    pid, _, folder = out.rstrip("\n").partition("\t")
+    there = other_folder(pid, folder) if code == 0 and pid.isdigit() and folder else None
+    return there and (f"{name} still works in {where(there)} To use {ui.home(folder, sys.stderr)}: "
+                      f"hm down {name}, then hm up {name}\nThat ends what runs in it, and removes programs that you installed by hand. Code, logins and databases stay.")
+
+
 def running(name):
     """True when a container of this old project runs. Without the machine's Docker none does."""
     return any(c["running"] for c in (sides(name) or {}).values())
@@ -293,6 +306,10 @@ def route(argv):
         command, args = found
         if command in ("up", "build") and not env_file(name).is_file():
             name = folders().get(name, name)   # without a settings file it only knows the folder
+    if command in ("run", "enter", "shell") and name:   # not acp: an editor waits, and nobody would read it
+        there = elsewhere(name)
+        if there:
+            ui.warn(there)
     if not V02.is_file():
         raise HmError("The scripts of hm 0.2 are only in the package, and this hm does not run from it. Install the package, see the README.")
     sys.stdout.flush()

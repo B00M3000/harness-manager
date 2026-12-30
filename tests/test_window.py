@@ -112,6 +112,40 @@ class HostTest(HmTest):
         self.assertNotIn("-t", leave)
         self.assertEqual(self.notes(), [])
 
+    def test_a_stop_from_elsewhere_leaves_a_clean_terminal(self):
+        def stopped(argv, **kw):
+            done = self.docker.runner(argv, **kw)
+            if "-t" in argv:
+                self.docker.containers["hm-app"]["State"] = "exited"
+                done.returncode = 137
+            return done
+        self.docker.on("container inspect -f {{.State.Running}} hm-app", out="false\n")
+        with mock.patch.object(docker, "runner", stopped):
+            self.assertEqual(window.window(["app"]), 137)
+        self.assertTrue("\x1b[?1049l" in self.out.getvalue() and "\x1b[?25h" in self.out.getvalue())
+        self.assertIn("The windows of app were closed because it stopped. To start it again: hm window app", self.err.getvalue())
+        self.docker.on("container inspect -f {{.State.Running}} hm-app", out="true\n")
+        self.docker.containers["hm-app"]["State"] = "running"
+        self.err.truncate(0)
+        with mock.patch.object(docker, "runner", stopped), mock.patch.object(window.time, "sleep"):
+            window.window(["app"])
+        self.assertNotIn("because it stopped", self.err.getvalue())   # something else ended it
+
+    def test_a_clean_end_writes_nothing(self):
+        window.window(["app"])
+        self.docker.on("exec hm-app /opt/hm/window", code=1)
+        window.window(["app"])
+        self.assertEqual((self.out.getvalue(), self.err.getvalue()), ("", ""))
+
+    def test_says_first_that_it_works_in_another_folder(self):
+        """tmux would hide it at once."""
+        asked = []
+        with mock.patch.object(window.project, "other_folder", return_value="/x"), \
+                mock.patch.object(window.ui, "line", lambda text: asked.append((text, self.docker.find("exec")))):
+            window.window(["app"])
+        self.assertEqual(asked, [("Press Enter to open the windows", [])])
+        self.assertIn("app still works in /x", self.err.getvalue())
+
     def notes(self):
         return sorted(f.name for f in (config.paths().data_dir / "views").iterdir())
 

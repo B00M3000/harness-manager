@@ -26,6 +26,22 @@ You do not need `hm setup`.
   package stop it.
 - If `hm` cannot repair its rules, every `hm` command says what is wrong and what to do. `hm setup --check` also shows what happened before.
 - `hm setup --undo` left a firewall rule behind if another program had restored saved rules on top of those that were there.
+- **No advice of `hm` costs you a database any more.** `hm rm` says that it deletes the databases, and for a project that you moved, that they are the new
+  ones, which the old copy does not have. `hm ls app` shows that the old copy is still there. When the disk is full, `hm` first names what frees space and
+  loses nothing. A project that exists starts again with 3 GB free, not only with 10.
+- When you moved or renamed a project folder, or put it on another disk behind a link, `hm` says how to go on with everything kept. Before, it named `hm rm`.
+- When the settings file of a project is lost, `hm` says that the project is still there, and with which commands it comes back with its databases.
+- When a project still works in a folder that you moved away while it ran, `hm run`, `hm enter`, `hm window` and `hm ls app` say so, for projects of 0.2 too.
+- `hm stop`, `hm rm`, `hm set memory` and `hm update --undo` said that nothing runs while a job ran in a shell of `hm window`. Now they name it, and also
+  what runs in the background and in the project's Docker.
+- `hm stop` from another device left a broken terminal where `hm window` was open. It is cleaned up now, and `hm` says why the windows closed.
+- When `hm init` was cut off, the next command waits for the setup that still runs. Before, it blamed the network.
+- `hm init` in your home folder offers `~/ws/myproject`. Before, Enter gave the same question again.
+- `hm account set` says when it made a new account, as after a typing mistake.
+- `hm update tools` removes the images that newer ones have replaced, in `hm`'s own Docker.
+- A full disk or a file that belongs to root gives a clear message, and `hm set` changes nothing that it cannot save.
+
+All of this is in `hm` itself, so it also works for projects that run now, without a restart.
 
 ## 0.3.0 - 2026-12-29
 

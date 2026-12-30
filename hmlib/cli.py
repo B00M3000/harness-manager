@@ -1,6 +1,7 @@
 """Finds the command and starts it. The work is in the other modules, which are imported only when they are
 needed, so a problem in one of them does not break the others."""
 import contextlib
+import errno
 import importlib
 import os
 import sys
@@ -82,6 +83,12 @@ def main(argv):
         return 130
     except BrokenPipeError:   # hm ls | head
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 1
+    except OSError as e:   # a full disk, or a file that belongs to root
+        from .config import trouble
+        if not (e.filename or e.errno in (errno.ENOSPC, errno.EDQUOT)):
+            raise
+        ui.fail(f"hm cannot go on. {trouble(e)}")
         return 1
 
 

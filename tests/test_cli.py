@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import json
 import os
 import re
@@ -8,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from hmlib import cli, config, docker, gitauth, project, setup, versions
+from hmlib import cli, config, docker, gitauth, old, project, setup, versions
 from hmlib.config import Project
 from hmlib.errors import HmError
 from tests.fake import HmTest, Replaced
@@ -169,7 +170,29 @@ class Asking(CliTest):
         text = self.hm("rm", "app", code=1)
         self.assertIn(f"{self.p.dir} and the shared accounts stay", text)
         self.assertIn("claude@work", text)
+        self.assertIn("every database and image in its Docker", text)
+        self.assertNotIn("old copy", text)
         self.assertIn("ITS CODE", self.hm("rm", "iso", code=1))
+
+    def test_says_that_databases_run(self):
+        """They are not a tool and not a shell, and people see them as running."""
+        self.docker.on("exec hm-app docker ps", out="service db\nservice \x1b[2J\nservice web-1\n")
+        for command in ("stop", "rm"):
+            self.assertIn("Also running, in its Docker: db, web-1\n", self.hm(command, "app", code=1))
+
+    def test_the_new_copy_of_a_moved_project(self):
+        """hm rm removes the one that has the new databases, and people think of the old one."""
+        self.p.extra["from"] = "0.2"
+        config.save(self.p)
+        text = self.hm("rm", "app", code=1)
+        self.assertIn("This is the new app, with every database and login that you made since it moved. They are deleted.", text)
+        self.assertIn("finds no old copy", text)
+        with mock.patch.object(old, "sides", return_value={"hm-app": {"running": False}}):
+            self.assertIn("They are deleted.\nThe old copy from hm 0.2 stays and does not have them.\n", self.hm("rm", "app", code=1))
+            self.hm("ls", "app")
+            self.assertIn("  Old copy  still in the old setup (hm 0.2), stopped\n", self.out.getvalue())
+        self.hm("ls", "app")
+        self.assertNotIn("Old copy", self.out.getvalue())
 
     def test_answer(self):
         self.terminal("n\n")
@@ -248,6 +271,13 @@ class Projects(CliTest):
         self.docker.containers["hm-app"]["State"] = "exited"
         self.docker.calls.clear()
         self.assertIn("starts by itself when you use it", self.hm("ls", "app"))
+        with mock.patch.object(project, "other_folder", return_value="/x"):
+            self.assertNotIn("still works in", self.hm("ls", "app"))   # not when it is stopped
+            self.docker.containers["hm-app"]["State"] = "running"
+            self.assertIn(f"app still works in /x, because the folder was moved or replaced while it ran. To use {self.p.dir}: hm stop app, then hm enter app", self.hm("ls", "app"))
+        self.docker.containers["hm-app"]["State"] = "exited"
+        self.docker.calls.clear()
+        self.hm("ls", "app")
         self.assertNotIn("Accounts", self.out.getvalue())
         self.assertEqual(self.docker.find("exec") + self.docker.find("start"), [])   # looking starts nothing
         self.assertIn("No project called 'nope'", self.hm("ls", "nope", code=1))
@@ -316,6 +346,15 @@ class Others(CliTest):
         text += self.hm("enter", "app", code=1)
         self.assertIn("odd", text)
         self.assertNotRegex(text, "[\x1b\x07]")
+
+    def test_a_full_disk_or_a_file_of_root_is_no_python_error(self):
+        for number, words in ((errno.ENOSPC, "There is no space left for /x/y. Free some space there first."), (errno.EACCES, "sudo chown -R 1000:"), (errno.ENOTDIR, "/x/y: ")):
+            with mock.patch.object(cli, "call", side_effect=OSError(number, "why", "/x/y")):
+                text = self.hm("ls", code=1)
+            self.assertIn(words, text)
+            self.assertIn("hm cannot go on. ", text)
+        with mock.patch.object(cli, "call", side_effect=OSError(errno.EINVAL, "a mistake in hm")), self.assertRaises(OSError):
+            self.hm("ls")
 
     def test_users_see_projects_and_never_containers(self):
         """What hm prints in normal use names projects. Docker's names and messages are not for users."""

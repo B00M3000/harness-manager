@@ -256,8 +256,8 @@ to that server.
 ### Stop and remove
 
 `hm stop` and `hm rm` ask first. In scripts, add `--yes`. A stopped project starts again when you
-use it. `hm rm` removes the project's home folder, Git logins and Docker data, and never your
-project folder.
+use it. `hm rm` deletes the project's home folder, Git logins, and every database and image in its Docker, and never your
+project folder. For a project that you moved from 0.2, that is the new one, with everything it got since. The old copy does not have that.
 
 If the container itself disappears, for example through `docker system prune`, the next
 command makes it again with your code, home folder, logins and packages. Other changes to
@@ -320,7 +320,7 @@ What is different in new projects:
   changes that, or `user: "1000"` in the compose file avoids it.
 - One memory cap counts for the project and its Docker.
 - `hm down` asks before it stops a project, and keeps the container. Scripts need `--yes`.
-- New accounts need `--new`, so a typing mistake does not make one.
+- `hm run` makes a new account only with `--new`, so a typing mistake does not make one. `hm account set` makes it if it is not there yet, and says so.
 
 The commands of 0.2 still work for both, and tell you the new one when you type them for a new project:
 

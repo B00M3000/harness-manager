@@ -213,6 +213,8 @@ class InitTest(HmTest):
         self.docker.containers["hm-taken"] = {"State": "exited", "Labels": {}}
         with self.assertRaisesRegex(HmError, "uses the name 'taken' already"):
             self.init(self.dir + "2", "--yes", "--name", "taken")
+        with mock.patch.object(project, "lost", return_value="taken is still there"), self.assertRaisesRegex(HmError, "^taken is still there\n.*pick another name"):
+            self.init(self.dir + "2", "--yes", "--name", "taken")
         self.assertEqual(self.steps, [])
 
     def test_ports_must_be_free(self):
@@ -256,6 +258,27 @@ class InitTest(HmTest):
         self.init(self.dir, answers=[""] * 12)
         self.assertEqual(config.load("app"), config.Project("app", self.dir, "node:24-trixie"))
         self.assertIn(("git_config", "user.name", "Me"), self.steps)
+
+    def test_never_offers_a_folder_that_it_refuses(self):
+        """In the home folder, Enter gave the same question again and again."""
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.home)
+        self.init(answers=[""] * 14)
+        self.assertEqual(config.load("myproject").dir, str(self.home / "ws/myproject"))
+        self.assertNotIn("Pick a project folder", self.out)
+        self.init(answers=[""] * 14)
+        self.assertEqual(config.load("myproject-2").dir, str(self.home / "ws/myproject-2"))
+        os.chdir(self.home / "ws/myproject")   # here it says why
+        self.init(answers=[""] * 14)
+        self.assertIn("is already the project myproject. Open it with: hm window myproject", self.out)
+        self.assertEqual(config.load("myproject-3").dir, str(self.home / "ws/myproject-3"))
+        self.folder("ws/lib/src")
+        self.init(answers=["https://github.com/me/lib", *[""] * 14])
+        self.assertIn("is not empty", self.out)
+        self.assertEqual(config.load("lib-2").dir, str(self.home / "ws/lib-2"))
+        os.chdir(self.home)
+        with self.assertRaisesRegex(HmError, "Pick a project folder"):   # a script gets no other folder than it asked for
+            self.init("--yes")
 
     def test_wrong_answers_are_asked_again(self):
         self.init(answers=["https://u:p@h/r", "", "", "/", self.dir, "9", "8", "bad;image", "debian:13", "a;b", "", "", "", "", "", "lots", "", "99999", "", ""])

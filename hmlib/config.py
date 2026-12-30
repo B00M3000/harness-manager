@@ -1,9 +1,11 @@
 """Saved settings and the checks for everything a user types. Settings are data: JSON, never executed."""
 import contextlib
+import errno
 import ipaddress
 import json
 import os
 import re
+import shlex
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -331,7 +333,21 @@ def _from_data(name, data):
 def save(p):
     data = {"schema": SCHEMA, **{k: getattr(p, k) for k in FIELDS}, **p.extra}
     _from_data(p.name, data)   # never write what load would refuse
-    write_private(settings_file(p.name), json.dumps(data, indent=2) + "\n")
+    try:
+        write_private(settings_file(p.name), json.dumps(data, indent=2) + "\n")
+    except OSError as e:
+        e.filename = str(settings_file(p.name))
+        raise HmError(f"The settings of {p.name} cannot be saved. {trouble(e)}") from None
+
+
+def trouble(e):
+    """What to do about an OSError: which file, why, and what helps."""
+    if e.errno in (errno.ENOSPC, errno.EDQUOT):
+        return f"There is no space left for {e.filename or 'a file'}. Free some space there first."
+    if e.errno in (errno.EACCES, errno.EPERM):
+        folder = os.path.dirname(str(e.filename))
+        return f"You have no access to {e.filename}. If that belongs to root, make it yours: sudo chown -R {os.getuid()}:{os.getgid()} {shlex.quote(folder)}"
+    return f"{e.filename}: {e.strerror}."
 
 
 def delete(name):

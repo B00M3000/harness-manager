@@ -52,7 +52,7 @@ def free_bridge(taken):
     for name in (f"hmbr{n}" for n in range(BRIDGES)):
         if name not in taken:
             return name
-    raise HmError(f"hm can have {BRIDGES} projects, and there are that many. Remove one first: hm rm PROJECT")
+    raise HmError(f"hm can have {BRIDGES} projects, and there are that many. To remove one, with the databases in it: hm rm PROJECT")
 
 
 def volume_args(p):

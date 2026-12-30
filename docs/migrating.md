@@ -243,7 +243,7 @@ Your code is the same folder, so changes to it stay.
 
 `hm` never runs both sides of a project at once. If you start the old one by hand, the new one does not start, and `hm` says what to do.
 
-`hm rm app` removes only the new one. The old one is then under "Old setup" again, and `hm up app` starts it.
+`hm rm app` removes only the new one, with every database and login that it got since the move. The old one is then under "Old setup" again, and `hm up app` starts it.
 
 ## Your old projects
 

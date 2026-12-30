@@ -101,7 +101,10 @@ project. If only one of the two skips permission questions, the one that gets th
 | Stop it | `hm stop app` |
 | See what can be changed | `hm set app` |
 | Limit its memory, or not | `hm set app memory=8g`, `hm set app memory=none` |
-| Remove it | `hm rm app`. Your project folder stays; the code of an isolated project does not |
+| Remove it | `hm rm app`. Its databases and Git logins are deleted. Your project folder stays; the code of an isolated project does not |
+| Free disk space, and lose nothing | `hm run app -- docker builder prune` |
+| Go on after I moved its folder, also to another disk | `hm enter app` says how. It keeps everything, so do not use `hm rm` for this |
+| Get it back when `hm` does not know it any more | `hm enter app` says how, if Docker still has it |
 
 `hm stop` and `hm rm` ask first. In scripts, add `--yes`, and read `hm ls --json`.
 
@@ -145,7 +148,7 @@ with `https://` and with SSH addresses.
 | I want to | Command |
 |---|---|
 | See them | `hm account ls` |
-| Keep an API key or endpoint in one | `hm account set claude@router ANTHROPIC_API_KEY` |
+| Keep an API key or endpoint in one | `hm account set claude@router ANTHROPIC_API_KEY`. It makes the account if it is not there. A worker gets a new key 5 minutes after its last job |
 | Take all of them to another machine | `hm account export FILE`, then `hm account import FILE` there |
 | Remove one | `hm account rm claude@work` |
 | Stop adding models to a Qwen account | `hm run app -- touch /home/dev/.accounts/qwen/default/.hm-keep-models` |

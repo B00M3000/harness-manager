@@ -122,9 +122,11 @@ class AccountsTest(Base):
     # --- keys
 
     def test_set_and_unset(self):
-        self.hm("set", "claude@router", "ANTHROPIC_AUTH_TOKEN", stdin=KEY + "\n")
+        said = self.hm("set", "claude@router", "ANTHROPIC_AUTH_TOKEN", stdin=KEY + "\n")
+        self.assertIn("Made the new account claude@router. If that is a typing mistake, remove it: hm account rm claude@router\n", said)
+        self.assertIn("A worker keeps the old one until 5 minutes after its last job.", said)
         self.no_secrets(KEY)
-        self.hm("set", "claude@router", "ANTHROPIC_BASE_URL", tty=["https://router.example"])
+        self.assertNotIn("Made", self.hm("set", "claude@router", "ANTHROPIC_BASE_URL", tty=["https://router.example"]))
         file = self.root / "claude/router/.hm-env.json"
         self.assertEqual(json.loads(file.read_text()), {"ANTHROPIC_AUTH_TOKEN": KEY, "ANTHROPIC_BASE_URL": "https://router.example"})
         self.assertEqual((file.stat().st_mode & 0o777, file.parent.stat().st_mode & 0o777), (0o600, 0o700))

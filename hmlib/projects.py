@@ -154,6 +154,9 @@ def _ls_old(a):
         ui.title(row.name)
         ui.fields([("Setup", "old (hm 0.2)"), ("State", _running(row.state, row.since)), ("Version", row.version or "0.2"), ("Code", ui.home(row.folder)), ("Docker", row.docker or "no"),
                    *([("Settings", ui.home(str(file)))] if file.is_file() else [])])
+        there = row.state == "running" and old.elsewhere(row.name)
+        if there:
+            ui.warn(there)
         ui.note(f"To move it to the new setup, and to see first what comes along: hm update {row.name}" if old.can_move(row.name) else old.stays(row.name))
 
 
@@ -202,11 +205,18 @@ def show(p, state, since, inner):
             ("Docker", (inner or "no") + (f", running: {', '.join(services)}" if services else "")),
             ("Memory", memory),
             ("Ports", ", ".join(f"{x['address']}:{x['port']} -> {x['port_inside']}" for x in more["ports"]) or "none")]
+    left = p.extra.get("from") and old.sides(p.name)
+    if left:   # it takes space, and nothing else shows it
+        rows.append(("Old copy", f"still in the old setup (hm 0.2), {'running' if any(c['running'] for c in left.values()) else 'stopped'}"))
     if "accounts" in more:
         rows += [("Accounts", ", ".join(more["accounts"]) or "none used yet"), ("Running", ", ".join(more["sessions"]) or "nothing")]
     ui.fields(rows)
     if state == OLD_RUNS:
         ui.warn(f"{p.name} runs in your old setup (hm 0.2) now. To stop that one and go on here: hm update {p.name}. To go back to it: hm update --undo {p.name}")
+    elif state == "running":
+        there = project.elsewhere(p, docker.inspect(p.container))
+        if there:
+            ui.warn(there)
     elif state == "unfinished":
         ui.warn(f"{p.name} is not ready: its setup did not finish. To try again: hm enter {p.name}")
     elif state == "stopped" and not docker.inspect(p.container):
@@ -304,8 +314,9 @@ def _ask_about_memory(p, size, yes):
 # --- hm stop, hm rm
 
 def running_lines(p):
-    now = project.sessions(p)
-    return [f"Running in it now, and cut off by this: {', '.join(now)}"] if now else ["No tool or shell is running in it."]
+    now, services = project.sessions(p), project.services(p)
+    return [f"Running in it now, and cut off by this: {', '.join(now)}" if now else "No tool or shell is running in it.",
+            *([f"Also running, in its Docker: {', '.join(services)}"] if services else [])]
 
 
 def stop_parser(epilog=None):
@@ -329,7 +340,7 @@ def stop(argv, epilog=None):
 
 
 def rm_parser():
-    ap = ui.Parser(prog="hm rm", usage="hm rm [PROJECT] [--yes]", description="Removes a project: its home folder, Git logins, and the images and data of its Docker. "
+    ap = ui.Parser(prog="hm rm", usage="hm rm [PROJECT] [--yes]", description="Removes a project for good: its home folder, Git logins, and every database and image in its Docker. "
                    "Your own folder with the code stays. An isolated project keeps its code inside, so that is removed too.")
     ap.add_argument("project", nargs="?", metavar="PROJECT", help="default: the project of this folder")
     add_yes(ap)
@@ -339,12 +350,16 @@ def rm_parser():
 def rm(argv):
     a = rm_parser().parse_args(argv)
     p = project.find(a.project)
-    gone = "its home folder, installed packages, Git logins" + (", and the images and data of its Docker" if p.docker else "")
+    gone = "its home folder, installed packages, Git logins" + (", and every database and image in its Docker" if p.docker else "")
     if p.isolated:
         lines = [f"This removes the isolated project {p.name} for good: ITS CODE, its accounts, {gone}.",
                  "The code exists only there. Push or copy out what you want to keep first."]
     else:
         lines = [f"This removes {p.name}: {gone}.", f"Your code in {ui.home(p.dir, sys.stderr)} and the shared accounts stay."]
+    if p.extra.get("from"):   # two have this name, and people think of the other one
+        there = old.env_file(p.name).is_file() or old.sides(p.name)
+        lines[1:1] = [f"This is the new {p.name}, with every database and login that you made since it moved. They are deleted.",
+                      "The old copy from hm 0.2 stays and does not have them." if there else "hm finds no old copy from hm 0.2 that you could go back to."]
     ui.confirm([*lines, *running_lines(p)], a.yes)
     project.remove(p)
     ui.done(f"{p.name} is removed.")

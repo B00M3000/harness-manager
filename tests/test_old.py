@@ -343,6 +343,19 @@ class Lists(OldTest):
             self.assertIn(words, text)
         self.assertEqual(self.docker.calls, [])
 
+    def test_a_folder_that_was_moved_while_it_ran(self):
+        self.old_docker.on("inspect -f hm-app", out=f"4242\t{self.app}\n")
+        out = io.StringIO()
+        with mock.patch.object(project, "other_folder", lambda pid, folder: f"{folder}-old" if (pid, folder) == ("4242", self.app) else None):
+            text, _ = self.hm("ls", "app")
+            for command in (["enter", "app"], ["run", "app", "claude"], ["acp", "app", "claude"], ["down", "app"]):   # the last two say nothing
+                with mock.patch.object(old.ui, "warn", lambda words: print(words, file=out)):
+                    self.goes_old(command)
+        for words in (f"app still works in {self.app}-old, ", f"To use {self.app}: hm down app, then hm up app", "ends what runs in it, and removes programs"):
+            self.assertIn(words, " ".join(text.split("\n")))
+            self.assertEqual(out.getvalue().count(words), 2)
+        self.assertNotIn("still works", self.hm("ls", "db")[0])
+
     def test_a_moved_project_whose_old_side_runs(self):
         config.save(Project("app", self.app, "node:24-trixie", extra={"from": "0.2"}))
         self.old_docker.on("ps -a --filter name=^hm-app(-docker)?$", out="hm-app\thm-app\n")
