@@ -15,7 +15,8 @@ An editor that speaks ACP (Agent Client Protocol) can use the tools in a project
 settings, and put your project's name in place of `myproject`.
 
 - **An editor on another machine:** it can start `ssh HOST hm acp app claude`, if `ssh` works
-  without asking for a password.
+  without asking for a password, and if the project has the same path on both machines. The editor sends its own path.
+  If the paths differ, clone the project to the same path there.
 - **Files:** your project has the same path inside and outside, so links to files work. An isolated
   project has its code only inside, so an editor cannot open those files.
 - **It says nothing, or stops at once:** run the same command in a terminal. Errors are on stderr;

@@ -29,6 +29,12 @@ asks you to log in.
 hm window myproject
 ```
 
+No browser on this machine? Open the address that the tool shows on your own computer, and paste the code back.
+
+- Claude: `c` copies the address.
+- Qwen: you need a Qwen subscription or an API key.
+- Antigravity: if it waits for a browser, leave it and run `hm run myproject agy login --no-browser`.
+
 `Ctrl-\` and then `c` opens another window. `Ctrl-\` and then `d` leaves, and everything keeps
 running, also when your connection drops. `hm window myproject` brings you back.
 
@@ -47,10 +53,11 @@ hm git myproject
 
 `git clone`, `git fetch` and `git push` then work in the project.
 
-That is all you need. Press Tab to complete names and options. Two habits help:
+That is all you need. Press Tab to complete names and options. Three habits help:
 
 - Push your work to Git often.
 - Upgrade with `hm update`, never by hand.
+- Tell Claude Code to keep your conversations: it deletes those that nobody used for 30 days. [How](cheatsheet.md#long-work).
 
 Next: the [cheat sheet](cheatsheet.md) has every command. The [README](../README.md) explains the
 choices, and its Limits section says what `hm` does not protect you from.

@@ -24,11 +24,11 @@ done
 # In no text of hm and in no document: commands that never came out.
 text="$(git ls-files -co --exclude-standard hmlib guest docs completion README.md AGENTS.md install.sh packaging zed-settings.json | grep -v '^packaging/docs-test.sh$' | while read -r f; do [ ! -f "$f" ] || echo "$f"; done)"
 if found="$(grep -nE "\bhm ($never)( |\$|\`|\"|')" $text CHANGELOG.md | grep -v 'hm tools volume')"; then fail "commands that do not exist: $found"; fi
-# Options after a command in the documents are options of that command.
+# Options after a command in the documents are options of that command. Those after a tool are for the tool.
 while read -r command option; do
   case "$command" in acp|help) continue ;; account) shown="$(for c in ls set unset rm export import; do python3 -I -B hm account $c --help; done)" ;; *) shown="$(python3 -I -B hm "$command" --help)" ;; esac
   grep -qE -- "(^|[ ,])$option\b" <<<"$shown" || fail "the documents use 'hm $command $option', which hm does not have"
-done < <(grep -ohE '`hm [a-z]+[^`]*`|^hm [a-z]+.*' README.md docs/cheatsheet.md docs/quickstart.md docs/editors.md | tr -d '`' | sed 's/ -- .*//; s/  *#.*//' \
+done < <(grep -ohE '`hm [a-z]+[^`]*`|^hm [a-z]+.*' README.md docs/cheatsheet.md docs/quickstart.md docs/editors.md | tr -d '`' | sed -E 's/ -- .*//; s/  *#.*//; s/^(hm run .*(claude|qwen|agy)(@[^ ]+)?) .*/\1/' \
   | grep -vE "^hm ($old) " | awk '{for (i = 3; i <= NF; i++) if ($i ~ /^--[a-z]/) {sub(/[^a-z-]+$/, "", $i); print $2, $i}}' | sort -u)
 # Links to files in this repository work, and to headings in them.
 anchors() { awk '/^ *```/ {code = !code} !code && /^#+ /' "$1" | sed -E 's/^#+ +//' | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 _-]//g; s/ /-/g'; }   # as GitHub makes them
