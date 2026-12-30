@@ -61,6 +61,7 @@ no network. Run `hm update` again; it restarts nothing. The same goes for "hm-ms
 | Keep Claude's conversations for a year | `"cleanupPeriodDays": 365` in `/home/dev/.accounts/claude/NAME/settings.json`, for each account |
 | Give a running project more memory, without a restart | `docker update --memory 12g --memory-swap 12g hm-app`; for its private Docker the same with `hm-app-docker` |
 | Update Ubuntu, but Docker later | `sudo apt-mark hold docker-ce docker-ce-cli containerd.io` before `sudo apt upgrade` |
+| Update Fedora, but Docker later | `sudo dnf upgrade --exclude='docker*,moby*,containerd*'` |
 | Go on after a restart | `hm run app claude --continue`. If a workflow was running, say "relaunch the workflow" |
 | Go on with a conversation under another account | `hm run app claude@personal --resume FILE --fork-session` |
 
@@ -68,8 +69,9 @@ no network. Run `hm update` again; it restarts nothing. The same goes for "hm-ms
   start it. It does not say so. If the settings file does not exist yet, make it with `{"cleanupPeriodDays": 365}` in it.
 - **More memory:** write the same into `app.env` too (`HM_MEM=12g`, and `DOCKER_MEM=12g` for the private Docker). It counts from the
   next restart. Until then `hm up app` asks if it may restart the project, and you can say no.
-- **An update of Docker ends the agents in all projects.** With Ubuntu's own Docker the names are `docker.io containerd`. When
-  your agents are done: `sudo apt-mark unhold` with the same names, then update.
+- **An update of Docker restarts every project, and that ends the agents.** On Ubuntu, `docker-ce` is what `hm setup` installs. With
+  Ubuntu's own Docker the names are `docker.io containerd`. When your agents are done: `sudo apt-mark unhold` with the same names, then
+  update. On Fedora, update without the option.
 - **Before a restart,** let workers finish: jobs that wait in a queue are lost. In a new conversation instead of the same one,
   a workflow starts from the beginning.
 - **Another account,** for example at a limit: FILE is the first line of
