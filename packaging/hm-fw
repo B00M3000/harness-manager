@@ -1,6 +1,7 @@
 #!/bin/sh
-# hm-fw up|down|check: the only firewall rules of hm's own Docker service. hm-docker.service
-# runs "up", and it is safe to repeat. "check" changes nothing and names what is missing.
+# hm-fw up|down|check|watch: the only firewall rules of hm's own Docker service. hm-docker.service
+# runs "up", and it is safe to repeat. "check" changes nothing and names what is missing. hm-fw.service
+# runs "watch": when another program removed hm's rules, it puts them back within half a minute.
 #
 # That Docker writes no rules itself: two Dockers that both do remove each other's, and the
 # projects of hm 0.2 would lose their network. So the rules are here, in a chain of their own.
@@ -13,10 +14,13 @@
 # it happens, firewalld's own zone "trusted" lets the bridges through. Only in memory, so none of your files changes.
 set -eu
 unset DBUS_SYSTEM_BUS_ADDRESS   # hm-docker.service hides firewalld from Docker, but not from this
-HM_NET="$(sed -n 's/^HM_NET=\(10\.[0-9]\{1,3\}\)$/\1/p' "${HM_NET_FILE:-/etc/hm/net}")"
+net=${HM_NET_FILE:-/etc/hm/net}
+HM_NET="$(sed -n 's/^HM_NET=\(10\.[0-9]\{1,3\}\)$/\1/p' "$net")"
 [ -n "$HM_NET" ] || { echo "hm-fw: /etc/hm/net has no line such as HM_NET=10.213. Run: hm setup" >&2; exit 1; }
 pool=$HM_NET.0.0/16
 ipt() { iptables -w 10 "$@"; }
+ip6t() { [ ! -e /proc/net/if_inet6 ] || ip6tables -w 10 "$@"; }
+said=/var/lib/harness-manager/firewall   # what "watch" did. hm tells it, see hmlib/firewall.py
 zone=/etc/firewalld/zones/hm-projects.xml
 # Two spellings of one thing, "every bridge of hm". The same one in two zones would be a conflict, which
 # "firewall-cmd --runtime-to-permanent" could save to your files.
@@ -34,40 +38,97 @@ rules() {
   echo '-A HM-FORWARD -i hmbr+ -o br-+ -j RETURN'
   echo '-A HM-FORWARD -i hmbr+ -j ACCEPT'
 }
-fedora() { grep -qx 'ID=fedora' /etc/os-release; }
-firewalld_runs() { fedora && firewall-cmd -q --state 2>/dev/null; }
-in_zone() { firewall-cmd -q --zone="$1" --query-interface="$2" 2>/dev/null; }
-let_through() { in_zone hm-projects "$later" || in_zone trusted "$now"; }
-zone_up() {
-  # Also while firewalld is off, for the day when it is turned on.
-  if fedora && [ -d "${zone%/*}" ] && [ ! -e "$zone" ]; then
-    cat > "$zone.new" <<EOT
+
+# --- firewalld
+# Its answers over the D-Bus take 10 ms, and those of firewall-cmd a quarter of a second. This never starts a firewalld that is off.
+ask() { busctl --auto-start=no call org.fedoraproject.FirewallD1 /org/fedoraproject/FirewallD1 org.fedoraproject.FirewallD1.zone "$@" 2>/dev/null; }
+fedora=; if grep -qx 'ID=fedora' /etc/os-release; then fedora=1; fi
+has_zones() { [ "$fedora" ] && [ -d "${zone%/*}" ]; }
+zone_of() {   # INTERFACE: prints its zone, or nothing when it has none. Fails when firewalld does not run
+  [ "$fedora" ] && answer="$(ask getZoneOfInterface s "$1")" || return 1
+  answer="${answer#s \"}"; echo "${answer%\"}"
+}
+# Both zones let through all that nothing in them refuses, so projects reach every network. That would also open this machine
+# itself, with the services that firewalld hides from your network. So: names (DNS), and nothing else. firewalld comes to
+# a rule with this priority after everything that you allow in the zone. What is connected already stays connected.
+words() {   # ZONE. In "trusted", only for hm's addresses
+  case "$1" in trusted) from="family=\"ipv4\" source address=\"$pool\" " ;; *) from= ;; esac
+  dns="rule ${from}service name=\"dns\" accept" none="rule priority=\"32767\" ${from}reject"
+}
+has() { [ "$(ask queryRichRule ss "$1" "$2")" = 'b true' ]; }   # ZONE RULE
+is_shut() { words "$1"; has "$1" "$dns" && has "$1" "$none"; }
+shut() {   # ZONE. DNS first, so that no name is missing in between
+  words "$1"
+  for rule in "$dns" "$none"; do has "$1" "$rule" || firewall-cmd -q --zone="$1" --add-rich-rule="$rule"; done
+}
+zone_file() {   # what firewalld reads when it starts or reloads. The one of hm 0.3.0 gets what it lacks, and keeps what you added
+  if grep -qs 'priority="32767"' "$zone"; then return 0; fi
+  { cat "$zone" 2>/dev/null || cat <<EOT
 <?xml version="1.0" encoding="utf-8"?>
 <zone target="ACCEPT">
   <short>hm projects</short>
-  <description>The projects of harness-manager. hm-fw writes and removes this file. Its chain HM-FORWARD keeps the projects apart.</description>
+  <description>The projects of harness-manager. hm-fw writes and removes this file. Its chain HM-FORWARD keeps the projects apart. They reach services of this machine only if you add them here.</description>
   <interface name="$later"/>
 </zone>
 EOT
-    chmod 644 "$zone.new"; mv "$zone.new" "$zone"
+  } | while IFS= read -r line; do
+    [ "$line" != "</zone>" ] || printf '  <rule>\n    <service name="dns"/>\n    <accept/>\n  </rule>\n  <rule priority="32767">\n    <reject/>\n  </rule>\n'
+    printf '%s\n' "$line"
+  done > /run/hm-projects.xml
+  if zone_of "$later" >/dev/null; then   # firewalld wants to be asked. Then "firewall-cmd --permanent" knows the zone at once, and nothing reloads
+    firewall-cmd -q --permanent --delete-zone=hm-projects 2>/dev/null || :
+    firewall-cmd -q --permanent --new-zone-from-file=/run/hm-projects.xml --name=hm-projects
+  else   # it is off. This is for the day when it is turned on
+    cat /run/hm-projects.xml > "$zone.new"; chmod 644 "$zone.new"; mv "$zone.new" "$zone"
   fi
-  if firewalld_runs && ! let_through; then firewall-cmd -q --zone=trusted --add-interface="$now"; fi
+  rm -f /run/hm-projects.xml
+}
+zone_up() {
+  if has_zones; then zone_file; fi
+  # Projects have no IPv6, but root in one can give itself an address, and "trusted" would let that in.
+  if has_zones; then ip6t -C INPUT -i hmbr+ -j DROP 2>/dev/null || ip6t -I INPUT -i hmbr+ -j DROP; fi
+  where="$(zone_of "$later")" || return 0
+  case "$where" in
+    hm-projects) shut hm-projects ;;
+    "") shut trusted; [ -n "$(zone_of "$now")" ] || firewall-cmd -q --zone=trusted --add-interface="$now" ;;
+  esac   # in any other zone, you put them there
 }
 zone_down() {
+  if has_zones; then ip6t -D INPUT -i hmbr+ -j DROP 2>/dev/null || :; fi
+  where="$(zone_of "$later")" || { rm -f "$zone" "$zone.old"; return 0; }
+  firewall-cmd -q --permanent --delete-zone=hm-projects 2>/dev/null || :
   rm -f "$zone" "$zone.old"
-  if firewalld_runs; then
-    if in_zone hm-projects "$later"; then firewall-cmd -q --zone=hm-projects --remove-interface="$later" || :; fi
-    if in_zone trusted "$now"; then firewall-cmd -q --zone=trusted --remove-interface="$now" || :; fi
-    # Only there when you saved what was in memory.
-    if firewall-cmd -q --permanent --zone=trusted --query-interface="$now" 2>/dev/null; then
-      firewall-cmd -q --permanent --zone=trusted --remove-interface="$now" || :; fi
-  fi
+  if [ "$where" = hm-projects ]; then firewall-cmd -q --zone=hm-projects --remove-interface="$later" || :; fi
+  words trusted
+  for when in "" --permanent; do   # the second is only there when you saved what was in memory
+    for what in "interface=$now" "rich-rule=$dns" "rich-rule=$none"; do
+      if firewall-cmd -q $when --zone=trusted --query-"$what" 2>/dev/null; then firewall-cmd -q $when --zone=trusted --remove-"$what" || :; fi
+    done
+  done
 }
+zone_check() {
+  if has_zones && ! grep -qs 'priority="32767"' "$zone"; then miss "firewalld has no zone for projects, or an old one"; fi
+  if has_zones && ! ip6t -C INPUT -i hmbr+ -j DROP 2>/dev/null; then miss "projects can reach services of this machine over IPv6"; fi
+  where="$(zone_of "$later")" || return 0
+  case "$where" in
+    hm-projects) ;;
+    "") where=trusted; [ "$(zone_of "$now")" = trusted ] || miss "firewalld does not let projects through" ;;
+    *) return 0 ;;
+  esac
+  is_shut $where || miss "projects can reach services of this machine that firewalld hides from your network"
+}
+
+# --- the commands
+alone() { exec 9< "$net"; flock 9; }   # "watch" may not put back what "down" takes away
 up() {
-  ip link show hmbr255 >/dev/null 2>&1 || ip link add hmbr255 type bridge
-  ip addr replace "$HM_NET.255.1/24" dev hmbr255; ip link set hmbr255 up
   # What Docker does when it is the one that turns forwarding on: this machine is not a router for others.
   if [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; then ipt -P FORWARD DROP; echo 1 > /proc/sys/net/ipv4/ip_forward; fi
+  own
+  case "$(last)" in *" missing "*) rm -f "$said" ;; esac   # that is solved now
+}
+own() {   # only what is hm's own
+  ip link show hmbr255 >/dev/null 2>&1 || ip link add hmbr255 type bridge
+  ip addr replace "$HM_NET.255.1/24" dev hmbr255; ip link set hmbr255 up
   # Docker keeps what is in DOCKER-USER. It may not have made the chain yet.
   ipt -N DOCKER-USER 2>/dev/null || :
   ipt -C FORWARD -j DOCKER-USER 2>/dev/null || ipt -I FORWARD -j DOCKER-USER
@@ -85,6 +146,7 @@ down() {   # the machine's Docker keeps its own rules, and everybody else theirs
   ipt -F HM-FORWARD 2>/dev/null || :; ipt -X HM-FORWARD 2>/dev/null || :
   ipt -t nat -D POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null || :
   zone_down
+  rm -f "$said"
 }
 check() {
   bad=0; miss() { echo "$1"; bad=1; }
@@ -94,7 +156,33 @@ check() {
   ipt -C DOCKER-USER -j HM-FORWARD 2>/dev/null || miss "nothing leads to the chain HM-FORWARD"
   [ "$(ipt -S HM-FORWARD 2>/dev/null | grep '^-A')" = "$(rules)" ] || miss "the rules in HM-FORWARD are not hm's"
   ipt -t nat -C POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null || miss "projects have no way to the internet (MASQUERADE for $pool)"
-  if firewalld_runs && ! let_through; then miss "firewalld does not let projects through"; fi
+  zone_check
   return $bad
 }
-case "${1:-}" in up|down|check) "$1" ;; *) sed -n '2,3s/^# //p' "$0" >&2; exit 1 ;; esac
+last() { tail -n 1 "$said" 2>/dev/null || :; }
+note() {   # back|missing TEXT: one line for each time, for hm and for the journal
+  echo "$1: $2"
+  mkdir -p "${said%/*}"; { tail -n 99 "$said" 2>/dev/null || :; echo "$(date +%s) $1 $2"; } > "$said.new"; mv "$said.new" "$said"
+}
+watch() {
+  "$0" own || :   # quietly: an update of hm can bring new rules
+  while sleep "${HM_FW_SLEEP:-30}"; do
+    if gone="$(check)"; then
+      case "$(last)" in *" missing "*) note back "all of them are there again" ;; esac
+      continue
+    fi
+    # Not "up": whether this machine forwards packets at all is not a rule of hm, so that needs "hm setup".
+    "$0" own || :
+    if left="$(check)"; then note back "$(echo "$gone" | paste -s -d ';')"
+    else
+      left="$(echo "$left" | paste -s -d ';')"
+      case "$(last)" in *" missing $left") ;; *) note missing "$left" ;; esac   # once, not every half minute
+    fi
+  done
+}
+case "${1:-}" in
+  check|watch) "$1" ;;
+  up|own) alone; "$1" ;;
+  down) systemctl stop hm-fw.service 2>/dev/null || :; alone; down ;;   # first the one that would put them back
+  *) sed -n '2,4s/^# //p' "$0" >&2; exit 1 ;;
+esac

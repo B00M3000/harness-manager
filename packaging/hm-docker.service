@@ -4,7 +4,7 @@
 Description=Docker for harness-manager projects
 Documentation=file:/usr/share/doc/harness-manager/README.md
 After=network-online.target containerd.service docker.service
-Wants=network-online.target containerd.service
+Wants=network-online.target containerd.service hm-fw.service
 ConditionPathExists=/etc/hm/docker.json
 StartLimitIntervalSec=60
 StartLimitBurst=3

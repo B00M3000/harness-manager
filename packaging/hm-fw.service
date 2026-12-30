@@ -1,0 +1,12 @@
+# Puts hm's own firewall rules back when another program removed them, see hm-fw. hm-docker.service starts it. It goes on
+# while that one is stopped, because the projects do too. "hm-fw down" stops it: hm setup --undo and the removal of the package.
+[Unit]
+Description=Firewall rules of harness-manager projects
+Documentation=file:/usr/share/doc/harness-manager/README.md
+After=hm-docker.service
+ConditionPathExists=/etc/hm/docker.json
+
+[Service]
+ExecStart=/usr/share/harness-manager/hm-fw watch
+Restart=always
+RestartSec=30

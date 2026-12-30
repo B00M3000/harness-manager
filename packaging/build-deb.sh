@@ -34,6 +34,7 @@ dpkg-deb -x "$tmp/v02/dist/latest/harness-manager.deb" "$tmp/v02/unpacked"
 mv "$tmp/v02/unpacked/usr/share/harness-manager" "$share/v02"
 install -m 755 packaging/hm-fw packaging/hm-keep "$share/"
 install -D -m 644 packaging/hm-docker.service "$root/usr/lib/systemd/system/hm-docker.service"   # hm setup turns it on
+install -m 644 packaging/hm-fw.service "$root/usr/lib/systemd/system/"                           # and that one starts this one
 install -D -m 644 docs/migrating.md "$share/docs/migrating.md"   # hm help migrate prints it
 packaging/hm-keep --id "$share" > "$tmp/ID"      # after everything that belongs to a version is there
 install -m 644 "$tmp/ID" "$share/ID"
@@ -76,7 +77,11 @@ python3 -m compileall -q /usr/share/harness-manager/hmlib || true
 raise /proc/sys/fs/inotify/max_user_instances 1024
 raise /proc/sys/fs/inotify/max_user_watches 1048576
 # hm's Docker is never restarted from here: agents would go on, but the ports of projects close for a moment.
-if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  # Only what looks after hm's firewall rules. So the rules of this version hold now. That ends no connection.
+  if [ -L /etc/systemd/system/multi-user.target.wants/hm-docker.service ]; then systemctl restart hm-fw.service || true; fi
+fi
 EOT
 )"
 before_removal="$(cat <<'EOT'
@@ -95,7 +100,11 @@ if [ -L /etc/systemd/system/multi-user.target.wants/hm-docker.service ]; then
 fi
 EOT
 )"
-after_removal='if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi'
+# hm-fw stops its service when the package goes. An older hm that takes its place may not have that service.
+after_removal='if [ -d /run/systemd/system ]; then
+  if [ ! -e /usr/lib/systemd/system/hm-fw.service ]; then systemctl stop hm-fw.service >/dev/null 2>&1 || true; fi
+  systemctl daemon-reload || true
+fi'
 # A copy of this version for the projects that get it. The .rpm does it at the very end, when the files of the version before are gone.
 keep=/usr/share/harness-manager/hm-keep
 # Projects need their versions for as long as they are there, also while hm is not installed.
@@ -202,6 +211,9 @@ if [ "\$1" = upgrade ] && [ -L /etc/systemd/system/multi-user.target.wants/hm-do
   # The new projects would lose the files they start with, and nobody would notice until the next restart.
   echo "harness-manager: hm \$2 cannot run the new projects. As your normal user, run this first: hm setup --undo" >&2
   exit 1
+fi
+if [ "\$1" = upgrade ] && dpkg --compare-versions "\$2" lt 0.3.1 && [ -d /run/systemd/system ]; then
+  systemctl stop hm-fw.service >/dev/null 2>&1 || true   # 0.3.0 does not have it
 fi
 if [ "\$1" = remove ]; then
 $before_removal
