@@ -3,7 +3,7 @@ import ipaddress
 import os
 from pathlib import Path
 
-from . import config, disk, docker, old, project, projects, setup, ui, versions
+from . import config, disk, docker, firewall, old, project, projects, setup, ui, versions
 from .cli import version
 
 
@@ -54,6 +54,9 @@ def _service(test, info):
     said, code = setup._sh("sudo", setup.FIREWALL, "check", check=False)
     for line in said.splitlines() or ["hm's rules" if code == 0 else "hm could not look at it"]:
         test(code == 0, f"firewall: {line}", f"firewall: {line}", "new projects may reach each other, or have no network. To put hm's rules back, run: hm setup")
+    test(setup._is_active(setup.WATCH), "hm puts its firewall rules back when another program removes them", "nothing puts hm's firewall rules back when another program removes them", "run: hm setup")
+    if firewall.history():
+        ui.checked(None, firewall.history())
     for line in setup._your_rules():
         ui.checked(None, line)
 

@@ -18,7 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, disk, docker, old, project, ui, versions
+from . import config, disk, docker, firewall, old, project, ui, versions
 from .errors import HmError
 
 USER = "hm-remap"
@@ -32,6 +32,7 @@ SERVICE = "hm-docker"
 UNIT = f"/usr/lib/systemd/system/{SERVICE}.service"
 ENABLED = f"/etc/systemd/system/multi-user.target.wants/{SERVICE}.service"
 FIREWALL = "/usr/share/harness-manager/hm-fw"
+WATCH = "hm-fw"        # the service that puts the rules back. hm-docker.service starts it, and "hm-fw down" stops it
 KEEP = "/usr/share/harness-manager/hm-keep"
 ENFORCING = "/sys/fs/selinux/enforce"
 OS_RELEASE = "/etc/os-release"
@@ -180,6 +181,7 @@ def _start(verb):
         for _ in range(WAIT):
             info = _answers()
             if info:
+                _systemctl("start", WATCH)   # hm-docker.service asks for it too, but that may take a moment longer
                 return docker.remapped(info) and bool(info.get("LiveRestoreEnabled"))
             time.sleep(1)
     return False
@@ -455,14 +457,19 @@ def _put_files_back(yes):
 
 
 def _put_rules_back(yes):
-    """Other programs can remove them, such as firewalld after you gave it a direct rule. Everything goes on without them, so
-    nobody would notice that projects can reach each other. Nothing restarts for this, so no port closes either."""
-    missing = _missing_rules()
+    """The service hm-fw does this by itself. This is for what it cannot do, and for when somebody stopped it. Everything goes on without
+    the rules, so nobody would notice that projects can reach each other. Nothing restarts for this, so no port closes either."""
+    missing, watched = _missing_rules(), _is_active(WATCH)
+    if missing:
+        ui.confirm(["Some of hm's firewall rules are missing. They keep your new projects apart, and let them reach the network:", *(f"  {line}" for line in missing),
+                    "Another program changed that. hm puts it right, with sudo. Nothing restarts."], yes)
+        _sh("sudo", FIREWALL, "up", check=False)
+    if not watched:
+        if not missing:
+            ui.confirm([f"The service {WATCH} does not run. It puts hm's firewall rules back when another program removes them. hm starts it, with sudo. Nothing else restarts."], yes)
+        _systemctl("start", WATCH)
     if not missing:
         return
-    ui.confirm(["Some of hm's firewall rules are missing. They keep your new projects apart, and let them reach the network:", *(f"  {line}" for line in missing),
-                "Another program removed them. hm puts them back, with sudo. Nothing restarts."], yes)
-    _sh("sudo", FIREWALL, "up", check=False)
     missing = _missing_rules()
     if missing:
         raise HmError(f"hm could not put its firewall rules back: {', '.join(missing)}. Your new projects may reach each other. Until that is solved, stop those that must not: hm stop PROJECT")
@@ -485,11 +492,11 @@ def plan():
     if not _has_user():
         lines.append(f"  A system user {USER}, that nobody can log in as")
     lines += [f"  Lines for {USER} in {path}, so that root in a project is not root here" for path in changed if path in (SUBUID, SUBGID)]
-    lines += [f"  The network range {net}.0.0/16 for projects, with firewall rules of its own (the chain HM-FORWARD)",
+    lines += [f"  The network range {net}.0.0/16 for projects, with firewall rules of its own (the chain HM-FORWARD). The service {WATCH} puts them back when another program removes them",
               f"  Settings in {os.path.dirname(CONFIG)}"]
     if _fedora() and shutil.which("firewall-cmd"):
-        lines.append(f"  A zone for firewalld, hm-projects, in {FIREWALLD}/zones/hm-projects.xml, so that projects reach the network. They also reach services of this machine "
-                     "that firewalld hides from your network. Until firewalld reloads or restarts "
+        lines.append(f"  A zone for firewalld, hm-projects, in {FIREWALLD}/zones/hm-projects.xml, so that projects reach the network, but no services of this machine, except those that "
+                     "you add there. Until firewalld reloads or restarts "
                      "by itself, its zone trusted lets them through, without a change in your files. hm does not reload it. Your zones and rules stay")
     copied = [key for key in COPIED if _theirs().get(key)]
     if copied:   # not the values: the address of a proxy can hold a password
@@ -539,7 +546,7 @@ def change():
 
 
 def _off():
-    """Stops the service and takes its firewall rules away. The data stays."""
+    """Stops the service and takes its firewall rules away, with the service that would put them back. The data stays."""
     _systemctl("disable", "--now", SERVICE)
     _systemctl("reset-failed", SERVICE)
     _sh("sudo", FIREWALL, "down", check=False)
@@ -568,6 +575,7 @@ def undo(yes):
         if names:
             docker.run(["stop", "-t", project.STOP_SECONDS, *names], quiet=True)
     _off()
+    firewall.forget()
     _sh("sudo", "rm", "-f", CONFIG)   # the network range stays in its file: the projects have addresses from it
     ui.done("hm's Docker service is off. To turn it on again: hm setup\n"
             f"To go back to hm 0.2, run the installer with HM_INSTALL_VERSION={old.scripts() or '0.2.X'}, see: hm help migrate")

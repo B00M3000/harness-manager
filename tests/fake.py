@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import hmlib
-from hmlib import disk, docker, setup
+from hmlib import disk, docker, firewall, setup
 
 
 class Replaced(BaseException):
@@ -190,6 +190,7 @@ class HmTest(unittest.TestCase):
                       mock.patch.object(sys, "stdout", self.out),
                       mock.patch.object(sys, "stderr", self.err),
                       mock.patch.object(disk, "free", lambda *_: 100 << 30),
+                      mock.patch.object(firewall, "FILE", str(self.home.parent / "hm-fw/firewall")),
                       mock.patch.object(docker, "runner", self.docker.runner),
                       mock.patch.object(docker, "execvp", self.docker.execvp),
                       mock.patch.object(setup, "runner", _no_setup)):   # sudo, systemctl and iptables

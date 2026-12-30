@@ -190,7 +190,7 @@ class Running(ProjectTest):
             self.err.truncate(0)
             project.ensure_running(self.p)
             self.assertEqual([c[-1] for c in self.docker.find("exec")], ["10.213.1.2"])
-            self.assertIs(bool(re.search(r"WARNING: app is not kept apart from .*\(other\)(?s:.*)hm setup", self.err.getvalue())), reached)
+            self.assertIs(bool(re.search(r"WARNING: app is not kept apart from .*\(other\)(?s:.*)hm puts them back within half a minute", self.err.getvalue())), reached)
         self.docker.calls.clear()
         project.ensure_running(self.p)   # it runs already: no command of yours waits for this
         self.assertEqual(self.docker.find("exec"), [])

@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from hmlib import config, disk, docker, project, setup, versions
+from hmlib import config, disk, docker, firewall, project, setup, versions
 from hmlib.errors import HmError
 
 from tests.fake import HmTest
@@ -165,6 +165,8 @@ class Machine(HmTest):
         elif args[0] == setup.FIREWALL:
             if args[1] == "up":
                 self.fw_up()
+            if args[1] == "down":
+                self.active.discard("hm-fw")   # it stops that service itself
             code, out = (1 if self.firewall else 0), self.firewall if args[1] == "check" else ""
         elif args[0] not in ("groupadd", "usermod", "curl", "journalctl", setup.KEEP) and args[:2] != ["sh", args[1] if "get-docker" in args[1] else ""]:
             self.assertTrue(all(a.startswith(str(self.etc)) for a in args[1:] if a.startswith("/")), args)
@@ -178,7 +180,11 @@ class Machine(HmTest):
     def systemctl(self, verb, *args):
         if verb == "is-active":
             return 0 if args[0] in self.active else 3
-        self.assertIn(args, ((), ("hm-docker",), ("--now", "hm-docker")), "only hm's own service may be touched")
+        self.assertIn(args, ((), ("hm-docker",), ("--now", "hm-docker"), ("hm-fw",)), "only hm's own services may be touched")
+        if args == ("hm-fw",):   # the one that puts firewall rules back
+            self.assertEqual(verb, "start")
+            self.active.add("hm-fw")
+            return 0
         if verb == "enable" and not self.enabled.is_symlink():
             self.enabled.symlink_to("x")
         if verb == "disable":
@@ -220,7 +226,7 @@ class Setup(Machine):
         self.assertEqual(self.net.read_text(), "HM_NET=10.213\n")
         self.assertEqual(self.config.read_text(), setup.docker_json("10.213", {"dns": ["10.0.0.2"]}))
         self.assertEqual(ids((self.etc / "subuid").read_text())[1000], os.getuid())
-        self.assertEqual(self.services(), ["daemon-reload", "reset-failed hm-docker", "enable hm-docker", "start hm-docker"])
+        self.assertEqual(self.services(), ["daemon-reload", "reset-failed hm-docker", "enable hm-docker", "start hm-docker", "start hm-fw"])
         said = self.out.getvalue()
         for words in ("The service hm-docker", "10.213.0.0/16", "The same dns as in", "does not change or restart", "Next: hm init"):
             self.assertIn(words, said)
@@ -304,7 +310,7 @@ class Setup(Machine):
     def test_fedora(self):
         self.fedora()
         self.setup("--yes")
-        self.assertRegex(self.out.getvalue(), r"A zone for firewalld, hm-projects, in .*reach services of this machine that firewalld hides from your network.*Your zones and rules stay")
+        self.assertRegex(self.out.getvalue(), r"A zone for firewalld, hm-projects, in .*reach the network, but no services of this machine, except those that you add there.*Your zones and rules stay")
         self.assertNotIn("--reload", str(self.ran))   # it would drop what the owner has not saved
         self.assertEqual([c for c in self.services() if "firewalld" in c], [])
         self.setup("--undo", "--yes")
@@ -379,7 +385,7 @@ class Setup(Machine):
         self.service(False)
         self.setup("--yes")
         self.assertIn("hm starts it again", self.out.getvalue())
-        self.assertEqual(self.services()[-1], "restart hm-docker")
+        self.assertEqual(self.services()[-2:], ["restart hm-docker", "start hm-fw"])
 
     def test_firewall_rules_that_are_gone_come_back(self):
         """Such as after a reload of firewalld with a direct rule, that was added after hm setup."""
@@ -404,6 +410,31 @@ class Setup(Machine):
             self.setup()   # now there is nothing to do
             self.assertNotIn("up", [c[-1] for c in self.ran])
         self.assert_machine_untouched()
+
+    def test_the_service_that_puts_rules_back(self):
+        """Somebody stopped it. hm setup asks, starts it, and touches nothing else."""
+        self.setup("--yes")
+        self.assertIn("The service hm-fw puts them back when another program removes them", self.out.getvalue())
+        self.active.discard("hm-fw")
+        self.assertRegex(self.check_text(), "PROBLEM  nothing puts hm's firewall rules back.*run: hm setup")
+        self.ran.clear()
+        with self.assertRaisesRegex(HmError, "nothing was changed"):
+            self.setup()
+        self.assertEqual(self.services(), [])
+        self.setup("--yes")
+        self.assertEqual(self.services(), ["start hm-fw"])
+        self.assertNotIn(["sudo", setup.FIREWALL, "up"], self.ran)
+        self.assertNotIn("PROBLEM  nothing puts", self.check_text())
+        self.setup("--undo", "--yes")
+        self.assertNotIn("hm-fw", self.active)
+
+    def test_what_happened_to_the_rules(self):
+        self.setup("--yes")
+        config.write_private(firewall.FILE, "1798570920 back nothing leads to the chain HM-FORWARD\n")
+        self.assertRegex(self.check_text(), "note +another program removed firewall rules of hm on 2026-12-2.*What was gone then: nothing leads to the chain HM-FORWARD")
+        config.write_private(firewall._told(), "1798570920\n")
+        self.setup("--undo", "--yes")
+        self.assertFalse(firewall._told().exists())
 
     def test_rules_that_do_not_come_back(self):
         self.setup("--yes")
@@ -475,7 +506,7 @@ class InstallDocker(Machine):
     def test_a_docker_that_does_not_run_is_left_alone(self):
         self.old_docker.on("", err="Cannot connect", code=1)
         self.setup("--yes")
-        self.assertTrue(all("hm-docker" in s or s == "daemon-reload" for s in self.services()))
+        self.assertTrue(all("hm-docker" in s or s in ("daemon-reload", "start hm-fw") for s in self.services()))
 
 
 class Undo(Machine):
@@ -572,6 +603,38 @@ class RemovalOfThePackage(HmTest):
         self.assertNotIn("stop -t", ran)
         self.assertRegex(ran, "disable --now hm-docker\nhm-fw down\n$")
         self.assertIn("What still runs in your new projects goes on until this machine restarts.", said)
+
+
+class InstallOfThePackage(HmTest):
+    """after_install and after_removal in build-deb.sh: what an update of hm does to its services."""
+
+    def run_part(self, name, *there):
+        text = (Path(__file__).resolve().parent.parent / "packaging/build-deb.sh").read_text(encoding="utf-8")
+        script = text.partition(f"{name}=\"$(cat <<'EOT'\n")[2].partition("\nEOT\n")[0] or text.partition(f"{name}='")[2].partition("'\n")[0]
+        for path in ("/run/systemd/system", "/etc/systemd/system/multi-user.target.wants/hm-docker.service", "/usr/lib/systemd/system/hm-fw.service"):
+            here = self.home / Path(path).name
+            here.unlink(missing_ok=True) if here.name != "system" else here.mkdir(exist_ok=True)
+            if here.name in there:
+                here.symlink_to("/")
+            script = script.replace(path, str(here))
+        (self.home / "bin").mkdir(exist_ok=True)
+        for command in ("systemctl", "python3"):
+            (self.home / "bin" / command).write_text(f'#!/bin/sh\n[ {command} = python3 ] || echo "$*" >> {self.home}/log\n')
+            (self.home / "bin" / command).chmod(0o755)
+        (self.home / "log").write_text("")
+        subprocess.run(["sh", "-ec", script.replace("/proc/sys", str(self.home))], env={**os.environ, "PATH": f"{self.home}/bin:{os.environ['PATH']}"}, check=True)
+        return (self.home / "log").read_text().splitlines()
+
+    def test_an_update(self):
+        """The firewall rules of the new hm hold at once. hm's Docker, and with it the ports of projects, goes on."""
+        self.assertEqual(self.run_part("after_install", "hm-docker.service"), ["daemon-reload", "restart hm-fw.service"])
+
+    def test_without_hm_setup(self):
+        self.assertEqual(self.run_part("after_install"), ["daemon-reload"])
+
+    def test_a_step_back_to_an_hm_without_that_service(self):
+        self.assertEqual(self.run_part("after_removal"), ["stop hm-fw.service", "daemon-reload"])
+        self.assertEqual(self.run_part("after_removal", "hm-fw.service"), ["daemon-reload"])
 
 
 class Check(Machine):

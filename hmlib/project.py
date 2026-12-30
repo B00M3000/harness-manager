@@ -177,7 +177,7 @@ def _see_that_it_is_apart(p):
         its = (docker.inspect(name) or {}).get("NetworkSettings") if name != p.container and len(found) < 3 else None
         found |= {name.removeprefix("hm-"): n["IPAddress"] for n in ((its or {}).get("Networks") or {}).values() if n.get("IPAddress")}
     if found and docker.try_run(plan.exec_args(p, ["bash", "-c", KNOCK, "bash", *found.values()], tty=False, cwd="/", interactive=False))[0] == 0:
-        ui.warn(f"WARNING: {p.name} is not kept apart from your other new projects ({', '.join(found)}). Something removed hm's firewall rules. To put them back: hm setup")
+        ui.warn(f"WARNING: {p.name} is not kept apart from your other new projects ({', '.join(found)}). Something removed hm's firewall rules. hm puts them back within half a minute. If you see this again, run: hm setup --check")
 
 
 def _note_version(p, found):

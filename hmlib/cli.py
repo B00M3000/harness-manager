@@ -113,6 +113,9 @@ def run(argv):
             from . import old
             old.route(argv)   # first: projects of hm 0.2 work also when the rest of this hm does not
         not_root()
+        if name != "setup":   # that one looks itself
+            from . import firewall
+            firewall.tell(argv)
     return call(name, rest)
 
 
