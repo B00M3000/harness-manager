@@ -431,7 +431,7 @@ class Setup(Machine):
     def test_what_happened_to_the_rules(self):
         self.setup("--yes")
         config.write_private(firewall.FILE, "1798570920 back nothing leads to the chain HM-FORWARD\n")
-        self.assertRegex(self.check_text(), "note +another program removed firewall rules of hm on 2026-12-2.*What was gone then: nothing leads to the chain HM-FORWARD")
+        self.assertRegex(self.check_text(), "note +another program removed firewall rules of hm on 2026-12-2.*What was wrong then: nothing leads to the chain HM-FORWARD")
         config.write_private(firewall._told(), "1798570920\n")
         self.setup("--undo", "--yes")
         self.assertFalse(firewall._told().exists())

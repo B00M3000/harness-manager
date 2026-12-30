@@ -29,6 +29,7 @@ def end(code=0, out=""):
     sys.exit(code)
 
 if name in s["broken"]:
+    print(f"{name}: it does not work", file=sys.stderr)
     end(4)
 if name in ("iptables", "ip6tables"):
     assert args[:2] == ["-w", "10"], args
@@ -164,6 +165,7 @@ class HmFw(HmTest):
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         if code is not None:
             self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        self.errors = done.stderr
         return done.stdout
 
     def others(self):
@@ -176,6 +178,10 @@ class HmFw(HmTest):
         self.put(happens=[[change] if change else [] for change in happens])
         self.fw("watch", None)
         return [re.sub(r"^\d+ ", "", line) for line in self.said.read_text().splitlines()] if self.said.exists() else []
+
+    def fedora(self):
+        (self.at / "os-release").write_text("NAME=Fedora\nID=fedora\n")
+        self.zone.parent.mkdir()
 
     def changes(self):
         """What was asked for that changes something, without looks."""
@@ -251,6 +257,21 @@ class Watch(HmFw):
         self.assertRegex("\n".join(said[1:]), "^back .*$")   # one line each
         self.assertEqual(self.fw("check"), "")
 
+    def test_the_journal_does_not_fill_up(self):
+        """While a repair fails, it is tried again every half minute, for days. Why it fails is written down once."""
+        self.fw("up")
+        self.put(happens=[[JUMP + '; s["broken"] = ["iptables-restore"]; s["iptables"]["filter"]["HM-FORWARD"] = []']] + [[]] * 5)
+        out = self.fw("watch", None)
+        self.assertEqual(len(re.findall("^missing", out, re.MULTILINE)), 1, out)
+        self.assertEqual((out + self.errors).count("iptables-restore: it does not work"), 1, out + self.errors)
+
+    def test_what_somebody_else_put_right(self):
+        """The list says what was wrong, not that it is right now."""
+        self.fw("up")
+        self.forward.write_text("0\n")
+        said = self.watch(None, None, f'Path({str(self.forward)!r}).write_text("1")', None)
+        self.assertEqual(said, [f"{what} the kernel does not forward packets (net.ipv4.ip_forward is 0)" for what in ("missing", "back")])
+
     def test_the_list_does_not_grow(self):
         self.fw("up")
         self.said.parent.mkdir()
@@ -268,6 +289,18 @@ class Watch(HmFw):
         self.assertNotRegex(json.dumps([self.get("iptables"), self.get("ip6tables")]), "HM-|hmbr")
         self.assertFalse(self.said.exists())
 
+    def test_down_with_rules_that_are_there_twice(self):
+        """Such as after "iptables-restore --noflush" with saved rules."""
+        self.fedora()
+        self.fw("up")
+        twice = self.get("iptables")
+        twice["nat"]["POSTROUTING"] *= 2
+        twice["filter"]["DOCKER-USER"].insert(0, "-j HM-FORWARD")
+        self.put(iptables=twice, ip6tables={"filter": {"INPUT": self.get("ip6tables")["filter"]["INPUT"] * 2}})
+        self.fw("down")
+        self.assertNotRegex(json.dumps([self.get("iptables"), self.get("ip6tables")]), "HM-|hmbr")
+        self.assertEqual(self.others()["iptables", "nat", "POSTROUTING"], self.before["iptables", "nat", "POSTROUTING"] * 2)   # not hm's
+
     def test_help(self):
         self.assertEqual(subprocess.run(["sh", str(HM_FW)], env={**os.environ, "HM_NET_FILE": str(self.at / "net")}, capture_output=True).returncode, 1)
 
@@ -275,8 +308,7 @@ class Watch(HmFw):
 class Firewalld(HmFw):
     def setUp(self):
         super().setUp()
-        (self.at / "os-release").write_text("NAME=Fedora\nID=fedora\n")
-        self.zone.parent.mkdir()
+        self.fedora()
 
     def trusted(self, rule):
         return rule.replace("rule ", 'rule family="ipv4" source address="10.213.0.0/16" ', 1) if "service" in rule else rule.replace(" reject", ' family="ipv4" source address="10.213.0.0/16" reject')
@@ -315,7 +347,7 @@ class Firewalld(HmFw):
         """It let projects reach this machine. The zone gets closed without a reload, and keeps what the owner added."""
         for name, memory in (("reloaded", {"trusted": [], "hm-projects": ["hmbr+", "5432/tcp"]}), ("not reloaded", {"trusted": ["hmb+"]})):
             with self.subTest(name):
-                self.zone.write_text(OLD_ZONE)
+                self.zone.write_text(OLD_ZONE if name == "reloaded" else OLD_ZONE.rstrip("\n"))   # as some editors leave it
                 self.put(firewalld=True, memory=memory, saved={"trusted": [], **({"hm-projects": [OLD_ZONE]} if name == "reloaded" else {})})
                 self.assertRegex(self.fw("check", 1), "(?s)an old one.*projects can reach services of this machine that firewalld hides from your network")
                 self.assertEqual(self.watch(), [])
@@ -400,7 +432,7 @@ class Tell(HmTest):
         self.write("back x", "back nothing leads to the chain DOCKER-USER;nothing leads to the chain HM-FORWARD", "back x")
         self.assertRegex(self.hm("ls")[1], "2 times since 2026-12-29 at 14:03, the last time on 2026-12-29 at 14:04.*sudo systemctl restart docker$")
         self.assertEqual(self.hm("ls")[1], "")
-        self.assertRegex(firewall.history(), "3 times since .*What was gone then: x$")
+        self.assertRegex(firewall.history(), "3 times since .*What was wrong then: x$")
 
     def test_every_command_on_a_terminal(self):
         for command in (("ls",), ("run", "app", "--", "true"), ("set", "app"), ("account", "ls")):
@@ -429,8 +461,9 @@ class Tell(HmTest):
                 out, err = self.hm(*command)
                 self.assertRegex(err, r"WARNING: hm's firewall rules are not complete.*\(net.ipv4.ip_forward is 0\). Your new projects may reach each other.*Run: hm setup")
                 self.assertNotIn("firewall", out)
-        self.write("back x", "missing y", "back y")
-        self.assertIn("Until then, your new projects could reach each other", self.hm("ls")[1])
+        self.write("back x", "missing y", "back y")   # perhaps not by hm
+        self.assertRegex(self.hm("ls")[1], "They are back, and nothing restarted. Until then, your new projects could reach each other")
+        self.assertRegex(firewall.history(), "They are back. What was wrong then: y$")
 
     def test_only_what_hm_fw_writes(self):
         self.write("back \x1b[31mred", "nonsense")

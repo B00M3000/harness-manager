@@ -71,7 +71,7 @@ zone_file() {   # what firewalld reads when it starts or reloads. The one of hm 
   <interface name="$later"/>
 </zone>
 EOT
-  } | while IFS= read -r line; do
+  } | while IFS= read -r line || [ "$line" ]; do   # some editors leave the end of the last line out
     [ "$line" != "</zone>" ] || printf '  <rule>\n    <service name="dns"/>\n    <accept/>\n  </rule>\n  <rule priority="32767">\n    <reject/>\n  </rule>\n'
     printf '%s\n' "$line"
   done > /run/hm-projects.xml
@@ -94,7 +94,7 @@ zone_up() {
   esac   # in any other zone, you put them there
 }
 zone_down() {
-  if has_zones; then ip6t -D INPUT -i hmbr+ -j DROP 2>/dev/null || :; fi
+  if has_zones; then every ip6t -D INPUT -i hmbr+ -j DROP; fi
   where="$(zone_of "$later")" || { rm -f "$zone" "$zone.old"; return 0; }
   firewall-cmd -q --permanent --delete-zone=hm-projects 2>/dev/null || :
   rm -f "$zone" "$zone.old"
@@ -139,12 +139,13 @@ own() {   # only what is hm's own
     || ipt -t nat -A POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE
   zone_up   # last, when the rules that keep projects apart are there
 }
+every() { for _ in $(seq 20); do "$@" 2>/dev/null || return 0; done; }   # what restores saved rules can have added them a second time
 down() {   # the machine's Docker keeps its own rules, and everybody else theirs
   # Docker leaves the bridges of the projects behind, and makes them again when it starts.
   for bridge in /sys/class/net/hmbr*; do ip link del "${bridge##*/}" 2>/dev/null || :; done
-  ipt -D DOCKER-USER -j HM-FORWARD 2>/dev/null || :
+  every ipt -D DOCKER-USER -j HM-FORWARD
   ipt -F HM-FORWARD 2>/dev/null || :; ipt -X HM-FORWARD 2>/dev/null || :
-  ipt -t nat -D POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE 2>/dev/null || :
+  every ipt -t nat -D POSTROUTING -s "$pool" ! -o hmbr+ -j MASQUERADE
   zone_down
   rm -f "$said"
 }
@@ -160,23 +161,24 @@ check() {
   return $bad
 }
 last() { tail -n 1 "$said" 2>/dev/null || :; }
-note() {   # back|missing TEXT: one line for each time, for hm and for the journal
+note() {   # back|missing WHAT: one line for each time, for hm and for the journal
   echo "$1: $2"
   mkdir -p "${said%/*}"; { tail -n 99 "$said" 2>/dev/null || :; echo "$(date +%s) $1 $2"; } > "$said.new"; mv "$said.new" "$said"
 }
 watch() {
   "$0" own || :   # quietly: an update of hm can bring new rules
   while sleep "${HM_FW_SLEEP:-30}"; do
+    before="$(last)"
     if gone="$(check)"; then
-      case "$(last)" in *" missing "*) note back "all of them are there again" ;; esac
+      case "$before" in *" missing "*) note back "${before#* missing }" ;; esac   # somebody else did that
       continue
     fi
     # Not "up": whether this machine forwards packets at all is not a rule of hm, so that needs "hm setup".
-    "$0" own || :
+    why="$("$0" own 2>&1)" || :
     if left="$(check)"; then note back "$(echo "$gone" | paste -s -d ';')"
     else
       left="$(echo "$left" | paste -s -d ';')"
-      case "$(last)" in *" missing $left") ;; *) note missing "$left" ;; esac   # once, not every half minute
+      case "$before" in *" missing $left") ;; *) [ -z "$why" ] || echo "$why"; note missing "$left" ;; esac   # once, not every half minute
     fi
   done
 }
