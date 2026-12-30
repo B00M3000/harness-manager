@@ -177,6 +177,40 @@ echo other > "$t/srv/user"; echo others-token > "$t/srv/token"; echo others-toke
 [[ "$(git credential fill <<<"url=$url")" = *username=other*password=others-token* ]] || fail "git still uses the first user"
 every_address "hm git as another user"; echo me > "$t/srv/user"
 
+echo "== the server does not accept the login any more"
+expired="The login for $url does not work any more. It has probably expired or was removed. On the machine: hm git app forgejo $url"
+git clone -q "$url/me/demo.git" "$t/expired"; echo changed-token > "$t/srv/token"; export HM_PROJECT=app
+says() {   # WHAT TIMES TEXT: that many lines of git fetch are this one
+  git -C "$t/expired" fetch 2>"$t/err" && fail "$1: git fetch works"
+  [ "$(grep -cxF -- "$3" "$t/err")" = "$2" ] || fail "$1: $(cat "$t/err")"
+}
+says "a refused login, with one of fj behind it" 1 "$expired"; says "the login of fj" 1 "$expired"; says "and again" 1 "$expired"
+rm -r "$HOME/.config/data"; says "a login that git deleted" 1 "$expired"; grep -q "could not read Username" "$t/err" || fail "git still has a login: $(cat "$t/err")"
+git config --file "$HOME/.config/git/hm-servers" --unset "hm.$url.login"; says "a login from 0.3.0, or from before 0.2.9" 1 "${expired/forgejo $url/gitea $url (or forgejo)}"
+git -C "$t/expired" -c "credential.$url.helper=" -c "credential.$url.helper=!printf 'username=a\npassword=changed-token\n';:" fetch -q || fail "a login of your own"
+cp "$GIT_CONFIG_GLOBAL" "$t/once"; cp "$t/clean" "$GIT_CONFIG_GLOBAL"; says "never logged in" 0 "$expired"; ! grep -q "hm git" "$t/err" || fail "it speaks about a server without a login: $(cat "$t/err")"
+printf 'url=%s\nusername=me\npassword=typed-by-hand\n\n' "$url" | git credential reject 2>"$t/err"; [ ! -s "$t/err" ] || fail "a password that you typed: $(cat "$t/err")"
+cp "$t/once" "$GIT_CONFIG_GLOBAL"
+mv "$t/tools/gh/current/gh" "$t/gh"; mkdir -p "$HOME/.config/gh"; github="The login for https://github.com does not work any more. It has probably expired or was removed. On the machine: hm git app github"
+for h in github.com gist.github.com; do [ -z "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" ] || fail "it speaks about $h without a login"; done
+printf 'github.com:\n    user: me\n' > "$HOME/.config/gh/hosts.yml"
+for h in github.com gist.github.com; do [ "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" = "$github" ] || fail "a refused login for $h"; done
+printf '#!/bin/sh\nin="$(cat)"; case "$in" in *username=me*) ;; *username=*) exit 1 ;; esac; printf "username=me\\npassword=good\\n"\n' > "$t/tools/gh/current/gh"; chmod +x "$t/tools/gh/current/gh"   # as gh answers
+mkdir -p "$HOME/.config/gitea-cli"; printf 'https://git.example.com:3000:\n    user: me\n' > "$HOME/.config/gitea-cli/hosts.yml"; git config --global credential.https://gitlab.com.helper '!glab auth git-credential'
+quiet() { [ -z "$(printf "%s\n" "${@:3}" "" | gl "$1" 2>&1)" ] || fail "$2"; }
+quiet get "it says that a good login of gh does not work, for an address with another user's name" protocol=https host=github.com username=someone
+quiet erase "it says that a good login of gh does not work, after another password was refused" protocol=https host=github.com username=someone password=typed
+quiet erase "a login for another port of the same machine" protocol=https host=git.example.com username=me password=old
+quiet erase "a login that hm did not make" protocol=https host=gitlab.com username=me password=old
+[ "$(gl erase <<<$'protocol=https\nhost=github.com\nusername=me\npassword=good' 2>&1)" = "$github" ] || fail "a refused login of gh"
+[[ "$(gl erase <<<$'protocol=https\nhost=git.example.com:3000\nusername=me\npassword=old' 2>&1)" = *"hm git app gitea https://git.example.com:3000" ]] || fail "a refused login of gt"
+mv "$t/gh" "$t/tools/gh/current/gh"; rm -r "$HOME/.config/gh" "$HOME/.config/gitea-cli"; git config --global --unset credential.https://gitlab.com.helper
+export HM_PROJECT=PROJECT; echo others-token > "$t/srv/token"; echo others-token | gl login forgejo "$url" >/dev/null; every_address "hm git after that"
+fj auth logout "127.0.0.1:$port" >/dev/null 2>&1   # the login is good, but this address has another user's name in it
+git ls-remote "${url/:\/\//://someone@}/me/demo.git" >/dev/null 2>"$t/err" && fail "a login for another user"
+! grep -q "does not work" "$t/err" || fail "it says that a good login does not work: $(cat "$t/err")"
+printf 'url=%s\nusername=someone\npassword=typed\n\n' "$url" | git credential reject 2>"$t/err"; [ ! -s "$t/err" ] || fail "a typed password: $(cat "$t/err")"
+
 echo "== a newer login made with fj replaces a refused one"
 echo newest > "$t/srv/token"; fj auth logout "127.0.0.1:$port" >/dev/null 2>&1; echo newest | fj --host "$url" auth add-token >/dev/null 2>&1
 every_address "newer fj login"

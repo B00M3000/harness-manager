@@ -220,6 +220,92 @@ class ChooserTest(unittest.TestCase):
         d.press("Enter")
         self.assertEqual(self.last(2)[0], f"claude@work --resume {session}")
 
+    def ends(self, how, count=1, usage=None, says="x Close"):
+        """Starts Claude, which tells usage about its conversation and then ends like that. Returns the device and its window."""
+        d = self.start()
+        d.press("c")
+        window = self.last(count)[3]
+        d.see("RUNNING")
+        if usage:
+            (self.ws.state / "windows" / f"{window}.usage").write_text(json.dumps(usage))
+        d.type(how)
+        d.see("Start", says)
+        return d, window
+
+    def test_a_conversation_that_ended_with_an_error_can_be_continued(self):
+        """A crash of Claude, or a script that ended it. Ctrl-C and a normal end are what the user wanted."""
+        self.ws.account("claude@work")
+        said = self.ws.root / "said.jsonl"
+        said.touch()
+        usage = {"title": "Fix the parser", "transcript": str(said)}
+        for count, code in enumerate((0, 130), 1):
+            d, _ = self.ends(f"exit {code}", count, usage)
+            self.assertNotIn("Cut off", d.screen())
+            self.assertEqual(self.ws.records(), {})
+            d.press("x")
+        for count, code in ((3, 1), (5, 143)):
+            d, window = self.ends(f"exit {code}", count, usage, f"claude@work ended with code {code}.")
+            d.see("Cut off", ">claude@work  0m  Fix the parser", "Enter continues it")
+            session = self.ws.records()[window]["session"]
+            d.press("Enter")
+            self.assertEqual(self.last(count + 1)[0], f"claude@work --resume {session}")
+            d.see("RUNNING")
+            d.type("exit 0")
+            d.see("Start", "x Close")
+            self.assertEqual(self.ws.records(), {})
+            d.press("x")
+
+    def test_an_error_before_the_first_message_leaves_nothing(self):
+        self.ws.account("claude@work")
+        self.ends("exit 1", usage={"title": "", "transcript": str(self.ws.root / "never-written.jsonl")}, says="ended with code 1.")
+        self.assertEqual(self.ws.records(), {})
+
+    def memory(self, killed, at_cap, cap):
+        folder = self.ws.root / "cgroup"
+        folder.mkdir(exist_ok=True)
+        (folder / "memory.events").write_text(f"low 0\nhigh 0\nmax 7\noom {at_cap}\noom_kill {killed}\noom_group_kill 0\n")
+        (folder / "memory.max").write_text(f"{cap}\n")
+        self.ws.outside("set-environment", "-g", "HM_CGROUP", str(folder))
+        self.ws.outside("set-environment", "-g", "HM_PROJECT", "app")
+
+    def test_out_of_memory_is_named(self):
+        """The kernel counts what it killed, and how often the project itself was at its cap."""
+        self.ws.account("claude@work")
+        machine = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        cap, none = 1 << 28, machine // 4096 * 4096   # hm gives a project without a cap the size of the machine
+        for count, (after, limit, says) in enumerate((((4, 3), cap, "because app reached its memory cap."), ((4, 2), cap, "because the machine ran out of memory."),
+                                                      ((4, 3), none, "because the machine ran out of memory."), ((3, 2), cap, "by signal 9."),
+                                                      ((4, 3), cap, "stopped because app reached its memory cap.")), 1):
+            with self.subTest(says=says, after=after):
+                end = "exit 137" if says.startswith("stopped") else "crash"
+                self.memory(3, 2, limit)
+                d = self.start(columns=100)
+                d.press("c")
+                self.last(count)
+                d.see("RUNNING")
+                self.memory(*after, limit)
+                d.type(end)
+                screen = d.see("claude@work was stopped", "x Close")
+                self.assertIn(says, " ".join(screen.split()))
+                (self.assertIn if "memory" in says else self.assertNotIn)("\n hm set app memory=SIZE\n", screen)
+                if end == "crash":
+                    d.see("Enter continues it")
+                    d.press("f")
+                    d.see("Forget claude@work?")
+                    d.type("y")
+                    d.gone("Cut off")
+                d.press("x")
+
+    def test_out_of_memory_on_a_phone(self):
+        self.ws.account("claude@work")
+        self.memory(0, 0, 1 << 28)
+        d = self.start(columns=40)
+        d.press("c")
+        d.see("RUNNING")
+        self.memory(1, 1, 1 << 28)
+        d.type("crash")
+        d.see("claude@work was stopped because app", "\n hm set app memory=SIZE\n")   # no word is cut in two
+
     def test_what_you_type_into_a_tool_that_ends_chooses_nothing(self):
         """A single letter starts something in the chooser, so the rest of a sentence must not get there."""
         self.ws.account("claude@work", "qwen@work")
@@ -351,6 +437,25 @@ class ChooserTest(unittest.TestCase):
         d = self.start()
         d.press("Enter")
         self.assertEqual(self.last()[0], "claude@work --session-id aaaa-1")
+
+    def test_a_conversation_that_claude_deleted(self):
+        """It deletes those that nobody used for 30 days. That has to be said before Enter, and not look like the old one after it."""
+        self.ws.account("claude@work")
+        gone = str(self.ws.root / "deleted.jsonl")
+        for count, told in enumerate(({"title": "Fix the parser"}, {"title": "", "context": 43}), 1):
+            with self.subTest(told=told):
+                self.ws.record("one", session="aaaa-1", usage={**told, "transcript": gone})
+                d = self.start(columns=40)
+                self.assertNotIn("Enter continues it", d.see("Claude has deleted this conversation", "(it keeps them 30 days by default).",
+                                                             "Enter starts a new one, f forgets it"))
+                d.press("Enter")
+                args, *_, window = self.last(count)
+                self.assertEqual(args, "claude@work --session-id aaaa-1")
+                self.assertFalse((self.ws.state / "windows" / f"{window}.usage").exists())
+                d.see("RUNNING")
+                d.type("exit 0")
+                d.see("Start", "x Close")
+                d.press("x")
 
     def test_forget(self):
         self.ws.record("one", usage={"title": "x"})

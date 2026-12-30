@@ -11,6 +11,7 @@ sends a message with Claude Code's own function, and "REPLY text" in a message a
 "MODEL-SAYS ok"."""
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -177,9 +178,10 @@ def client(args):
 
 
 def agent(store, spec):
-    """Prompts: "sleep SECONDS", "env NAME...", "run COMMAND", anything else. The answer has the account, the turn and the folder."""
+    """Prompts: "sleep SECONDS", "env NAME...", "run COMMAND", "long NUMBER" characters, "fail REASON", "crash", "want KIND..."
+    asks for permissions, anything else. The answer has the account, the turn and the folder."""
     os.makedirs(store, exist_ok=True)
-    stop, lock = threading.Event(), threading.Lock()
+    stop, lock, answers = threading.Event(), threading.Lock(), queue.Queue()
 
     def send(message):
         with lock:
@@ -199,6 +201,18 @@ def agent(store, spec):
             extra = " ".join(f"{w}={os.environ.get(w)}" for w in words[1:]) + " "
         elif words[0] == "run":
             extra = subprocess.run(words[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+        elif words[0] == "long":
+            extra = "x" * int(words[1]) + "THE-END "
+        elif words[0] == "fail":
+            return send({"id": number, "error": {"code": -32603, "message": "Internal error: " + " ".join(words[1:])}})
+        elif words[0] == "crash":
+            os._exit(1)
+        elif words[0] == "want":   # reads are allowed with --approve-reads, the rest is not
+            for i, kind in enumerate(words[1:]):
+                send({"id": f"p{i}", "method": "session/request_permission", "params": {"sessionId": session,
+                      "toolCall": {"toolCallId": f"t{i}", "title": f"{kind} something", "kind": kind, "status": "pending"},
+                      "options": [{"optionId": "yes", "name": "Yes", "kind": "allow_once"}, {"optionId": "no", "name": "No", "kind": "reject_once"}]}})
+                extra += f"{kind}={answers.get()} "
         send({"method": "session/update", "params": {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
               "content": {"type": "text", "text": f"{extra}[{spec}] turn {turn} in {os.getcwd()}: {text}"}}}})
         send({"id": number, "result": {"stopReason": "cancelled" if stop.is_set() else "end_turn"}})
@@ -206,7 +220,9 @@ def agent(store, spec):
     for line in sys.stdin:
         m = json.loads(line)
         number, method, params = m.get("id"), m.get("method"), m.get("params") or {}
-        if method == "initialize":
+        if method is None:
+            answers.put(((m.get("result") or {}).get("outcome") or {}).get("optionId"))
+        elif method == "initialize":
             send({"id": number, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}})
         elif method == "session/new":
             session = f"s-{os.getpid()}-{time.time_ns()}"

@@ -96,6 +96,8 @@ hm enter app                  # a shell
 hm ls                         # all projects; hm ls app shows one in full
 ```
 
+**Over SSH, use `hm window`.** If the connection breaks during `hm run`, the tool goes on where you cannot reach it any more.
+
 Inside a project folder you can leave out the name. Every command that needs the project
 starts it. `hm run` keeps your subfolder, returns the exit code, and works in scripts.
 
@@ -138,7 +140,7 @@ start `hm window` inside your own tmux, copied text only reaches your clipboard 
 `set -s set-clipboard on` in that machine's `~/.tmux.conf`; `hm` does not edit it.
 
 After a restart of the project
-or the machine, the chooser lists the conversations that were cut off. Enter continues one.
+or the machine, and when a tool ended with an error, the chooser lists the conversations that were cut off. Enter continues one.
 Nothing starts by itself.
 
 **Usage:** the last line shows the account, the model, how full the context is, and
@@ -162,6 +164,14 @@ hm account set claude@router ANTHROPIC_API_KEY    # asks for the value
 hm account export accounts.gpg          # encrypted copy of all logins, for another machine
 hm account import accounts.gpg
 ```
+
+That file has only the accounts, no databases and no Git logins. For all of it, see
+[Backup, and another machine](docs/cheatsheet.md#backup-and-another-machine).
+
+**Claude Code deletes conversations that nobody used for 30 days**, in all projects of that account, some minutes
+after you start it, and does not say so. To keep them for a year, put `"cleanupPeriodDays": 365` in
+`~/.local/share/harness-manager/accounts/claude/NAME/settings.json`. The [cheat sheet](docs/cheatsheet.md#long-work) has
+more for work that takes days: a restart, an update of Docker, more memory, another account.
 
 Qwen Code asks your own server for its models only when you log in. So `hm` asks again each
 time Qwen starts, in the background, and adds new ones to that account. Open `/model`
@@ -234,6 +244,7 @@ there are files already, `hm` offers to run `git init` and set `origin`. It asks
 A login belongs to one project. `--save` also keeps it on this machine for other projects,
 where agents cannot see it. A login made inside with `gh`, `gt` or `fj` works for `git` as well.
 Agents can use every login you give their project, so prefer a token limited to what it needs.
+When a server does not accept a login any more, Git says which `hm git` to run.
 
 SSH addresses of that server work too. Git sends them over HTTPS, because a project has no SSH keys.
 If yours has its own key, undo this inside it with

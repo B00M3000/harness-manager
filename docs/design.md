@@ -373,6 +373,10 @@ They are in the project's home volume, below `/home/dev/.config`.
     login is made for `http://`. All others are used only over https. A token never falls back to
     http. A login that `fj` made for `http://` before 0.2.3 has no note, so it needs `hm git` once.
   - `gt auth login` gets `--credential-store file`, because there is no desktop keyring.
+  - Git deletes a login that a server refuses, and then says only "could not read Username", as if there never was one. So
+    `git-login` answers Git's `erase`, and a question that it has no login for, with the `hm git` command to run. It does that only for servers
+    with a sign of an earlier login: a note that `hm git` leaves in `hm-servers`, a login of `fj`, `gt` or `gh`, or, from 0.3.0,
+    the entry for that server in Git's settings.
 - There are no SSH keys inside. Git's `url.*.insteadOf` sends SSH addresses over HTTPS, only for
   servers the project is logged in to. The SSH port comes from the server's API. A server may only
   name its own host or one below it, so it cannot claim the addresses of GitHub or of a stranger
@@ -419,7 +423,13 @@ tmux runs inside the project, so it does not matter how you connect.
   their environment, so an agent's `tmux kill-server` does not end your workspace.
 - **Continuing after a restart:** the chooser keeps a small record of what runs in each window.
   `boot.sh` writes a new ID at every container start; a record with another ID was cut off. It is
-  offered, never started by itself. If continuing fails, the record stays for another try.
+  offered, never started by itself. If continuing fails, the record stays for another try. It also stays after every
+  end with an error, if the tool named a conversation that exists. Not after exit code 130 (Ctrl-C), because it is not known how Qwen
+  and Antigravity end normally.
+- **Claude deletes conversations** that nobody used for 30 days. The chooser sees that the file is gone, but only says so if the tool had
+  reported a title or a filled context before: a conversation without a message never had a file.
+- **Out of memory:** the chooser compares `oom_kill` and `oom` in the project's `memory.events` before and after a tool. Both grow at the project's own cap,
+  only the first one when the machine has no memory left.
 - **A tool can end while you type into it,** and the chooser acts on single letters. So after an end with
   an error, it drops all keys until none came for a second.
 - **A window keeps its number** (`renumber-windows off`), because another device can close one at any moment.

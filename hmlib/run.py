@@ -65,7 +65,8 @@ def run_parser():
                   usage=("hm run [--new] [PROJECT] TOOL[@ACCOUNT] [ARGS...]", "hm run [PROJECT] -- COMMAND..."),
                   examples=(("hm run app claude", "Claude Code, with the account 'default'"), ("hm run --new app claude@work", "makes the account 'work' first"),
                             ("hm run app claude -p 'What is new?'", "the rest of the line is for the tool"), ("hm run app -- npm test", "any command")),
-                  epilog="TOOL is claude, qwen or agy. Inside the project's folder, leave out PROJECT.")
+                  epilog="TOOL is claude, qwen or agy. Inside the project's folder, leave out PROJECT. Over SSH, use hm window instead: if the "
+                  "connection breaks during hm run, the tool goes on in the project, but you cannot get back to it.")
     p.add_argument("--new", action="store_true", help="make the account if it does not exist yet")
     return p
 

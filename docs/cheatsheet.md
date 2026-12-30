@@ -20,6 +20,9 @@
 | See one in full: ports, memory, accounts, version, what runs | `hm ls app` |
 | Not type names | Press Tab. It knows projects, tools, accounts and options |
 
+**Over SSH, start tools with `hm window`.** If the connection breaks during `hm run` or `hm enter`, the tool goes on in the project,
+but you cannot get back to it. In `hm window` you can.
+
 ## In hm window
 
 Press `Ctrl-\`, let go, then:
@@ -70,15 +73,19 @@ shell in the project with `hm enter app`. `NAME` is what you call the conversati
 | Ask, and ask again | `acpx --approve-reads claude-work -s NAME "Review the last commit"` |
 | Let it change files | `acpx --approve-all claude-work -s NAME "Fix it"` |
 | Give it a long job, and get your prompt back | `acpx --approve-all claude-work -s NAME --no-wait -f job.md` |
-| Follow it live. Ctrl+C ends that, not the job | `acpx claude-work sessions watch -s NAME` |
+| Follow it live, or see how it ended. Ctrl+C ends that, not the job | `acpx claude-work sessions watch -s NAME` |
 | See your conversations with a worker | `acpx claude-work sessions list` |
-| Read the conversation | `acpx claude-work sessions history NAME` |
-| Stop a job | `acpx claude-work -s NAME cancel` |
-| End the conversation | `acpx claude-work sessions close NAME` |
+| Read the conversation, each text up to 8000 characters | `acpx claude-work sessions history NAME` |
+| Stop the current job. The next one in the queue starts at once | `acpx claude-work -s NAME cancel` |
+| Stop all its jobs and end the conversation | `acpx claude-work sessions close NAME` |
 | Delete ended ones after 30 days | `acpx claude-work sessions prune --older-than 30 --include-history` |
 
 The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-work` or
 `claude@work` for another one. Always call `acpx` from the same folder.
+
+After `--no-wait`, nothing tells you that a job failed, and `acpx claude-work status` says "running" even then. Look with
+`sessions watch`: its last line says `completed`, `failed` with the reason, `cancelled`, or `Session owner ended` if the
+worker was stopped halfway, for example by a restart.
 
 With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
 `git show | acpx --approve-reads agy -s NAME -f -`.
@@ -89,6 +96,33 @@ project. If only one of the two skips permission questions, the one that gets th
 
 "Authentication required" means that nobody has logged in to that account yet: run
 `hm run app claude@work` once and log in. Ignore the hint about `auth`.
+
+## Long work
+
+| I want to | How |
+|---|---|
+| Keep Claude's conversations for a year | `"cleanupPeriodDays": 365` in `~/.local/share/harness-manager/accounts/claude/NAME/settings.json`, for each account |
+| Give a running project more memory, without a restart | `hm set app memory=12g` |
+| The same for a project of 0.2 | `docker update --memory 12g --memory-swap 12g hm-app`; for its private Docker the same with `hm-app-docker` |
+| Stop a project, and go on later | `hm stop app`. Then `hm window app`, and Enter on each conversation. If a workflow was running, say "relaunch the workflow" |
+| Update Ubuntu, but Docker later | `sudo apt-mark hold docker-ce docker-ce-cli containerd.io` before `sudo apt upgrade` |
+| Update Fedora, but Docker later | `sudo dnf upgrade --exclude='docker*,moby*,containerd*'` |
+| Go on with a conversation under another account | `hm run app claude@personal --resume FILE --fork-session` |
+
+- **Claude Code deletes conversations that nobody used for 30 days**, in all projects of that account, some minutes after you
+  start it. It does not say so. If the settings file does not exist yet, make it with `{"cleanupPeriodDays": 365}` in it. In a project of 0.2
+  or an isolated one, the file is `/home/dev/.accounts/claude/NAME/settings.json`, inside the project.
+- **More memory for a project of 0.2:** write the same into its `app.env` too (`HM_MEM=12g`, and `DOCKER_MEM=12g` for the private Docker).
+  It counts from the next restart.
+- **An update of Docker ends all agents in projects of 0.2.** Those in new projects go on, and only their open ports are closed for some
+  seconds. Docker promises that for small updates, such as from 29.1.2 to 29.1.3. Before a larger one, let your agents finish. With
+  Ubuntu's own Docker, the names to hold are `docker.io containerd`. When your agents are done: `sudo apt-mark unhold` with
+  the same names, then update. On Fedora, update without the option.
+- **Before you stop a project,** let workers finish: jobs that wait in a queue are lost. In a new conversation instead of the same one,
+  a workflow starts from the beginning.
+- **Another account,** for example at a limit: FILE is the first line of
+  `hm run app -- sh -c 'ls -t /home/dev/.accounts/claude/work/projects/$(pwd | tr -c "A-Za-z0-9\n" -)/*.jsonl'`.
+  The old account keeps its conversation as it was.
 
 ## Projects
 
@@ -121,6 +155,7 @@ project. If only one of the two skips permission questions, the one that gets th
 
 GitHub signs you in through your browser; the others ask for a token. Never put a token on the
 command line. Scripts pass it in `HM_GIT_TOKEN`. Run the same command again to replace a login.
+When a token has expired or was removed, Git says "The login for ... does not work any more" and which command to run.
 
 Logging in inside the project with `gh auth login`, `gt auth login` or
 `fj --host URL auth add-token` works as well. After any of these, `git` can clone, fetch and push,
@@ -153,6 +188,60 @@ with `https://` and with SSH addresses.
 | Remove one | `hm account rm claude@work` |
 | Stop adding models to a Qwen account | `hm run app -- touch /home/dev/.accounts/qwen/default/.hm-keep-models` |
 | See why Qwen has no new models | `hm run app -- /opt/hm/qwen-models --now`; for another account put `env QWEN_HOME=/home/dev/.accounts/qwen/work` after `--` |
+
+## Backup, and another machine
+
+If this machine is a virtual one, a snapshot of it has everything. Without one, push your code and save the rest like this, while no
+agent works:
+
+<!-- packaging/it.sh runs the blocks of this section as they are here. -->
+
+```bash
+umask 077   # the files hold your logins, so nobody else may read them
+mkdir -p ~/backup && cd ~/backup
+hm account export accounts.gpg   # logins, settings and conversations of the tools, for all projects
+hm run app -- tar -C /home/dev --exclude=./.accounts -cf - . > app-home.tar   # this and the next one for each project
+hm ls app > app.txt
+```
+
+`app-home.tar` is the project's home folder, with its Git logins and the conversations with workers. **It is not encrypted.**
+`app.txt` says which image, packages, memory and ports the project has. Save by yourself:
+
+- **Databases** and other volumes of its Docker: with the commands in [step 3 of the guide](migrating.md#3-export-the-databases). They are the same for new projects.
+- Files that Git ignores, such as `.env`.
+- Not in any of these: programs that were installed with `sudo`, and other changes outside of the home folder.
+
+An isolated project has its code and its accounts only inside, so save them too:
+
+```bash
+umask 077; cd ~/backup
+hm run app -- tar -C /isolated/app -cf - . > app-code.tar
+hm account export -p app app-accounts.gpg
+```
+
+**On the other machine,** [install `hm`](quickstart.md) and copy the folder `~/backup` there. Give the project the same path as before, with the
+same user name. Otherwise the tools do not find its conversations. Keep this order:
+
+```bash
+cd ~/backup
+hm account import accounts.gpg
+hm init ~/ws/app --yes   # add --image, --packages, --memory and --ports as in app.txt
+hm run app -- tar -C /home/dev -xf - < app-home.tar
+hm git app --repo https://github.com/you/app   # the login for it was in app-home.tar
+```
+
+For an isolated project, instead of the last three:
+
+```bash
+cd ~/backup
+hm init --isolated --yes --name app
+hm run app -- tar -C /home/dev -xf - < app-home.tar
+hm run app -- tar -C /isolated/app -xf - < app-code.tar
+hm account import -p app app-accounts.gpg
+```
+
+Then copy `.env`, and import the databases as in [step 4](migrating.md#4-move-the-project). A tool may ask you to sign in again: when one machine
+renews a sign-in, the copy on the other one stops working. When all is well, delete `~/backup`.
 
 ## This machine
 

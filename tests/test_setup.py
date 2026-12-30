@@ -261,10 +261,11 @@ class Setup(Machine):
         self.assertEqual((self.files(), self.services(), self.user), (before, [], False))
 
     def test_old_projects(self):
-        config.write_private(config.paths().config_dir / "app.env", "PROJECT_DIR=/x\n")
+        config.write_private(config.paths().config_dir / "app.env", "PROJECT_DIR=/x\nHM_BASE_IMAGE=python:3.14-trixie\nHM_PACKAGES=redis-server jq\n")
         self.setup("--yes")
         self.assertIn("Your projects of hm 0.2 go on as before: app.", self.out.getvalue())
-        self.assertIn("hm init ~/ws/app-try", self.out.getvalue())
+        self.assertIn("  hm init ~/ws/app-try --repo URL --image python:3.14-trixie --packages 'redis-server jq' --ports 8080:3000 --memory 8g\n", self.out.getvalue())
+        self.assertIn("such as .env, are not in a clone", self.out.getvalue())
         self.assert_machine_untouched()
 
     def test_a_range_that_is_taken(self):

@@ -9,6 +9,7 @@ Nothing old is deleted or changed: containers, volumes and the .env file stay, f
 only module that may stop or start something in the machine's Docker, and only the two containers of the
 project that you said yes to."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -177,11 +178,11 @@ def _working(name, there):
 
 
 def _old_volumes(name, there):
-    """Names of the volumes in its private Docker, as far as that runs."""
+    """Names of the volumes in its private Docker; None when hm cannot look, because that does not run."""
     if not all(there.get(c, {}).get("running") for c in (f"hm-{name}", f"hm-{name}-docker")):
-        return []
+        return None
     code, out = docker.old_try(["exec", f"hm-{name}", "timeout", "10", "docker", "volume", "ls", "-q"])
-    return [v for v in out.split() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", v) and not re.fullmatch(r"[0-9a-f]{64}", v)] if code == 0 else []
+    return [v for v in out.split() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", v) and not re.fullmatch(r"[0-9a-f]{64}", v)] if code == 0 else None
 
 
 def _strangers(folder):
@@ -232,7 +233,8 @@ def move(name, yes=False, stop_running=False):
     project.check_profile(p, project.this_host(info))
     disk.check()
     working = _working(name, there)
-    lines = _lines(p, notes, again, there, working)
+    volumes = _old_volumes(name, there)
+    lines = _lines(p, notes, again, there, working, volumes)
     if working and yes and not stop_running:
         for line in lines:
             say(line)
@@ -247,10 +249,10 @@ def move(name, yes=False, stop_running=False):
                 moved = _move(p, again, size)
     if moved is None:   # another hm did it while this one waited
         return _is_there(config.load(name), yes)
-    _done(p, *moved)
+    _done(p, *moved, *([] if again or not p.docker else [_import_first(volumes)]))
 
 
-def _lines(p, notes, again, there, working):
+def _lines(p, notes, again, there, working, volumes):
     ports = " ".join(map(str, p.ports)) or "none"
     lines = [f"This moves {p.name} from the old setup (hm 0.2) to the new one.", "",
              f"  Folder {p.dir}, image {p.image}{' plus ' + ' '.join(p.packages) if p.packages else ''}",
@@ -264,9 +266,8 @@ def _lines(p, notes, again, there, working):
         lines += ["  Its Git logins and Git settings.", "  Conversations with workers of acpx, and your settings for it.", "  Claude's notes about it."]
     lines += ["", "Does not come along:", "  Sign-ins of Claude, Qwen and Antigravity. Sign in once in the new setup; all new projects share that."]
     if p.docker or f"hm-{p.name}-docker" in there:
-        volumes = _old_volumes(p.name, there)
         lines.append("  Databases, images and containers in its private Docker" + (f". It has these volumes: {_some(volumes, 10)}" if volumes else "") + ".")
-        lines.append("  Save what you need before you go on: hm help migrate")
+        lines.append("  Save what you need before you go on: hm help migrate, step 3")
     lines += ["  Programs and files in it that are outside of the project folder.", *_nobody_can_open(p.dir), "",
               f"The old {p.name} stops" + (f", and with it what runs in it now: {', '.join(working)}." if working else ". No tool is running in it."),
               *([] if there else ["  (Nothing of it is set up in Docker now.)"]),
@@ -397,10 +398,33 @@ def _back_out(name, was, new_runs, e):
                   + f" To try again: hm update {name}") from None
 
 
-def _done(p, differ, sign_in):
+def _import_first(volumes):
+    """An app that starts before the import makes its own tables, and then both get mixed."""
+    had = f" The old one had: {_some(volumes, 10)}." if volumes else ""
+    when = "Before" if volumes else "Did the old one have databases? Then, before"
+    return "" if volumes == [] else f"Its private Docker is empty.{had} {when} the app runs, start only the database and import your export: hm help migrate, step 4."
+
+
+def _claude_differs(differ):
+    """What is in these files does not work after the move, and a list of names does not tell that."""
+    found = {}
+    for path in differ:
+        m = re.fullmatch(rf"claude/({accounts.ACCOUNT})/(\.claude\.json|settings\.json)", path)
+        if m:
+            found.setdefault(m[1], []).append(m[2])
+    for account, files in found.items():
+        what = " and ".join((["MCP servers"] if ".claude.json" in files else []) + (["hooks and permission rules"] if "settings.json" in files else []))
+        ui.note(f"Claude's {what} from the old setup are not active in claude@{account}, because it has files of its own already. Nothing is lost: "
+                f"copy what you miss from {' and '.join(sorted(files))} in {_kept_dir()}/claude/{account} into the same file in {accounts._root()}/claude/{account}")
+
+
+def _done(p, differ, sign_in, docker_note=""):
     ui.done(f"{p.name} is in the new setup now, and runs.")
     if differ:
         ui.note(f"These are in both setups and are not the same: {_some(differ)}. The new setup keeps its own. The old ones are in {_kept_dir()}")
+        _claude_differs(differ)
+    if docker_note:
+        ui.note(docker_note)
     if sign_in:
         ui.note(f"Sign in once more, in the new setup: {', '.join(f'hm run {p.name} {account}' for account in sign_in)}")
     say(f"To work in it: hm window {p.name}\n"
@@ -486,7 +510,7 @@ def undo(name, yes=False):
         there = _old_side(name)
         if not there and not old.env_file(name).is_file():
             raise HmError(f"The old {name} is gone: it has no settings file and is not in Docker. Nothing was changed.")
-        ui.confirm(_undo_lines(p), yes)
+        ui.confirm(_undo_lines(p, there), yes)
         with setup.hangups(), project.lock(p), _going_back(name):
             if config.exists(name):
                 _forget(name)
@@ -525,14 +549,35 @@ def _began(name):
         return False
 
 
-def _undo_lines(p):
+def _gone(p, there):
+    """(what hm looked for in the old one and did not find, more lines about it). docker volume prune -a, for example, takes
+    all volumes of a project that has no containers."""
+    main, private = f"hm-{p.name}", f"hm-{p.name}-docker"
+    with_docker = private in there or (_uses_private_docker(p.name) if main in there else p.docker)
+    gone = [what for volume, what in ((f"{main}_docker-data", "databases and images"), (f"{main}_git-auth", "Git logins"),
+                                      (ACCOUNTS, "settings, logins and conversations of the tools"))
+            if (with_docker or what != "databases and images") and not _has_volume(volume)]
+    if main in there:
+        return gone, []
+    lines, file = ["  Its container is gone, so it is made again. Programs that you installed by hand in it are lost."], old.env_file(p.name)
+    values = old.read_env(file) if file.is_file() else {}
+    kind = f"{values.get('HM_BASE_IMAGE') or OLD_IMAGE}|{values.get('HM_PACKAGES', '')}"   # as 0.2 names its images
+    tag = "latest" if kind == f"{OLD_IMAGE}|" else hashlib.sha256(kind.encode(errors="surrogateescape")).hexdigest()[:12]
+    if docker.old_try(["image", "inspect", "-f", "{{.Id}}", f"harness-manager:{tag}"])[0] != 0:
+        lines.append(f"  Its image is gone too, so it does not start at once. Run hm build {p.name} after this, then hm update --undo {p.name} again.")
+    return gone, lines
+
+
+def _undo_lines(p, there):
     try:
         now = [*project.sessions(p), *project.services(p)]
     except HmError:
         now = []
+    gone, more = _gone(p, there)
     return [f"This takes {p.name} back to the old setup (hm 0.2).", "",
             "  Your code is the same folder, so every change to it stays.",
-            "  The old one starts with the databases, logins and settings that it had when it moved.",
+            f"  These are gone from the old one, and it starts without them: {', '.join(gone)}. The rest is as it was when it moved." if gone
+            else "  The old one starts with the databases, logins and settings that it had when it moved.", *more,
             "  What you changed since then in the new one does not come along: settings, Git logins, databases and new conversations. "
             f"It is kept, and hm update {p.name} brings you back to it.",
             *_nobody_can_open(p.dir, "in the old one"), "",

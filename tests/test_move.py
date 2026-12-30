@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -42,6 +43,8 @@ class Machine:
         self.answers = self.private_docker = True
         self.starts_once = False   # Docker 28.0.4 on Ubuntu: a private Docker that was stopped does not start again
         self.tops, self.while_copying = {}, lambda: None
+        self.volumes_in_docker = "pgdata\n" + "0" * 64 + "\n\x1b[2Jevil\n"
+        self.images = True   # those of the projects
         self.leftover = []   # labels of containers that docker run made and did not start
 
     def project(self, name, folder, running=True, sidecar=True):
@@ -105,9 +108,12 @@ class Machine:
             return "PID COMMAND\n1 sleep infinity\n" + self.tops.get(args[1], ""), "", 0
         if verb == "exec":
             good = self.private_docker and all(self.containers[c]["running"] for c in (args[1], args[1] + "-docker"))
-            return ("pgdata\n" + "0" * 64 + "\n\x1b[2Jevil\n" if args[-2:] == ["ls", "-q"] else ""), "", 0 if good else 1
+            return (self.volumes_in_docker if args[-2:] == ["ls", "-q"] else ""), "", 0 if good else 1
         if args[:2] == ["volume", "inspect"]:
             return ("", "", 0) if (self.root / last).is_dir() else ("[]", f"Error response from daemon: get {last}: no such volume", 1)
+        if args[:2] == ["image", "inspect"]:
+            assert re.fullmatch("harness-manager:(latest|[0-9a-f]{12})", last), last
+            return ("sha256:1\n", "", 0) if self.images else ("", f"Error response from daemon: No such image: {last}", 1)
         if args[:2] == ["image", "ls"]:
             return "abc123\n", "", 0
         if verb == "run":
@@ -166,6 +172,7 @@ class MoveTest(HmTest):
             "agy/default/.cache/big": "x", "other/thing": "x"})
         (root / "claude/default/latest").symlink_to("/home/dev/.accounts/claude/default/1.txt")
         self.machine.volume("hm-app_git-auth", {"git/config": GIT_CONFIG, "git/credentials": "https://me:SECRET-t@git.example.com\n"})
+        self.machine.volume("hm-app_docker-data", {"volumes/pgdata": "rows"})
         return app
 
     def env(self, name, folder, **values):
@@ -308,8 +315,28 @@ class Moves(MoveTest):
         self.assertEqual([c for c in self.machine.calls if c[0] == "stop"], [["stop", "-t", "60", "hm-app"], ["stop", "-t", "60", "hm-app-docker"]])
         self.assertRegex(text, r"Sign in once more, in the new setup: hm run app agy, hm run app claude, hm run app claude@work\n")
         self.assertIn("It has these volumes: pgdata.", text)
+        self.assertIn("hm help migrate, step 3", text)
+        self.assertIn("Its private Docker is empty. The old one had: pgdata. Before the app runs, start only the database and import your export: "
+                      "hm help migrate, step 4.", text)
         self.assertNotIn("SECRET", text + str(self.machine.calls) + str(self.docker.calls))
         self.assertNotIn("\x1b", text)
+
+    def test_the_new_docker_is_empty(self):
+        """It is said when there was something, or when hm could not look, and only at the first move."""
+        self.machine.volumes_in_docker = ""
+        self.assertNotIn("is empty", self.move())
+        self.undo()
+        self.machine.volumes_in_docker = "pgdata\n"
+        self.assertNotIn("is empty", self.move())
+
+    def test_the_new_docker_is_empty_and_the_old_one_was_stopped(self):
+        for container in ("hm-app", "hm-app-docker"):
+            self.machine.containers[container]["running"] = False
+        self.assertIn("Its private Docker is empty. Did the old one have databases? Then, before the app runs, start only the database", self.move())
+
+    def test_the_new_one_has_no_docker(self):
+        self.env("app", self.app, HM_DOCKER="0")
+        self.assertNotIn("is empty", self.move())
 
     def test_git_logins(self):
         self.move()
@@ -537,6 +564,22 @@ class Merging(MoveTest):
         self.move()
         self.assertEqual(self.tree(self.data / "from-0.2")[one + "different"], "a\nold\nmore\n")
 
+    def test_what_claude_does_not_get(self):
+        """You signed in at app-try first, so these files are on both sides. A list of names does not say what that means."""
+        self.machine.volume("hm-accounts", {"claude/work/.claude.json": '{"mcpServers": {"db": {}}}', "claude/work/settings.json": '{"hooks": {}}',
+                                            "claude/default/history.jsonl": "old\n", "qwen/default/settings.json": "{}"})
+        self.new({"claude/work/.claude.json": '{"userID": "1"}', "claude/work/settings.json": '{"model": "opus"}', "claude/default/settings.json": '{"model": "opus"}',
+                  "claude/default/history.jsonl": "new\n", "qwen/default/settings.json": '{"a": 1}'})
+        text = " ".join(self.move().split())
+        self.assertIn("Claude's MCP servers and hooks and permission rules from the old setup are not active in claude@work", text)
+        self.assertIn(f"copy what you miss from .claude.json and settings.json in {self.data}/from-0.2/claude/work into the same file in {self.accounts}/claude/work", text)
+        self.assertIn("Claude's hooks and permission rules from the old setup are not active in claude@default", text)
+        self.assertEqual(text.count("not active in"), 2)
+        self.assertEqual((self.data / "from-0.2/claude/work/.claude.json").read_text(), '{"mcpServers": {"db": {}}}')
+
+    def test_claude_gets_everything(self):
+        self.assertNotIn("not active", self.move())
+
     def test_large_files_are_compared_to_the_end(self):
         big = "x" * (1 << 20)
         self.machine.volume("hm-accounts", {f"claude/default/{n}": big + n for n in ("a", "b", "c")})
@@ -659,6 +702,43 @@ class Undo(MoveTest):
             self.hm(lambda: move.undo("app"))
         self.assertIn("what runs in it now: claude@work, db.", self.said.getvalue())
         self.assert_moved()
+
+    def asked(self):
+        self.terminal("\n")
+        with self.assertRaisesRegex(HmError, "Nothing was changed"):
+            self.hm(lambda: move.undo("app"))
+        return self.said.getvalue()
+
+    def test_it_says_what_is_gone(self):
+        self.move()
+        said = self.asked()
+        self.assertIn("The old one starts with the databases, logins and settings that it had", said)
+        self.assertNotIn("gone", said)
+        shutil.rmtree(self.machine.root / "hm-app_docker-data")
+        said = self.asked()
+        self.assertIn("These are gone from the old one, and it starts without them: databases and images. The rest is as it was", said)
+        self.assertNotIn("starts with the databases", said)
+        self.assertNotIn("by hand", said)
+        for volume in ("hm-app_git-auth", "hm-accounts"):
+            shutil.rmtree(self.machine.root / volume)
+        for container in ("hm-app", "hm-app-docker"):
+            del self.machine.containers[container]
+        said = self.asked()
+        self.assertIn("without them: databases and images, Git logins, settings, logins and conversations of the tools.", said)
+        self.assertIn("Programs that you installed by hand in it are lost", said)
+        self.assertNotIn("hm build", said)
+        self.machine.images = False
+        self.assertIn("Run hm build app after this, then hm update --undo app again.", self.asked())
+        self.assert_moved()
+
+    def test_no_databases_to_miss(self):
+        """A project without a private Docker never had that volume."""
+        self.machine.containers.clear()
+        self.machine.project("app", self.app, sidecar=False)
+        self.machine.project("db", self.folder("ws/db"))
+        shutil.rmtree(self.machine.root / "hm-app_docker-data")
+        self.move()
+        self.assertNotIn("gone", self.asked())
 
     def test_the_private_docker_does_not_answer(self):
         self.move()
@@ -828,6 +908,10 @@ class OneSide(MoveTest):
         with mock.patch.object(os, "getuid", return_value=1000):
             self.assertEqual(self.hm(lambda: cli.main(["acp", "app", "claude"])), 1)
             self.assertRegex(self.said.getvalue(), words)
+            self.machine.containers["hm-app"]["running"] = self.machine.containers["hm-app-docker"]["running"] = False
+            self.assertEqual(self.hm(lambda: cli.main(["acp", "app", "claude"])), 1)
+            self.assertRegex(self.said.getvalue(), "run: hm setup(?s:.*)Or take app back to your old setup .hm 0.2.: hm update --undo app")
+            self.machine.project("app", self.app)
             self.hm(lambda: cli.main(["ls"]))
             self.assertRegex(self.said.getvalue(), r"app +old one runs")
         with self.assertRaisesRegex(HmError, words):

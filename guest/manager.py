@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import termios
+import textwrap
 import time
 import traceback
 import tty
@@ -22,6 +23,7 @@ from usage import STATE, duration, is_name, label, number, read_json, safe, writ
 GUEST = Path(os.environ.get("HM_GUEST", "/opt/hm"))
 ACCOUNTS = Path(os.environ.get("HM_ACCOUNTS", "/home/dev/.accounts"))
 BOOT_FILE = Path(os.environ.get("HM_BOOT_FILE", "/run/hm-boot-id"))
+CGROUP = Path(os.environ.get("HM_CGROUP", "/sys/fs/cgroup"))
 WINDOWS = STATE / "windows"
 TOOLS = {"c": ("claude", "Claude"), "q": ("qwen", "Qwen"), "a": ("agy", "Antigravity")}
 TITLES = dict(TOOLS.values())
@@ -102,6 +104,16 @@ def cut_off():
 
 def usage_of(window):
     return read_json(WINDOWS / f"{window}.usage") if is_name(window) else {}
+
+
+def kept(window):
+    """What there is of the conversation, as far as the tool told: "there", "gone", or "" when nobody said anything yet.
+    Claude writes the file with the first message, and deletes it when nobody used it for 30 days."""
+    usage = usage_of(window)
+    said, spoke = usage.get("transcript"), usage.get("title") or usage.get("context")
+    if isinstance(said, str):
+        return "there" if os.path.exists(said) else "gone" if spoke else ""
+    return "there" if spoke else ""
 
 
 def forget(window):
@@ -193,8 +205,8 @@ def run_tool(tool, account, new=False, old=None):
         except OSError:
             return "Another window has that conversation."
         record = old[1]
-        said = usage_of(old[0]).get("transcript")
-        if record["session"]:   # the same conversation, so its title and the rest still hold
+        said, gone = usage_of(old[0]).get("transcript"), kept(old[0]) == "gone"
+        if record["session"] and not gone:   # the same conversation, so its title and the rest still hold
             with suppress(OSError):
                 os.rename(WINDOWS / f"{old[0]}.usage", WINDOWS / f"{window}.usage")
         else:
@@ -214,31 +226,57 @@ def run_tool(tool, account, new=False, old=None):
     if tool == "qwen":
         qwen_defaults(env)
     cmd = [str(GUEST / "launch"), *(["--new"] if new else []), f"{tool}@{account}", *args]
-    code = None
+    code, memory = None, out_of_memory()
     try:
         code = run_child(cmd, record["cwd"], env)
     finally:
         # Killed, for example because memory ran out, or tmux itself is gone: that can be continued. So can a
-        # conversation that failed after Continue, because the tool may only be missing. Every other end was on purpose.
-        cut = code < 0 or (old and code) if code is not None else tmux("has-session", "-t", "=main") is None
+        # conversation that failed after Continue, because the tool may only be missing, and one that ended with an error.
+        # Not after Ctrl-C (130): some tools may end like that on purpose. Every other end was on purpose.
+        cut = (code < 0 or (old and code) or (code not in (0, 130) and kept(window) == "there") if code is not None
+               else tmux("has-session", "-t", "=main") is None)
         file = WINDOWS / f"{window}.json"
         if cut and read_json(file):
             write_json(file, {**read_json(file), "boot": ENDED})
         else:
             forget(window)
-    return ended(label(tool, account), code)
+    return ended(label(tool, account), code, memory)
 
 
 def run_shell():
     set_pane("shell")
+    memory = out_of_memory()
     code = run_child([os.environ.get("SHELL") or "bash"], env=tool_env(None))
-    return ended("The shell", min(code, 0))   # other codes are those of the last command
+    return ended("The shell", min(code, 0), memory)   # other codes are those of the last command
 
 
-def ended(name, code):
-    """The line to show about an end that nobody may have expected."""
+def out_of_memory():
+    """(how many programs of the project the kernel has killed for lack of memory, how often the project was at its cap)"""
+    try:
+        counts = dict(line.split() for line in (CGROUP / "memory.events").read_text().splitlines())
+        return int(counts["oom_kill"]), int(counts["oom"])
+    except (OSError, ValueError, KeyError):
+        return 0, 0
+
+
+def has_cap():
+    """hm gives a project without a cap the size of the machine, so that much is no cap."""
+    try:
+        return int((CGROUP / "memory.max").read_text()) < 0.98 * os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError):   # "max" is no number
+        return False
+
+
+def ended(name, code, memory):
+    """What to show about an end that nobody may have expected. memory: what out_of_memory said before."""
     if code:
         settle()
+    killed, capped = (now > before for now, before in zip(out_of_memory(), memory))
+    if code in (-signal.SIGKILL, 128 + signal.SIGKILL) and killed:   # the second one from a tool that started itself once more
+        project = safe(os.environ.get("HM_PROJECT") or os.uname().nodename)
+        if capped and has_cap():
+            return f"{name} was stopped because {project} reached its memory cap. More for it, without a restart, on the machine:\nhm set {project} memory=SIZE"
+        return f"{name} was stopped because the machine ran out of memory. Run fewer agents at a time, or give a project a cap, on the machine:\nhm set {project} memory=SIZE"
     return f"{name} was stopped by signal {-code}." if code < 0 else f"{name} ended with code {code}." if code else ""
 
 
@@ -366,7 +404,8 @@ def main_screen(note, chosen, popup):
     mine, windows = open_windows(popup)
     lost = cut_off()
     chosen = max(0, min(chosen, len(lost) - 1))
-    lines = [f" {note}", ""] if note else []
+    columns = max(os.get_terminal_size().columns - 2, 20)
+    lines = [f" {part}" for line in note.splitlines() for part in textwrap.wrap(line, columns)] + [""] if note else []
     if windows:
         lines.append(bold("Open windows"))
         lines += [row(f" {index} ", name, usage_of(window).get("title")) for index, name, window in windows[:SHOWN]]
@@ -382,7 +421,9 @@ def main_screen(note, chosen, popup):
         if len(lost) > SHOWN:
             lines.append(f"   {len(lost)} in all, choose with up and down")
         tool = lost[chosen][1]["tool"]
-        if can_continue(lost[chosen][1]):
+        if tool == "claude" and kept(lost[chosen][0]) == "gone":
+            lines += [" Claude has deleted this conversation", " (it keeps them 30 days by default).", " Enter starts a new one, f forgets it"]
+        elif can_continue(lost[chosen][1]) and kept(lost[chosen][0]) != "gone":
             lines.append(" Enter continues it, f forgets it")
         else:
             lines += [f" {TITLES[tool]} can only start fresh here:", " Enter starts it, f forgets it"]

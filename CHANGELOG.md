@@ -40,8 +40,29 @@ You do not need `hm setup`.
 - `hm account set` says when it made a new account, as after a typing mistake.
 - `hm update tools` removes the images that newer ones have replaced, in `hm`'s own Docker.
 - A full disk or a file that belongs to root gives a clear message, and `hm set` changes nothing that it cannot save.
+- **Around a move:** after `hm update app`, `hm` says that the new private Docker is empty, what the old one had, and that the import comes before the app starts.
+  It also says when Claude's MCP servers, hooks and permission rules from the old setup are not active, and where they are. `hm update --undo app`
+  looks whether the old databases and logins are still there, and says what is gone. After `hm setup --undo`, a project that
+  moved also names the way back to the old setup.
+- For the second clone, `hm` prints the command with the image and packages of the old project, and the guide says that `.env` is not in a clone.
+- New in the documents: a [backup, and another machine](docs/cheatsheet.md#backup-and-another-machine), [long work](docs/cheatsheet.md#long-work) (Claude Code deletes
+  conversations after 30 days and how to keep them, an update of Docker, more memory, going on with a workflow or under another account), and signing in without
+  a browser. `hm run --help` sends you to `hm window` when you work over SSH, and `hm stop --help` says what is cut off.
 
-All of this is in `hm` itself, so it also works for projects that run now, without a restart.
+### Fixed inside of projects
+
+New projects have this at once. Those made with 0.3.0 keep the scripts of 0.3.0 for now. They get this with a later version, 0.3.2, without a restart.
+
+- **`hm window` offers a conversation again after every error**, such as a crash of Claude or a script that ended it. In 0.3.0 only a hard kill counted, and a new
+  start began an empty conversation. After Ctrl-C and after a normal end it is not offered, as before.
+- **When memory ran out, `hm window` says so** in place of "stopped by signal 9", and names the command that gives the project more without a restart.
+- When Claude Code has deleted a conversation, `hm window` says that before you press Enter. In 0.3.0, Enter started an empty one without a word.
+- **When a Git login has expired or was removed, Git says so** and names the `hm git` command to run. Before, it said only
+  "could not read Username", as if there had never been a login.
+- `git` used a login of Forgejo's `fj` for `http://` only if you had made it in the project, and not after `hm git app forgejo http://...`.
+- **The agents know what to do when a worker fails:** how to see that a job failed after `--no-wait`, how to go on after a limit or
+  with a new key, that Qwen tries again for ten minutes and says nothing, what `cancel` does to a queue, and that
+  exit code 0 does not mean that everything was allowed.
 
 ## 0.3.0 - 2026-12-29
 

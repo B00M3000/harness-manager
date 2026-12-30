@@ -171,9 +171,12 @@ def ensure_reachable(p):
     """What docker.inspect says about its container."""
     try:
         return docker.inspect(p.container)
-    except HmError:
+    except HmError as e:
+        from . import setup   # it needs this module itself
         if p.extra.get("from") and old.running(p.name):   # you went back to hm 0.2 for a while
             raise HmError(f"{p.name} runs in your old setup (hm 0.2), and hm's own Docker does not answer. To use the old one: hm update --undo {p.name}") from None
+        if p.extra.get("from") and not os.path.islink(setup.ENABLED):   # after hm setup --undo
+            raise HmError(f"{e}\nOr take {p.name} back to your old setup (hm 0.2): hm update --undo {p.name}") from None
         raise
 
 

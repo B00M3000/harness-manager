@@ -320,8 +320,8 @@ def running_lines(p):
 
 
 def stop_parser(epilog=None):
-    ap = ui.Parser(prog="hm stop", usage="hm stop [PROJECT] [--yes]", description="Stops a project, with everything that runs in it. Nothing is lost: "
-                   "it starts again when you use it.", epilog=epilog)
+    ap = ui.Parser(prog="hm stop", usage="hm stop [PROJECT] [--yes]", description="Stops a project. Code, logins and conversations stay. What a tool is doing "
+                   "right now is cut off. The project starts again when you use it.", epilog=epilog)
     ap.add_argument("project", nargs="?", metavar="PROJECT", help="default: the project of this folder")
     add_yes(ap)
     return ap
