@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the packaged hm on real Docker. Use a throwaway machine: it adds hm's Docker
 # service, and makes and removes projects. Build the package first.
-#   packaging/it.sh core|isolated|git|agents [isolated]|agents_restart|qwen
+#   packaging/it.sh core|isolated|backup|git|agents [isolated]|agents_restart|qwen
 #   packaging/it.sh window [BASE] | bases BASE... | side [WORD...] | move [WORD...]
 # Every check is recorded and none stops the others. One failure fails the run.
 set -uo pipefail
@@ -537,6 +537,47 @@ isolated() {
   refuses "hm rm asks, as the code is only there" "nothing was changed" hm rm iso
   check "hm rm" hm rm iso --yes
   same "hm rm removes the code volume" "" docker volume ls -q --filter label=hm.project=iso
+  hm rm isod --yes; backup
+}
+
+backup() {   # what the cheat sheet says about a backup and another machine, there and back. Part of isolated
+  local accounts="$HOME/.local/share/harness-manager/accounts"
+  block() {   # NUMBER PROJECT [LINES]: that block of the section, for this project. LINES: only those that begin like this
+    awk -v n="$1" '/^## / {on = /^## Backup/} on && /^```bash$/ {code = ++i == n; next} /^```$/ {code = 0} code' docs/cheatsheet.md | sed "s/\\bapp\\b/$2/g" \
+      | sed -E "s|https://github.com/you/$2|https://github.com/octocat/Hello-World|; s/^(hm account [^#]*)/\1 <<<passphrase /" | grep -E "^(${3:-.})" > "$t/block"
+    cat "$t/block"; [ -s "$t/block" ] && bash -e "$t/block"
+  }
+  sql() { hm run back -- docker exec db psql -h 127.0.0.1 -U postgres -Atc "$1"; }
+  database() {
+    check "$1: a database" bash -c 'for n in 1 2 3; do hm run back -- docker run -d --name db -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=x postgres:17-alpine && exit; sleep 5; done; exit 1'
+    check "$1: it is ready" retry 90 sql 'select 1'
+  }
+  echo "== backup, and another machine"
+  check "a project" hm init "$HOME/ws/back" --yes; check "an isolated one" hm init --isolated --yes --name backi
+  check "their accounts" bash -c "hm run --new back claude@moved --version && hm run --new backi claude@alone --version"
+  echo SIGN-IN > "$accounts/claude/moved/.credentials.json"
+  check "what is only in the project" hm run back -- sh -ec 'git config --global user.name Mover; echo https://me:TOKEN@git.example.com > ~/.config/git/credentials; echo kept > ~/notes'
+  check "what is only in the isolated one" hm run backi -- sh -ec 'echo code > only-here; echo kept > ~/notes; echo SIGN-IN > ~/.accounts/claude/alone/.credentials.json'
+  check "Docker inside is ready" docker_ready back; database before
+  check "a row in it" sql "create table t (x text); insert into t values ('mine')"
+
+  check "save the project" block 1 back
+  check "save the isolated one" block 1 backi 'umask|mkdir|hm run|hm ls'; check "its code and accounts" block 2 backi
+  (umask 077; hm run back -- docker exec db sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"' > ~/backup/db.sql)   # as in the guide, step 3
+  check "only you can read the files" bash -c 'ls -l ~/backup; [ "$(ls ~/backup | wc -l)" = 8 ] && [ -z "$(find ~/backup ! -user "$(id -u)" -o -perm /077)" ]'
+
+  check "another machine has none of it" bash -c "hm rm back --yes && hm rm backi --yes && rm -rf ~/ws/back '$accounts'"
+  same "really" "" docker volume ls -q --filter name=hm-back
+  check "bring the project back" block 3 back
+  check "bring the isolated one back" block 4 backi
+  same "home folder and Git login" "Mover https://me:TOKEN@git.example.com kept" hm run back -- sh -c 'echo $(git config --global user.name; cat ~/.config/git/credentials ~/notes)'
+  check "its code" test -f ~/ws/back/README
+  same "the sign-in" SIGN-IN cat "$accounts/claude/moved/.credentials.json"
+  same "code, home folder and sign-in of the isolated one" "code kept SIGN-IN" hm run backi -- sh -c 'echo $(cat only-here ~/notes ~/.accounts/claude/alone/.credentials.json)'
+  check "Docker inside is ready again" docker_ready back; database after
+  hm run back -- docker exec -i db sh -c 'psql -q -U "${POSTGRES_USER:-postgres}" -d postgres' < ~/backup/db.sql   # step 4. It says that the role exists
+  same "the row" mine sql "select * from t"
+  check "both start again" bash -c "hm stop back --yes && hm stop backi --yes && hm run back claude@moved --version && hm run backi claude@alone --version"
 }
 
 server() {   # KIND IMAGE BINARY PORT: a real Git server with a private repository; sets $url, $ssh and $tok
@@ -556,7 +597,7 @@ every_address() {   # KIND PROJECT: clone, push and fetch work with all the addr
 }
 
 git_logins() {
-  local kind image bin port cli saved="$HOME/.local/share/harness-manager/git"
+  local kind image bin port cli old n saved="$HOME/.local/share/harness-manager/git"
   install_hm; bridge_ip
   if [ -n "${GITHUB_REPO:-}" ]; then
     echo "== GitHub"
@@ -581,6 +622,15 @@ git_logins() {
     refuses "$kind: a wrong token" "did not accept that token" env HM_GIT_TOKEN=wrong hm git "$kind" "$kind" "$url"
     check "$kind: restart" again "$kind"
     check "$kind: login survives a restart" hm run "$kind" -- git ls-remote -q
+    old="$(docker exec -u git "srv-$kind" "$bin" admin user generate-access-token --username tester --token-name old --scopes write:repository,write:user --raw | tail -n 1)"
+    check "$kind: another token" env HM_GIT_TOKEN="$old" hm git "$kind" "$kind" "$url"
+    check "$kind: it works" hm run "$kind" -- git fetch
+    check "$kind: remove it on the server" curl -fsS -u 'tester:Passw0rd!x' -X DELETE "$url/api/v1/users/tester/tokens/old"
+    for n in first second; do   # Git itself forgets it after the first one
+      same "$kind: git says how to log in again, $n time" "The login for $url does not work any more. It has probably expired or was removed. On the machine: hm git $kind $kind $url" \
+        bash -c "! hm run $kind -- env GIT_TERMINAL_PROMPT=0 git fetch 2>'$t/said' && grep '^The login' '$t/said'"
+    done
+    check "$kind: and that works" bash -c "HM_GIT_TOKEN='$tok' hm git $kind $kind '$url' && hm run $kind -- git fetch"
     check "$kind: a saved login in another project" hm init "$t/$kind-2" --yes --no-docker --use "$kind-login" --repo "$url/tester/demo.git"
     check "$kind: it can push" hm run "$kind-2" -- sh -ec 'git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m two; git push -q'
     same "$kind: saved login is private" 600 stat -c %a "$saved/$kind-login.json"
@@ -758,6 +808,9 @@ window() {   # [BASE]
   check "the usage bar shows them" term 120x40 "hm window win -n agent" 'wait=context.* 42%' 'wait=5h.* 23%'
   check "text in them runs nothing" docker exec hm-win test ! -e /tmp/pwned
 
+  check "the kernel stops what takes more than the cap, and the chooser says why" term 100x30 "hm window win" 'wait=menu' 'send=\x1cc' 'wait=c Claude' send=s 'wait=\$ ' \
+    $'send=exec python3 -c "b\'x\' * (3 << 30)"\\r' 'wait=(?s)The shell was stopped because win reached its memory cap.*hm set win memory=SIZE'
+
   echo "== after a restart"
   check "stop and start" again win
   check "the cut-off conversation is offered" term 100x30 "hm window win" 'wait=Cut off by a restart' 'wait=claude'
@@ -856,6 +909,7 @@ qwen() {   # new models of the account's own servers reach Qwen Code, however it
 }
 
 case "$section" in
+  backup) install_hm; backup ;;
   core|isolated|window|agents|agents_restart|qwen|bases) "$section" "$@" ;;
   side|move) . packaging/side-by-side.sh; . packaging/move.sh; "$section" "$@" ;;
   git) git_logins ;;
