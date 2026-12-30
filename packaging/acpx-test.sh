@@ -173,6 +173,11 @@ case_failures() {   # what the skill says about a worker that failed, a queue an
   try 0 'cancel requested' acpx qwen-work -s f cancel; sleep 3
   [[ "$(ended)" = *'cancelled'*'the next one'*'completed'* ]] || fail "cancel did not let the next job start: $(ended)"
   try 0 'nothing to cancel' acpx qwen-work -s wrong-name cancel
+  # A worker that is stopped halfway leaves only "started", and that does not mean that the job still runs.
+  q qwen-work -s f --no-wait 'sleep 60' >/dev/null; sleep 2; kill -9 "$(acpx qwen-work status -s f | sed -n 's/^pid: *//p')"; sleep 1
+  [[ "$(ended | tail -n 1)" = 'Session owner ended'* ]] || fail "watch does not say that the worker was stopped: $(ended)"
+  [[ "$(q qwen-work -s f 'go on')" != *'turn 1 '* ]] || fail "the conversation is gone after the worker was stopped"
+  [[ "$(ended)" = *'failed: '*'go on'*completed* ]] || fail "watch does not say later that the worker was stopped: $(ended)"
   # A worker keeps its variables. Ending its process keeps the conversation.
   printf 'NEW=key\0' >> "$H/environ"; try 0 'NEW=None' q qwen-work -s f 'env NEW'
   kill "$(acpx qwen-work status -s f | sed -n 's/^pid: *//p')"; sleep 1
@@ -213,6 +218,8 @@ case_restart() {   # idle|busy same|other: the next container has the same names
   compgen -G "$H/dev/.acpx/queues/*.lock" >/dev/null || fail "no lock was left behind, so this tests nothing"
   [ "$2" = other ] || number="\$(readlink /proc/self/ns/pid | tr -dc 0-9)"
   sleep 1
+  local look="timeout --foreground 5 acpx qwen-work sessions watch -s j 2>&1 | tail -n 1" said='completed'; [ "$1" = idle ] || said='Session owner ended'
+  try 0 "$said" inside "find $H/dev/.acpx/ -name '*.lock*' -exec sed -i -E \"s/pid:\[[0-9]+\]/pid:[$number]/\" {} +; $look"
   try 0 "[qwen@work] turn $turn" inside "find $H/dev/.acpx/ -name '*.lock*' -exec sed -i -E \"s/pid:\[[0-9]+\]/pid:[$number]/\" {} +; timeout 40 $a -s j again"
 }
 

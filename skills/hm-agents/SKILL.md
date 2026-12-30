@@ -30,11 +30,11 @@ Run the call as a background command of your own shell tool; it ends when the wo
     acpx --approve-all claude-work -s build-docs --no-wait -f job.md
     acpx --format quiet claude-work -s build-docs "Are you done? What is the result?"
 
-The second call waits for the job and then answers. Do not poll. If the job failed, or a call was cut off, look at how the last job ended before you send more:
+The second call waits for the job and then answers, even if the job failed. Do not poll. To see how each job ended, also after a call that was cut off:
 
     timeout --foreground 5 acpx claude-work sessions watch -s build-docs 2>&1 | tail -n 40
 
-The last line says `completed`, `failed` with the reason, or `cancelled`. If the last such line says `started`, the job still runs. Without `timeout` this never ends, and `--format quiet` hides these lines. `status` does not help: it says "running" also after a failure. `sessions history` and `sessions read` cut each text at 8000 characters; the line above shows all of it, with a larger number for `tail`.
+Each job has a line that says `started` and, at its end, one that says `completed`, `failed` with the reason, or `cancelled`. Without that second line the job still runs, unless the last line begins with `Session owner ended`: then the worker was stopped halfway, for example by a restart. Look at the diff before you say "go on". Without `timeout` this never ends, and `--format quiet` hides these lines. `status` does not help: it says "running" also after a failure. `sessions history` and `sessions read` cut each text at 8000 characters; the line above shows all of it, with a larger number for `tail`.
 
 ## When a worker fails
 

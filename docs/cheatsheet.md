@@ -39,7 +39,8 @@ The worker is `claude`, `qwen` or `agy` for the `default` account, and `claude-w
 `claude@work` for another one. Always call `acpx` from the same folder.
 
 After `--no-wait`, nothing tells you that a job failed, and `acpx claude-work status` says "running" even then. Look with
-`sessions watch`: its last line says `completed`, `failed` with the reason, or `cancelled`.
+`sessions watch`: its last line says `completed`, `failed` with the reason, `cancelled`, or `Session owner ended` if the
+worker was stopped halfway, for example by a restart.
 
 With `--approve-reads`, Antigravity may not run any command, not even `git show`. Give it the text:
 `git show | acpx --approve-reads agy -s NAME -f -`.
