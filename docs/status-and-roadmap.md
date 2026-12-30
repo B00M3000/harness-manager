@@ -18,7 +18,7 @@ not use `hm` itself:
 Its test of an escape from a privileged nested container proved nothing, because that container
 never started. The break-out tests below replace it.
 
-**Beside a real project of 0.2.2, 0.2.4 or 0.2.8, in the CI job `side-by-side`** (Ubuntu 24.04 with
+**Beside a real project of 0.2.2, 0.2.4, 0.2.8 or 0.2.9, in the CI job `side-by-side`** (Ubuntu 24.04 with
 and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 0.3 was installed, set up, used, restarted, stopped, undone and removed:
 
@@ -28,6 +28,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Its containers, volumes, networks and settings file, the machine's Docker process, and all firewall rules that are not
   `hm`'s were the same after every step
 - A failed `hm setup` left nothing behind
+- After a change of its memory in `app.env`, `up` of 0.2.9 asked on a terminal before a restart, also through this `hm`. After a no, everything went on
 - The install and `hm setup` changed no file of `hm` in the old projects, and not their process limit. The next command for one from 0.2.2 or 0.2.4, or `hm update`,
   brought what is new in 0.2.8 (`acpx`, `hm-msg`, the instructions for the agents) and raised the limit from 2048 to 16384, in the same containers:
   3000 threads fit then. All of it stayed after going back to the older version
@@ -40,7 +41,7 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
 - Both kinds of project are back after the machine's Docker restarts, after an update of its packages, and after a
   start of the machine, which the test imitates in both orders
 
-**Moving a real project of 0.2.2, 0.2.4 or 0.2.8, and taking it back, in the CI job `move`**
+**Moving a real project of 0.2.2, 0.2.4, 0.2.8 or 0.2.9, and taking it back, in the CI job `move`**
 (Ubuntu 24.04 with Docker 28.0.4 and 29.10.2, and 26.04 with 29.10.2):
 
 - Its database, Git login, settings, API keys, conversations and ports were right after each step. No sign-in was copied
@@ -87,7 +88,9 @@ and without ufw, and 26.04, both also with Docker 29.10.2 from the start). While
   has other test jobs before `release`, and has not published anything yet. No trial version came out yet.
   `release-test.sh` plays the first trial with a stand-in for GitHub: after 0.2.6, with normal releases going on
 
-**After 0.3.0, on real Docker on Ubuntu 24.04 and 26.04:** the commands of "Backup, and another machine" save a normal project with a small Postgres
+**After 0.3.0, on real Docker on Ubuntu 24.04 and 26.04, and on Fedora 44 and 45:** the ways that `hm` names after a project folder was renamed, put behind a link
+or replaced while it ran, and after a lost settings file, each keep a volume in the project's Docker. `hm stop` names a job in `hm window` and what runs in the
+Docker inside. The next command waits for a setup that was cut off. `hm update tools` removes an old image only if nothing uses it. The commands of "Backup, and another machine" save a normal project with a small Postgres
 database and an isolated one, and bring them back after everything of them was removed. A Git token that was removed on real Gitea and
 Forgejo servers: Git names the command, also the second time. A program that the kernel stops at a project's memory cap: `hm window` names the cap.
 Going back after a move finds the volumes of a real 0.2. Only with stand-ins: a conversation that Claude deleted, one that ended with an error, a machine without memory,
@@ -174,6 +177,8 @@ the terminal, reconnect, reboot, and continue both. Then try Zed.
   then starts the old copy. Nothing is lost: `hm update app` goes back to the new one.
 - When `hm init` is cut off, the next command finishes the setup, but not what comes after it: your name and email for commits, the Git login and the
   clone. `hm` does not say so. `hm git app` does the rest.
+- For a project of 0.2, `up` can say each time that its image was built again, and ask for a restart, although nothing is new. This happens with Compose 5.5 or
+  newer on a machine that had Docker 29 from the start. Nothing restarts then, whatever you answer. 0.2.8 and 0.2.9 have this, and it has to be fixed there.
 
 Once in CI, before 2026-12-29, Ctrl-C twice during a move left the old project stopped, until the next `hm` command for it. What fits that
 log is fixed: the second Ctrl-C could end a `docker` command that `hm` was just starting, and `hm` gave up. If you see it

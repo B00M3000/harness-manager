@@ -115,10 +115,23 @@ same_containers() {   # the project's own one always. That of the private Docker
   if [ "$(ids)" = "$app_ids" ]; then return; fi
   note "$1" "the container of the private Docker was made again"; remember_net; app_ids="$(ids)"
 }
+started() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' hm-app hm-app-docker | xargs; }
+up_again() {   # hm made the private Docker again, or started both: hm up of 0.2 must not take that for other settings
+  local before part; before="$(started)"
+  check "$1: hm up finds the settings that it was made with" bash -c "hm up app > '$t/up' 2>&1; rc=\$?; cat '$t/up'; [ \$rc = 0 ] && ! grep 'settings are not the ones' '$t/up'"
+  same "$1: hm up restarts nothing" "$before" started
+  # Known, in 0.2.8 and 0.2.9: with Compose 5.5 or newer and the image store of a new Docker 29, hm up says that the image is another one. Compose
+  # labels a container with the digest for this system, and 0.2 compares that with the ID of the whole image.
+  if grep -E 'image was built again|another image' "$t/up"; then
+    for part in hm-app hm-app-docker; do
+      note "$1: hm up says that the image is new, $part" "$(docker inspect -f 'label {{index .Config.Labels "com.docker.compose.image"}}, container {{.Image}}' $part), image $(docker image inspect -f '{{.Id}}' "$(docker inspect -f '{{.Config.Image}}' $part)"), Compose $(docker compose version --short)"
+    done
+  fi
+}
 old_app_works() {
   check "$1: hm run app" hm run app -- true
   check "$1: it has what is new in $scripts_of" has_new app
-  check "$1: hm up finds nothing that needs a restart" bash -c "hm up app > '$t/up' 2>&1; rc=\$?; cat '$t/up'; [ \$rc = 0 ] && ! grep 'hm restarts' '$t/up'"
+  up_again "$1"
   check "$1: its private Docker answers" retry 60 in_app docker version
   in_app docker version >/dev/null 2>&1 || { docker inspect -f '{{json .State}}' hm-app-docker; docker logs --tail 40 hm-app-docker; } 2>&1 | cut -c1-600 | sed 's/^/    /'
   same "$1: its database is as it was" before row

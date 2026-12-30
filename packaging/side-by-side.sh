@@ -176,7 +176,10 @@ agent() {   # something that has to go on
   hd exec -d -u dev -w "$NEW" hm-new python3 -m http.server 8200 --bind 127.0.0.1
   hd exec -d -u dev -w "$NEW" hm-new python3 -m http.server 8300
 }
-agent_lives() { check "$1: the new agent went on" bash -c "[ \$((\$(date +%s) - \$(docker -H unix:///run/hm-docker.sock exec hm-new cat /tmp/tick))) -lt 5 ]"; }
+agent_lives() {   # the file is empty for a moment each time that it is written
+  check "$1: the new agent went on" bash -c 'for i in 1 2 3; do n="$(docker -H unix:///run/hm-docker.sock exec hm-new cat /tmp/tick)"; [ -z "$n" ] || break; sleep 0.5; done
+    echo "last sign of it: ${n:-none}"; [ -n "$n" ] && [ $(($(date +%s) - n)) -lt 5 ]'
+}
 new_side() {
   local n=0 m=0 a b
   hm update tools > "$t/log" 2>&1 || { tail -n 30 "$t/log"; echo "::warning::not every shared tool could be installed, see above"; }
