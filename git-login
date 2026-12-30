@@ -41,21 +41,33 @@ asked() {   # reads what Git asks: sets protocol, host, username and request of 
   case "$protocol" in https) host="${host%:443}" ;; http) host="${host%:80}" ;; *) return 1 ;; esac
   [[ "$host" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]]
 }
+# gt and gh have helpers of their own. Ask them only about servers they are logged in to:
+# tokens from their environment variables could otherwise go to any server.
+theirs() {   # PROTOCOL HOST REQUEST
+  local out=''
+  if grep -qF "$1://$2" "$conf/gitea-cli/hosts.yml" 2>/dev/null; then out="$(printf '%s\n' "$3" | tool gt auth git-credential get)" || out=; fi
+  if [ -z "$out" ] && [ "$1" = https ] && grep -qxF "${2#gist.}:" "$conf/gh/hosts.yml" 2>/dev/null; then
+    out="$(printf '%s\n' "$3" | tool gh auth git-credential get)" || out=
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
 # Git deletes a login that a server refuses. From then on it only says "could not read Username", as if there never was one.
 refused() {   # PROTOCOL HOST REQUEST: how to log in again, if this project ever was logged in there
-  local url="$1://$2" how='' s
+  local url="$1://$2" how='' s value; s="$(grep -E '^(protocol|host)=' <<<"$3")"
   # Not if there is a login that this was not about, for example because the address has the name of another user in it.
-  s="$(grep -E '^(protocol|host)=' <<<"$3" | git credential-store --file="$store" get 2>/dev/null | grep '^password=')" || s=
-  [ -z "$s" ] || grep -qxF -- "$s" <<<"$3" || return 0
+  while IFS= read -r value; do
+    case "$value" in password=*) grep -qxF -- "$value" <<<"$3" || return 0 ;; esac
+  done < <({ git credential-store --file="$store" get <<<"$s"; fj_key "$2" | sed 's/^[^ ]* /password=/'; theirs "$1" "$2" "$s"$'\n'; } 2>/dev/null || true)
   if [ "$1" = https ] && [ "${2#gist.}" = github.com ]; then
     url=https://github.com how=github; grep -qxF github.com: "$conf/gh/hosts.yml" 2>/dev/null || return 0
   elif how="$(note "hm.$url.login" 2>/dev/null)"; then :
   elif [ -n "$(fj_key "$2")" ]; then how="forgejo $url"
-  elif grep -qF "$url" "$conf/gitea-cli/hosts.yml" 2>/dev/null; then how="gitea $url"
+  elif grep -qE "^ *[\"']?$url(/[^\"' ]*)?[\"']?:\$" "$conf/gitea-cli/hosts.yml" 2>/dev/null; then how="gitea $url"   # not one with another port
   else   # made with an hm before 0.2.9, which did not note the kind
-    while IFS= read -r s; do
+    while read -r s value; do
+      [ "$value" = "store --file=$store" ] || continue   # a helper of your own, such as glab's
       case "$s" in "credential.$url.helper"|"credential.$url/"*.helper) s="${s#credential.}"; how="gitea ${s%.helper} (or forgejo)" ;; esac
-    done < <(git config --file "$conf/git/config" --name-only --get-regexp '^credential\..*\.helper$' 2>/dev/null)
+    done < <(git config --file "$conf/git/config" --get-regexp '^credential\..*\.helper$' 2>/dev/null)
     [ -n "$how" ] || return 0
   fi
   echo "The login for $url does not work any more. It has probably expired or was removed. On the machine: hm auth ${HM_PROJECT:-PROJECT} $how" >&2
@@ -82,16 +94,8 @@ get() {
       return 0
     fi
   fi
-  # gt and gh have helpers of their own. Ask them only about servers they are logged in to:
-  # tokens from their environment variables could otherwise go to any server.
-  if grep -qF "$protocol://$host" "$conf/gitea-cli/hosts.yml" 2>/dev/null; then
-    out="$(printf '%s\n' "$request" | tool gt auth git-credential get)" || out=
-    if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
-  fi
-  if [ "$protocol" = https ] && grep -qxF "${host#gist.}:" "$conf/gh/hosts.yml" 2>/dev/null; then
-    out="$(printf '%s\n' "$request" | tool gh auth git-credential get)" || out=
-    if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
-  fi
+  out="$(theirs "$protocol" "$host" "$request")"
+  if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
   [ -n "$said" ] || refused "$protocol" "$host" "$request"
 }
 

@@ -184,7 +184,16 @@ mkdir -p "$HOME/.config/gh"; github="The login for https://github.com does not w
 for h in github.com gist.github.com; do [ -z "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" ] || fail "it speaks about $h without a login"; done
 printf 'github.com:\n    user: me\n' > "$HOME/.config/gh/hosts.yml"
 for h in github.com gist.github.com; do [ "$(gl erase <<<"protocol=https"$'\n'"host=$h" 2>&1)" = "$github" ] || fail "a refused login for $h"; done
-rm -r "$HOME/.config/gh"
+printf '#!/bin/sh\nin="$(cat)"; case "$in" in *username=me*) ;; *username=*) exit 1 ;; esac; printf "username=me\\npassword=good\\n"\n' > "$t/tools/gh"; chmod +x "$t/tools/gh"   # as gh answers
+mkdir -p "$HOME/.config/gitea-cli"; printf 'https://git.example.com:3000:\n    user: me\n' > "$HOME/.config/gitea-cli/hosts.yml"; git config --global credential.https://gitlab.com.helper '!glab auth git-credential'
+quiet() { [ -z "$(printf "%s\n" "${@:3}" "" | gl "$1" 2>&1)" ] || fail "$2"; }
+quiet get "it says that a good login of gh does not work, for an address with another user's name" protocol=https host=github.com username=someone
+quiet erase "it says that a good login of gh does not work, after another password was refused" protocol=https host=github.com username=someone password=typed
+quiet erase "a login for another port of the same machine" protocol=https host=git.example.com username=me password=old
+quiet erase "a login that hm did not make" protocol=https host=gitlab.com username=me password=old
+[ "$(gl erase <<<$'protocol=https\nhost=github.com\nusername=me\npassword=good' 2>&1)" = "$github" ] || fail "a refused login of gh"
+[[ "$(gl erase <<<$'protocol=https\nhost=git.example.com:3000\nusername=me\npassword=old' 2>&1)" = *"hm auth app gitea https://git.example.com:3000" ]] || fail "a refused login of gt"
+rm -r "$HOME/.config/gh" "$t/tools/gh" "$HOME/.config/gitea-cli"; git config --global --unset credential.https://gitlab.com.helper
 unset HM_PROJECT; echo others-token > "$t/srv/token"; echo others-token | gl login forgejo "$url" >/dev/null; every_address "hm auth after that"
 fj auth logout "127.0.0.1:$port" >/dev/null 2>&1   # the login is good, but this address has another user's name in it
 git ls-remote "${url/:\/\//://someone@}/me/demo.git" >/dev/null 2>"$t/err" && fail "a login for another user"
