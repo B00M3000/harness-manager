@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-29
+
 Every project is now one container that is made once and kept. Tools, ports and memory change
 without a restart, agents get `sudo` and Docker inside, and nothing they install is lost.
 
