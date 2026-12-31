@@ -46,6 +46,7 @@ All of this is in `hm` itself. It works as soon as `hm` is updated, also for pro
   out. Like the other sign-ins it stays with 0.2, and you sign in once more. `hm account ls` now shows such an account as signed in.
 - After `hm init` was cut off, the next command waits for the setup that still runs. In your home folder, `hm init` offers `~/ws/myproject`.
 - `hm account set` says when it made a new account, as after a typing mistake. A full disk or a file that belongs to root gives a clear message.
+- When Gitea's or Forgejo's server does not answer, `hm setup` and `hm update tools` say so in one sentence.
 - New in the documents: [backup, and another machine](docs/cheatsheet.md#backup-and-another-machine), [long work](docs/cheatsheet.md#long-work), such as how to
   keep conversations that Claude Code deletes after 30 days, and signing in without a browser.
 

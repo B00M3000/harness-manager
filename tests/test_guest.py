@@ -784,6 +784,28 @@ class UpdateTools(TempTest):
         self.assertIn("prefix=/home/dev/.local", (new / "lib/node_modules/npm/npmrc").read_text())
         self.assertTrue((new / "bin/node").samefile(self.tools / ".node/v24.1.0"))
 
+    def test_a_server_that_does_not_answer(self):
+        """One sentence that says which server it was, not what curl and Node print."""
+        refused = 'for _ in 1 2 3; do echo "curl: (22) The requested URL returned error: 403" >&2; done; exit 22'
+        page = 'while [ "$1" != -o ]; do shift; done; echo "<html>" > "$2"'
+        (self.t / "bin/node").unlink()   # the real one: a page that is no JSON makes it fail
+        for answer, why in ((refused, ": The requested URL returned error: 403"), (page, "")):
+            script(self.t / "bin/curl", f"#!/bin/sh\n{answer}\n")
+            for tool, server in (("gt", "https://gitea.com"), ("fj", "https://codeberg.org")):
+                self.assertEqual(self.update(tool, ok=False).stderr.splitlines()[:2], [
+                    f"{server} did not say which version is the newest{why}. Try again later.",
+                    f"{tool}: that did not work, so its version stays the same."])
+                self.assertEqual(self.links(tool), [None, None])
+
+    def test_the_newest_version_comes_from_the_server(self):
+        (self.t / "bin/node").unlink()
+        script(self.t / "bin/curl", """#!/bin/sh
+            for file; do :; done
+            case "$*" in *api/v1/repos/gitea/cli/releases/latest*) echo '{"tag_name": "v1.2.3"}' ;;
+              *install.sh*) echo 'printf "#!/bin/sh\\n" > "$GITEA_CLI_INSTALL_DIR/gt"; chmod +x "$GITEA_CLI_INSTALL_DIR/gt"' ;; esac > "$file" """)
+        self.assertEqual(self.update("gt").stdout, "gt: 1.2.3\n")
+        self.assertEqual(self.links("gt"), ["1.2.3", None])
+
     def npm_with_acpx(self):
         """npm notes what it was asked for, and the program it installs says its version."""
         (self.t / "bin/npm").unlink()

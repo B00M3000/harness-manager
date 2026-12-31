@@ -16,7 +16,11 @@ set_link() {   # TOOL NAME VERSION. A rename, so nobody ever sees a missing link
 }
 number() { grep -oE '[0-9]+(\.[0-9]+)+[A-Za-z0-9.+-]*' | sed -n 1p || true; }
 nice() { echo "${1//_/, ACP adapter }"; }
-latest_tag() { curl -fsS "$1/api/v1/repos/$2/releases/latest" | node -p 'JSON.parse(require("fs").readFileSync(0)).tag_name' | sed 's/^v//'; }
+latest_tag() {   # SERVER REPOSITORY. These servers are often too busy, or refuse for a while
+  curl -fsS "$1/api/v1/repos/$2/releases/latest" -o "$tmp/latest" 2>"$tmp/why" \
+    && node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).tag_name' "$tmp/latest" 2>/dev/null | sed 's/^v//' \
+    || die "$1 did not say which version is the newest$(sed -n '$s/^curl: ([0-9]*) \(.*\)/: \1/p' "$tmp/why"). Try again later."
+}
 
 # Deletes versions that are not current or previous or in HM_KEEP, unless something still runs them: every
 # running tool holds a shared lock on its version's .lock file.
