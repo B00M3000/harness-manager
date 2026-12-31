@@ -5,6 +5,8 @@ breaking: `hm` commands and options, saved project settings, and stored logins.
 
 ## Unreleased
 
+## 0.2.9 - 2026-12-31
+
 Everything here reaches running projects with `hm update`, without a restart. Agents that are running keep the old
 instructions until they read them again.
 
