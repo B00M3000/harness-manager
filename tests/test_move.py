@@ -23,7 +23,7 @@ from tests.fake import FakeDocker, HmTest
 
 LOGIN = '{"claudeAiOauth":{"accessToken":"SECRET-a","refreshToken":"SECRET-r"}}'
 GIT_CONFIG = '[credential "https://github.com"]\n\thelper = !/opt/hm/bin/gh auth git-credential\n[user]\n\tname = Someone\n'
-SIGN_IN_FILES = ("claude/default/.credentials.json", "claude/default/.credentials.json.lock", "claude/work/.credentials.json", "qwen/default/oauth_creds.json",
+SIGN_IN_FILES = ("claude/default/.credentials.json", "claude/default/.credentials.json.lock", "claude/work/.credentials.json", "qwen/default/oauth_creds.json", "qwen/default/subscription_credentials.json",
                  "qwen/default/mcp-oauth-tokens-v2.json", "agy/default/.gemini/oauth_creds.json", "agy/default/.gemini/antigravity-cli/antigravity-oauth-token")
 
 

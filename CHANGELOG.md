@@ -42,6 +42,8 @@ All of this is in `hm` itself. It works as soon as `hm` is updated, also for pro
 - **Around a move from 0.2:** `hm update app` says that the new Docker is empty and that the import comes before the app starts. It also says when Claude's
   MCP servers, hooks and permission rules are not active, and where they are. `hm update --undo app` first looks whether the old databases and
   logins are still there. For a second clone, `hm` prints the command with your image and packages.
+- **A move no longer copies a sign-in with a Qwen subscription.** In 0.3.0 both sides had it then, and the first one to renew it could sign the other one
+  out. Like the other sign-ins it stays with 0.2, and you sign in once more. `hm account ls` now shows such an account as signed in.
 - After `hm init` was cut off, the next command waits for the setup that still runs. In your home folder, `hm init` offers `~/ws/myproject`.
 - `hm account set` says when it made a new account, as after a typing mistake. A full disk or a file that belongs to root gives a clear message.
 - New in the documents: [backup, and another machine](docs/cheatsheet.md#backup-and-another-machine), [long work](docs/cheatsheet.md#long-work), such as how to

@@ -37,7 +37,7 @@ SHELL = re.compile(r"-?(/\S*/)?(bash|zsh|fish)(\s|$)")
 # A sign-in is renewed while it is used, and that ends every copy of it. So these never leave the old side,
 # not even for a moment. API keys, such as in Qwen's .env, are not like that. As TOOL: names in an account.
 SIGN_INS = {"claude": (".credentials.json*",),
-            "qwen": ("oauth_creds*", "mcp-oauth-tokens*"),
+            "qwen": ("oauth_creds*", "subscription_credentials*", "mcp-oauth-tokens*"),
             "agy": (".gemini/oauth_creds*", ".gemini/mcp-oauth-tokens*", ".gemini/antigravity-cli/*oauth-token*")}
 CACHES = {"agy": (".cache", ".npm")}   # agy has the account as its home folder
 runner = subprocess.run   # for the scripts of hm 0.2; tests replace it

@@ -87,7 +87,7 @@ old_app() {   # with something of everything that a move is about
 }
 its_accounts() {   # sign-ins, settings and conversations of every tool
   in_app sh -c 'cd ~/.accounts; mkdir -p claude/work claude/default/projects/x "claude/default/projects/$1/memory" qwen/default agy/default/.gemini/antigravity-cli
-    for f in claude/default/.credentials.json claude/work/.credentials.json qwen/default/oauth_creds.json agy/default/.gemini/antigravity-cli/antigravity-oauth-token; do
+    for f in claude/default/.credentials.json claude/work/.credentials.json qwen/default/oauth_creds.json qwen/default/subscription_credentials.json agy/default/.gemini/antigravity-cli/antigravity-oauth-token; do
       echo "{\"accessToken\": \"SIGN-IN\"}" > "$f"; done
     echo "{\"theme\": \"dark\", \"made-up\": \"127.0.0.1:18765\"}" > claude/default/settings.json; echo KEY=k > qwen/default/.env; echo old > claude/default/history.jsonl
     echo one > "claude/default/projects/$1/1.jsonl"; echo remember > "claude/default/projects/$1/memory/MEMORY.md"' sh "$(basename "$(dirname "$talk")")"
