@@ -120,12 +120,12 @@ up_again() {   # hm made the private Docker again, or started both: hm up of 0.2
   local before part; before="$(started)"
   check "$1: hm up finds the settings that it was made with" bash -c "hm up app > '$t/up' 2>&1; rc=\$?; cat '$t/up'; [ \$rc = 0 ] && ! grep 'settings are not the ones' '$t/up'"
   same "$1: hm up restarts nothing" "$before" started
-  # Known, in 0.2.8 and 0.2.9: with Compose 5.5 or newer and the image store of a new Docker 29, hm up says that the image is another one. Compose
-  # labels a container with the digest for this system, and 0.2 compares that with the ID of the whole image.
+  # With the image store of a new Docker 29, 0.2.8 took the same image for a new one.
   if grep -E 'image was built again|another image' "$t/up"; then
     for part in hm-app hm-app-docker; do
-      note "$1: hm up says that the image is new, $part" "$(docker inspect -f 'label {{index .Config.Labels "com.docker.compose.image"}}, container {{.Image}}' $part), image $(docker image inspect -f '{{.Id}}' "$(docker inspect -f '{{.Config.Image}}' $part)"), Compose $(docker compose version --short)"
+      note "$1: the image of $part" "$(docker inspect -f 'label {{index .Config.Labels "com.docker.compose.image"}}, container {{.Image}}' $part), image $(docker image inspect -f '{{.Id}}' "$(docker inspect -f '{{.Config.Image}}' $part)"), Compose $(docker compose version --short)"
     done
+    record FAIL "$1: hm up finds the image that it was made with" "$(grep -E 'image was built again|another image' "$t/up" | head -1)"
   fi
 }
 old_app_works() {

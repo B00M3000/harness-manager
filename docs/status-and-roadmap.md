@@ -181,8 +181,6 @@ the terminal, reconnect, reboot, and continue both. Then try Zed.
   then starts the old copy. Nothing is lost: `hm update app` goes back to the new one.
 - When `hm init` is cut off, the next command finishes the setup, but not what comes after it: your name and email for commits, the Git login and the
   clone. `hm` does not say so. `hm git app` does the rest.
-- For a project of 0.2, `up` can say each time that its image was built again, and ask for a restart, although nothing is new. This happens with Compose 5.5 or
-  newer on a machine that had Docker 29 from the start. Nothing restarts then, whatever you answer. 0.2.8 and 0.2.9 have this, and it has to be fixed there.
 
 Once in CI, before 2026-12-29, Ctrl-C twice during a move left the old project stopped, until the next `hm` command for it. What fits that
 log is fixed: the second Ctrl-C could end a `docker` command that `hm` was just starting, and `hm` gave up. If you see it
